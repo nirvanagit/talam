@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -113,18 +114,50 @@ func TestDecideRejectsNonPending(t *testing.T) {
 	}
 }
 
-func TestRecordOutcomeRequiresApproved(t *testing.T) {
+func onlyProposalID(t *testing.T, s *Store) string {
+	t.Helper()
+	if len(s.Proposals) != 1 {
+		t.Fatalf("expected exactly one proposal, got %d", len(s.Proposals))
+	}
+	for k := range s.Proposals {
+		return k
+	}
+	return ""
+}
+
+func TestRecordOutcomeOnUnapprovedProposalIsRecordedAndFlagged(t *testing.T) {
+	for _, decide := range []string{"pending", "rejected"} {
+		s, err := NewStore("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.AddProposal(&api.RemediationProposal{IncidentID: "inc-1"})
+		id := onlyProposalID(t, s)
+		if decide == "rejected" {
+			if _, err := s.Decide(id, api.DecisionRequest{Approve: false, DecidedBy: "sre"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// Approval is advisory, so an external system can apply anyway. The
+		// server must record that rather than refuse it and lose the event.
+		if err := s.RecordOutcome(id, api.OutcomeRequest{Success: true, AppliedBy: "argocd"}); err != nil {
+			t.Fatalf("%s: an outcome on an unapproved proposal must be recorded, got: %v", decide, err)
+		}
+		p := s.Proposals[id]
+		if p.State != api.ProposalApplied || !p.UnapprovedApply || p.AppliedBy != "argocd" {
+			t.Fatalf("%s: expected Applied + UnapprovedApply by argocd, got state=%s unapproved=%v by=%q", decide, p.State, p.UnapprovedApply, p.AppliedBy)
+		}
+	}
+}
+
+func TestRecordOutcomeUnknownProposalIsNotFound(t *testing.T) {
 	s, err := NewStore("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.AddProposal(&api.RemediationProposal{IncidentID: "inc-1"})
-	var id string
-	for k := range s.Proposals {
-		id = k
-	}
-	if err := s.RecordOutcome(id, api.OutcomeRequest{Success: true}); err == nil {
-		t.Fatal("recording an outcome for a still-pending proposal should error")
+	err = s.RecordOutcome("prop-missing", api.OutcomeRequest{Success: true})
+	if !errors.Is(err, ErrNoSuchProposal) {
+		t.Fatalf("expected ErrNoSuchProposal, got %v", err)
 	}
 }
 
@@ -249,26 +282,52 @@ func TestRecordOutcomeIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestRecordOutcomeMismatchStillRejectedOnceTerminal(t *testing.T) {
+func TestRecordOutcomeLaterReportReplacesEarlier(t *testing.T) {
 	s, err := NewStore("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.AddProposal(&api.RemediationProposal{IncidentID: "inc-1"})
-	var id string
-	for k := range s.Proposals {
-		id = k
-	}
+	id := onlyProposalID(t, s)
 	if _, err := s.Decide(id, api.DecisionRequest{Approve: true, DecidedBy: "sre"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordOutcome(id, api.OutcomeRequest{Success: true}); err != nil {
+	if err := s.RecordOutcome(id, api.OutcomeRequest{Success: false, Detail: "webhook denied"}); err != nil {
 		t.Fatal(err)
 	}
-	// A second call reporting a DIFFERENT (mismatched) outcome for an
-	// already-terminal proposal should still error, not silently flip state.
-	if err := s.RecordOutcome(id, api.OutcomeRequest{Success: false}); err == nil {
-		t.Fatal("a conflicting outcome for an already-Applied proposal must be rejected")
+	// The external system retried and succeeded: the server must reflect
+	// that, not stay at Failed forever.
+	if err := s.RecordOutcome(id, api.OutcomeRequest{Success: true, Detail: "applied on retry"}); err != nil {
+		t.Fatalf("a later outcome must replace an earlier one, got: %v", err)
+	}
+	p := s.Proposals[id]
+	if p.State != api.ProposalApplied || p.Outcome != "applied on retry" || p.UnapprovedApply {
+		t.Fatalf("expected Applied with the new detail and no unapproved flag, got %+v", p)
+	}
+}
+
+func TestIngestDoesNotResolveIncidentsOfFailedAnalyzers(t *testing.T) {
+	s, err := NewStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t0 := time.Now()
+	s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{
+		finding("c1", "a", "x", t0),
+		finding("c1", "b", "y", t0),
+	}})
+	// Analyzer "a" errored this scan, so its finding is absent; "b" ran and
+	// its finding really cleared.
+	s.Ingest(api.ReportRequest{Cluster: "c1", FailedAnalyzers: []string{"a"}})
+	states := map[string]api.IncidentState{}
+	for _, inc := range s.ListIncidents("") {
+		states[inc.Findings[0].AnalyzerID] = inc.State
+	}
+	if states["a"] != api.IncidentOpen {
+		t.Errorf("incident from a failed analyzer must stay Open, got %s", states["a"])
+	}
+	if states["b"] != api.IncidentResolved {
+		t.Errorf("incident from an analyzer that ran clean must resolve, got %s", states["b"])
 	}
 }
 

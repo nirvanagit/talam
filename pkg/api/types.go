@@ -13,6 +13,11 @@ import (
 type ReportRequest struct {
 	Cluster  string         `json:"cluster"`
 	Findings []mesh.Finding `json:"findings"`
+	// FailedAnalyzers lists analyzers that errored on this scan. Their
+	// findings are missing from Findings because the check didn't run, not
+	// because the problem went away, so the server must not auto-resolve
+	// incidents they raised.
+	FailedAnalyzers []string `json:"failedAnalyzers,omitempty"`
 }
 
 // ReportResponse acknowledges an ingested batch.
@@ -96,10 +101,10 @@ type RemediationProposal struct {
 	// TargetResourceVersion is the target's resourceVersion at the time the
 	// evidence it was proposed from was collected. Index-based patches (e.g.
 	// "/spec/subsets/1") are only safe against the exact object shape they
-	// were computed from, so a consuming system should treat a live
-	// resourceVersion mismatch as a reason to refuse the patch rather than
-	// apply it blind — talam-agent no longer performs this check itself
-	// since it no longer applies anything (ADR-0007).
+	// were computed from, so Patch begins with a JSON Patch "test" op on
+	// /metadata/resourceVersion: applied verbatim, it fails atomically if
+	// the target has changed, or if the patch was already applied once. This
+	// field stays separate for consumers that translate the patch instead.
 	TargetResourceVersion string `json:"targetResourceVersion,omitempty"`
 
 	Summary     string        `json:"summary"`
@@ -118,6 +123,10 @@ type RemediationProposal struct {
 	// Outcome records what the external system that applied this proposal
 	// reported back, regardless of result. Empty until that system reports.
 	Outcome string `json:"outcome,omitempty"`
+	// UnapprovedApply is set when an outcome arrives for a proposal that was
+	// still Pending or had been Rejected. Approval is advisory to external
+	// systems (ADR-0007), so talam can't prevent this; it records it.
+	UnapprovedApply bool `json:"unapprovedApply,omitempty"`
 }
 
 // DecisionRequest is a CLI/UI approval or rejection of a proposal.

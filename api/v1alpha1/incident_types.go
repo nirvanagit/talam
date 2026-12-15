@@ -62,7 +62,7 @@ type MeshIncidentStatus struct {
 	ResolutionRefs []LocalObjectReference `json:"resolutionRefs,omitempty"`
 
 	// Complete is set by the incident reconciler once every resolution in
-	// ResolutionRefs has a non-empty status.outcome (Succeeded or Failed,
+	// ResolutionRefs has a non-empty status.outcome (Applied or Failed,
 	// reported by whatever external system applied it — a Rejected
 	// resolution does NOT count; see ADR-0005, amended by ADR-0007). False,
 	// including when ResolutionRefs is empty, until at least one resolution
@@ -145,9 +145,11 @@ type MeshResolutionSpec struct {
 	RiskTier              api.RiskTier      `json:"riskTier"`
 	Patch                 []api.JSONPatchOp `json:"patch"`
 
-	// Approved records that a human or process has reviewed and endorsed
-	// this proposal (mirrored here by the Sync loop from a server-side
-	// approval, or set directly via kubectl as an escape hatch). It is
+	// Approved records that a human has approved this proposal on
+	// talam-server (POST /v1/proposals/{id}/decision, via the dashboard or
+	// talamctl), mirrored here by the Sync loop. It cannot be set locally:
+	// the Sync loop rewrites spec from the server on every tick, which keeps
+	// every approval attributable to a server-side decidedBy. It is
 	// advisory only — talam-agent never reads it to decide whether to act,
 	// because talam-agent never acts (ADR-0007). A subscribing system is
 	// free to honor it as a gate on its own automation, or to ignore it
@@ -156,16 +158,18 @@ type MeshResolutionSpec struct {
 }
 
 // MeshResolutionStatus reports the proposal's outcome once some external
-// system has acted on it. talam-agent never populates Outcome, AppliedBy, or
-// AppliedAt itself — those are written by whatever applied the patch
-// (kubectl, a GitOps controller, a custom operator), typically via its own
-// status subresource patch. See ADR-0007.
+// system has acted on it. Outcome, AppliedBy, AppliedAt and Detail are
+// written by whatever applied the patch (kubectl, a custom operator),
+// typically via its own status subresource patch. See ADR-0007.
 //
-// Field ownership (see ADR-0005, amended by ADR-0007): Phase is synced from
-// talam-server on every tick *until* Outcome becomes non-empty — this is how
-// a Rejected decision still shows up here even though nothing local ever
-// acts on it. Once Outcome is set, ResolutionReconciler is the sole owner of
-// OutcomeReported; the sync loop never touches this object's status again.
+// Field ownership (see ADR-0005, amended by ADR-0007): the Sync loop mirrors
+// Phase from talam-server on every tick *until* Outcome becomes non-empty —
+// this is how a Rejected decision still shows up here even though nothing
+// local ever acts on it. If the server already has an outcome on record
+// while Outcome is empty locally (the object was recreated, or was written
+// by an older agent), the Sync loop copies it into Outcome and
+// ReportedOutcome. Once Outcome is set, ResolutionReconciler owns
+// ReportedOutcome and the relay-error fields.
 type MeshResolutionStatus struct {
 	// Phase mirrors api.ProposalState ("Pending" | "Approved" | "Rejected" | "Applied" | "Failed").
 	Phase string `json:"phase,omitempty"`
@@ -177,15 +181,19 @@ type MeshResolutionStatus struct {
 	Outcome string `json:"outcome,omitempty"`
 	// AppliedBy identifies whatever set Outcome — a GitOps controller name,
 	// a person's identity, a pipeline run ID. Free text, optional.
-	AppliedBy string `json:"appliedBy,omitempty"`
-	// OutcomeReported is true once POST /v1/proposals/{id}/outcome has
-	// succeeded for the current Outcome. The resolution reconciler retries
-	// only this report — never anything that touches the mesh — until it
-	// flips true, so talam-server's durable history doesn't get stuck out of
-	// sync with what the external system reported.
-	OutcomeReported bool         `json:"outcomeReported"`
-	Detail          string       `json:"detail,omitempty"`
-	AppliedAt       *metav1.Time `json:"appliedAt,omitempty"`
+	AppliedBy string       `json:"appliedBy,omitempty"`
+	Detail    string       `json:"detail,omitempty"`
+	AppliedAt *metav1.Time `json:"appliedAt,omitempty"`
+	// ReportedOutcome is the Outcome value last relayed to talam-server
+	// successfully. The resolution reconciler relays whenever Outcome
+	// differs from it, so a corrected outcome (Failed, then Applied) is
+	// relayed again.
+	ReportedOutcome string `json:"reportedOutcome,omitempty"`
+	// RelayError is set when talam-server permanently refused the relay of
+	// RelayErrorOutcome (a 4xx other than 408/429). The reconciler doesn't
+	// retry that outcome; a different Outcome is relayed as normal.
+	RelayError        string `json:"relayError,omitempty"`
+	RelayErrorOutcome string `json:"relayErrorOutcome,omitempty"`
 }
 
 // +kubebuilder:object:root=true

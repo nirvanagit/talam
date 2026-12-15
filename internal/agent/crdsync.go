@@ -154,8 +154,10 @@ func (s *CRDSync) upsertResolution(ctx context.Context, p api.RemediationProposa
 		"patch":                 patchOps,
 		// Advisory only (ADR-0007): a subscribing system may treat this as a
 		// gate on its own automation, but talam-agent never reads it — it
-		// never acts on a MeshResolution at all. True once a human has
-		// approved this proposal server-side; never true while Pending or
+		// never acts on a MeshResolution at all. Mirrored from the server on
+		// every tick, so a locally set value is overwritten: approval only
+		// happens server-side, where it's attributed to decidedBy. True once
+		// a human has approved the proposal; never true while Pending or
 		// Rejected — see ADR-0005 and ADR-0003.
 		"approved": p.State != api.ProposalPending && p.State != api.ProposalRejected,
 	}
@@ -167,9 +169,7 @@ func (s *CRDSync) upsertResolution(ctx context.Context, p api.RemediationProposa
 			"kind":       "MeshResolution",
 			"metadata":   map[string]any{"name": p.ID, "namespace": s.Namespace},
 			"spec":       spec,
-			"status": map[string]any{
-				"phase": string(p.State),
-			},
+			"status":     syncedStatus(p.State),
 		}}
 		_, err := res.Create(ctx, obj, metav1.CreateOptions{})
 		return err
@@ -185,24 +185,37 @@ func (s *CRDSync) upsertResolution(ctx context.Context, p api.RemediationProposa
 		return err
 	}
 
-	// Keep status.phase mirrored from the server for as long as no external
-	// system has reported an outcome — this is how a Rejected (or any other
-	// decision) actually shows up via kubectl, since nothing else ever
-	// touches phase for a resolution nobody has acted on. Once
-	// status.outcome is set, ResolutionReconciler owns Phase/OutcomeReported
-	// exclusively — see MeshResolutionStatus's doc comment (ADR-0007) — so
-	// phase is left alone here even if the server hasn't caught up yet (e.g.
-	// outcome-relay lag).
+	// Keep status mirrored from the server for as long as no outcome is set
+	// locally — this is how a Rejected (or any other) decision shows up via
+	// kubectl, since nothing else touches phase for a resolution nobody has
+	// acted on. Once status.outcome is set, ResolutionReconciler owns the
+	// relay fields (see MeshResolutionStatus's doc comment, ADR-0007), so
+	// status is left alone here even if the server hasn't caught up yet.
 	outcome, _, _ := unstructured.NestedString(existing.Object, "status", "outcome")
 	if outcome != "" {
 		return nil
 	}
-	statusPatch, err := json.Marshal(map[string]any{"status": map[string]any{"phase": string(p.State)}})
+	statusPatch, err := json.Marshal(map[string]any{"status": syncedStatus(p.State)})
 	if err != nil {
 		return err
 	}
 	_, err = res.Patch(ctx, p.ID, types.MergePatchType, statusPatch, metav1.PatchOptions{}, "status")
 	return err
+}
+
+// syncedStatus is the MeshResolution status the Sync loop writes while no
+// outcome is set locally. If the server already has a terminal outcome on
+// record, it's copied into outcome and reportedOutcome too: it was reported
+// earlier (before this object was recreated, or by an older agent that
+// tracked it differently), so there's nothing left to relay, and the
+// incident's completeness stays correct.
+func syncedStatus(state api.ProposalState) map[string]any {
+	status := map[string]any{"phase": string(state)}
+	if state == api.ProposalApplied || state == api.ProposalFailed {
+		status["outcome"] = string(state)
+		status["reportedOutcome"] = string(state)
+	}
+	return status
 }
 
 func getJSON[T any](ctx context.Context, client *http.Client, url string) (T, error) {

@@ -10,6 +10,7 @@ import (
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/dynamic"
 
 	"github.com/nirvanagit/talam/pkg/api"
 	"github.com/nirvanagit/talam/pkg/mesh"
@@ -149,5 +150,56 @@ func TestCRDSyncDoesNotClobberLocalResolutionStatus(t *testing.T) {
 	outcome, _, _ := unstructured.NestedString(live.Object, "status", "outcome")
 	if outcome != "Applied" {
 		t.Fatal("sync must not overwrite status on an existing MeshResolution — status is owned by ResolutionReconciler after an outcome is reported")
+	}
+}
+
+func syncOne(t *testing.T, fake dynamic.Interface, prop api.RemediationProposal) *unstructured.Unstructured {
+	t.Helper()
+	srv := newTestServer(t, nil, []api.RemediationProposal{prop})
+	sync := &CRDSync{ServerURL: srv.URL, Cluster: "kind-local", Namespace: "talam-system", Dynamic: fake, Client: srv.Client(), Log: testLogger()}
+	sync.syncOnce(context.Background())
+	live, err := fake.Resource(gvrMeshResolution).Namespace("talam-system").Get(context.Background(), prop.ID, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return live
+}
+
+func TestCRDSyncRevertsLocallySetApproval(t *testing.T) {
+	// Approval happens only on talam-server, where it's attributed to
+	// decidedBy. A kubectl-set approved=true on a Pending proposal is
+	// overwritten on the next sync rather than silently honored.
+	res := newFakeMeshResolution("talam-system", "prop-1", "inc-1", "prop-1", true)
+	fake := newFakeDynamicClient(res)
+	prop := api.RemediationProposal{ID: "prop-1", IncidentID: "inc-1", Cluster: "kind-local",
+		Target: mesh.ResourceRef{Kind: "DestinationRule", Namespace: "demo", Name: "httpbin"}, State: api.ProposalPending}
+
+	live := syncOne(t, fake, prop)
+	if approved, _, _ := unstructured.NestedBool(live.Object, "spec", "approved"); approved {
+		t.Fatal("a locally set spec.approved must be reverted to the server's decision")
+	}
+}
+
+func TestCRDSyncMirrorsServerOutcomeWhenNoneLocal(t *testing.T) {
+	prop := api.RemediationProposal{ID: "prop-1", IncidentID: "inc-1", Cluster: "kind-local",
+		Target: mesh.ResourceRef{Kind: "DestinationRule", Namespace: "demo", Name: "httpbin"}, State: api.ProposalApplied}
+
+	// Recreated object (e.g. deleted by hand): created with the outcome.
+	live := syncOne(t, newFakeDynamicClient(), prop)
+	for _, f := range []string{"phase", "outcome", "reportedOutcome"} {
+		if got, _, _ := unstructured.NestedString(live.Object, "status", f); got != "Applied" {
+			t.Errorf("created object: expected status.%s=Applied, got %q", f, got)
+		}
+	}
+
+	// Object written by the previous agent: performed=true, no outcome. It
+	// gets the server's outcome so its incident doesn't flip to incomplete.
+	old := newFakeMeshResolution("talam-system", "prop-1", "inc-1", "prop-1", true)
+	old.Object["status"] = map[string]any{"phase": "Applied", "performed": true, "outcomeReported": true}
+	live = syncOne(t, newFakeDynamicClient(old), prop)
+	for _, f := range []string{"outcome", "reportedOutcome"} {
+		if got, _, _ := unstructured.NestedString(live.Object, "status", f); got != "Applied" {
+			t.Errorf("old object: expected status.%s=Applied, got %q", f, got)
+		}
 	}
 }

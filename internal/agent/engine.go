@@ -53,6 +53,7 @@ func (e *Engine) scanOnce(ctx context.Context) {
 		return
 	}
 	var all []mesh.Finding
+	var failed []string
 	for _, a := range e.Analyzers {
 		if a.Backend() != snap.Backend {
 			continue
@@ -60,11 +61,12 @@ func (e *Engine) scanOnce(ctx context.Context) {
 		findings, err := a.Analyze(ctx, snap)
 		if err != nil {
 			e.Log.Error("analyzer failed", "analyzer", a.ID(), "err", err)
+			failed = append(failed, a.ID())
 			continue
 		}
 		all = append(all, findings...)
 	}
 	e.Log.Info("scan complete",
-		"services", len(snap.Core.Services), "pods", len(snap.Core.Pods), "findings", len(all))
-	e.Reporter.Report(ctx, all)
+		"services", len(snap.Core.Services), "pods", len(snap.Core.Pods), "findings", len(all), "failedAnalyzers", len(failed))
+	e.Reporter.Report(ctx, all, failed)
 }

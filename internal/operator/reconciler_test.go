@@ -115,9 +115,15 @@ func TestEnsureRBACGrantsWhatCRDSyncAndReconcilersNeed(t *testing.T) {
 			t.Errorf("agent ClusterRole missing grant: apiGroup=%q resource=%q verb=%q", n.group, n.resource, n.verb)
 		}
 	}
-	for _, writeVerb := range []string{"patch", "update", "create", "delete"} {
-		if grants(cr.Rules, "networking.istio.io", "destinationrules", writeVerb) {
-			t.Errorf("agent ClusterRole must never grant %q on a mesh resource (ADR-0007) — talam-agent doesn't apply remediation itself", writeVerb)
+	// ADR-0007's invariant, stated directly: every cluster-wide rule is
+	// read-only. Checking each rule (not one resource) keeps this correct as
+	// rules are added, and catches write verbs, "*", escalate and bind alike.
+	readOnly := map[string]bool{"get": true, "list": true, "watch": true}
+	for _, rule := range cr.Rules {
+		for _, v := range rule.Verbs {
+			if !readOnly[v] {
+				t.Errorf("agent ClusterRole rule %v grants %q; it must be read-only (ADR-0007)", rule.Resources, v)
+			}
 		}
 	}
 }
