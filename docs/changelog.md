@@ -13,9 +13,17 @@ All notable changes to talam are documented here. This project follows [semantic
   - `MeshIncidentStatus.complete` now derives from `status.outcome` being non-empty across referenced resolutions, instead of `status.performed`.
 - If no external system is subscribed to `MeshResolution` in a cluster, the escape hatch is a direct `kubectl patch` against the resolution's `status` subresource after applying the change by hand — see [Getting Started, step 4](getting-started.md#4-apply-it-yourself-then-report-back).
 
-### Accepted, not yet implemented
+### Changed
 
-- [ADR-0010](decisions/0010-telltale-agent-server-protocol.md) (**Telltale**): the agent and server talk over one agent-initiated, authenticated gRPC stream. `MeshIncident` and `MeshResolution` are removed (incident state lives only on the server), `MeshDiagnostics` is renamed `TalamAgent`, and `talam-mesh-mcp`'s tools move into the agent, which the server calls over the stream. Supersedes ADR-0008, which was never implemented.
+- **Outcome relay.** `status.outcomeReported` (bool) is replaced by `status.reportedOutcome`, the value actually relayed, so a corrected outcome (Failed, then Applied) is relayed again. A permanent refusal from talam-server is recorded in `status.relayError` and not retried until the outcome changes; transient failures back off from 5 seconds to 5 minutes.
+- **Unapproved applies are recorded, not refused.** An outcome reported on a Pending or Rejected proposal is stored with `unapprovedApply: true` instead of returning 409. A later outcome replaces an earlier one. An unknown proposal returns 404.
+- **Patches enforce their `resourceVersion` pin.** Every proposed patch starts with a JSON Patch `test` op on `/metadata/resourceVersion`, so applying it verbatim fails on a changed target or a second application.
+- **Partial scans no longer close incidents.** Reports carry `failedAnalyzers`, and the server doesn't auto-resolve incidents raised by an analyzer that errored that scan.
+- **Upgrading from the previous agent** needs no manual step: for any `MeshResolution` with no `status.outcome`, the agent copies a terminal outcome already recorded on talam-server, so incidents don't flip back to incomplete. Leftover `spec.triggered`, `status.performed` and `status.dryRunDiff` fields are ignored.
+
+### Proposed, not implemented
+
+- [ADR-0010](decisions/0010-telltale-agent-server-protocol.md) (**Telltale**): the agent and server would talk over one agent-initiated gRPC connection with TLS and per-cluster tokens. `MeshIncident` and `MeshResolution` are removed (incident state lives only on the server), `MeshDiagnostics` is renamed `TalamAgent`, and `talam-mesh-mcp`'s tools move into the agent, which the server calls over the stream. Replaces ADR-0008, which is withdrawn.
 
 ## [v0.1.0] — 2026-09-17
 

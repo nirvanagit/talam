@@ -2,7 +2,7 @@
 
 talam detects mesh misconfigurations automatically and proposes fixes. This guide walks you through a local setup.
 
-This describes v0.1 as implemented. [ADR-0010](decisions/0010-telltale-agent-server-protocol.md) (the Telltale protocol, which removes `MeshIncident`/`MeshResolution` and renames `MeshDiagnostics` to `TalamAgent`) is accepted but not built yet, so the steps below still use the current CRDs.
+This describes v0.1 as implemented. [ADR-0010](decisions/0010-telltale-agent-server-protocol.md) (the Telltale protocol, which removes `MeshIncident`/`MeshResolution` and renames `MeshDiagnostics` to `TalamAgent`) is proposed but not built, so the steps below use the current CRDs.
 
 ## Prerequisites
 
@@ -32,15 +32,17 @@ kubectl get meshincident <name> -n talam-system -o jsonpath='{.status.explanatio
 Or through talam-server:
 
 ```bash
-make port-forward          # dashboard at http://localhost:8443
-./bin/talamctl incidents
-./bin/talamctl proposals Pending
+make port-forward          # dashboard at http://localhost:8443, leave it running
+go run ./cmd/talamctl incidents
+go run ./cmd/talamctl proposals Pending
 ```
+
+(`make build` compiles everything in `bin/` for Linux, because that's what the cluster runs, so use `go run` for `talamctl` on your machine.)
 
 ## 3. Approve a remediation
 
 ```bash
-./bin/talamctl approve <proposal-id> <your-name>
+go run ./cmd/talamctl approve <proposal-id> <your-name>
 ```
 
 Within one sync interval (15s) the agent mirrors the approval onto the matching `MeshResolution` as `spec.approved: true`. That field is advisory ([ADR-0007](decisions/0007-agent-never-applies-remediation.md)):
@@ -50,25 +52,29 @@ kubectl get meshresolutions -n talam-system
 kubectl get meshresolution <proposal-id> -n talam-system -o yaml
 ```
 
-`spec.patch` is the proposed fix, pinned to the `spec.targetResourceVersion` it was computed against.
+`spec.patch` is the proposed fix. Its first operation is a JSON Patch `test` on the target's `metadata.resourceVersion`, so applying it fails cleanly if the target has changed since the proposal was made, or if the patch was already applied.
 
 ## 4. Apply it yourself, then report back
 
-**talam does not apply this patch.** `MeshResolution` is the artifact you, a GitOps controller, or an existing config pipeline acts on. For this walkthrough, apply it by hand:
+**talam does not apply this patch.** `MeshResolution` is the artifact you, or a custom operator watching it, acts on. For this walkthrough, apply it by hand. The demo produces proposals for two different objects (a `DestinationRule` and a `VirtualService`), so read the target from the resolution rather than assuming it:
 
 ```bash
-kubectl patch destinationrule httpbin -n demo --type=json \
-  -p "$(kubectl get meshresolution <proposal-id> -n talam-system -o jsonpath='{.spec.patch}')"
+RES=<proposal-id>
+KIND=$(kubectl get meshresolution $RES -n talam-system -o jsonpath='{.spec.target.kind}' | tr '[:upper:]' '[:lower:]')
+NS=$(kubectl get meshresolution $RES -n talam-system -o jsonpath='{.spec.target.namespace}')
+NAME=$(kubectl get meshresolution $RES -n talam-system -o jsonpath='{.spec.target.name}')
+kubectl patch "$KIND" "$NAME" -n "$NS" --type=json \
+  -p "$(kubectl get meshresolution $RES -n talam-system -o jsonpath='{.spec.patch}')"
 ```
 
 Then report the outcome so the incident closes:
 
 ```bash
-kubectl patch meshresolution <proposal-id> -n talam-system --subresource=status --type=merge -p \
+kubectl patch meshresolution $RES -n talam-system --subresource=status --type=merge -p \
   '{"status":{"outcome":"Applied","appliedBy":"me","appliedAt":"'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'"}}'
 ```
 
-The agent relays the outcome to talam-server and marks `status.outcomeReported: true`; once every resolution for the incident has an outcome, `MeshIncident.status.complete` flips to `true`:
+The agent relays the outcome to talam-server and records it in `status.reportedOutcome`; once every resolution for the incident has an outcome, `MeshIncident.status.complete` flips to `true`:
 
 ```bash
 make logs-agent
@@ -91,7 +97,7 @@ kubectl get meshincident <incident-name> -n talam-system -o jsonpath='{.status.c
 
 **Resolution's outcome isn't showing up on the incident?**
 - Verify `status.outcome` is actually set on the `MeshResolution` (talam-agent never sets this itself — see [ADR-0007](decisions/0007-agent-never-applies-remediation.md))
-- Check `status.outcomeReported` — if `false`, the agent hasn't successfully relayed it to talam-server yet
+- Compare `status.outcome` with `status.reportedOutcome`. If they differ, the agent hasn't relayed it yet; if `status.relayError` is set, talam-server refused it and the error says why
 - Check agent logs for relay errors: `make logs-agent`
 
 **Can't see mesh resources?**

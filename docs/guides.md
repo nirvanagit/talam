@@ -11,8 +11,8 @@ In v0.1, `MeshIncident` and `MeshResolution` live in `talam-system` in the agent
 Decisions go through talam-server, not `kubectl` — the agent overwrites `MeshResolution.spec` from the server on every sync, so a direct `kubectl patch` of `spec.approved` is undone within 15 seconds.
 
 ```bash
-./bin/talamctl approve <proposal-id> <your-name>
-./bin/talamctl reject  <proposal-id> <your-name> "reason"
+go run ./cmd/talamctl approve <proposal-id> <your-name>
+go run ./cmd/talamctl reject  <proposal-id> <your-name> "reason"
 ```
 
 ### View the LLM's explanation

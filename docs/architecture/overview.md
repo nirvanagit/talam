@@ -2,7 +2,7 @@
 
 **Related:** reads [`0001`](../decisions/0001-server-agent-operator-split.md), [`0002`](../decisions/0002-deterministic-analyzers-then-llm.md), [`0003`](../decisions/0003-human-in-the-loop-remediation.md), [`0004`](../decisions/0004-mesh-agnostic-analyzer-interface.md), [`0007`](../decisions/0007-agent-never-applies-remediation.md), [`0008`](../decisions/0008-kubernetes-native-fleet-transport.md), [`0009`](../decisions/0009-agent-side-evidence-gathering-and-fleet-correlation.md), [`0010`](../decisions/0010-telltale-agent-server-protocol.md); links out to every node under [`../components/`](../components/) and [`../concepts/`](../concepts/)
 
-> **Design vs. implementation.** The *Target design* section below is [ADR-0010](../decisions/0010-telltale-agent-server-protocol.md), accepted but **not yet implemented**. The *v0.1 as implemented* section is what the code does today: the agent posts findings to `POST /v1/findings`, polls `GET /v1/incidents` / `GET /v1/proposals`, and mirrors them into `MeshIncident`/`MeshResolution` objects in its own cluster, and talam-server calls `talam-mesh-mcp` directly. [ADR-0007](../decisions/0007-agent-never-applies-remediation.md) (talam never applies a fix) is implemented.
+> **Design vs. implementation.** The *Proposed design* section below is [ADR-0010](../decisions/0010-telltale-agent-server-protocol.md), **proposed and not implemented**. The *v0.1 as implemented* section is what the code does today: the agent posts findings to `POST /v1/findings`, polls `GET /v1/incidents` / `GET /v1/proposals`, and mirrors them into `MeshIncident`/`MeshResolution` objects in its own cluster, and talam-server calls `talam-mesh-mcp` directly. [ADR-0007](../decisions/0007-agent-never-applies-remediation.md) (talam never applies a fix) is implemented.
 
 talam reads Kubernetes and Istio API objects, runs deterministic analyzers against them, and hands the results to an LLM to explain in plain English — the same loop k8sgpt runs one layer down the stack. talam's failures live one layer up: not "pod won't schedule" but "pod is healthy, mesh routing is not."
 
@@ -15,7 +15,7 @@ talam reads Kubernetes and Istio API objects, runs deterministic analyzers again
 
 ## System topology
 
-### Target design: Telltale (ADR-0010, not yet implemented)
+### Proposed design: Telltale (ADR-0010, not implemented)
 
 Each cluster runs an operator and an agent; one talam-server serves the fleet. The agent detects problems and answers questions; the server does all the reasoning. Incident state lives only on the server, so the only CRDs are configuration: `TalamAgent`, `ModelBinding` and `MCPServer`.
 
@@ -58,7 +58,7 @@ flowchart LR
 
 - **talam-operator** reads a `TalamAgent` and deploys the agent.
 - **talam-agent** watches the cluster read-only, runs the analyzers, and hosts read-only MCP tools (its own, plus any registered `MCPServer`). It has no LLM.
-- **Telltale** is one gRPC stream the agent opens to the server. The server never connects into a cluster.
+- **Telltale** is one gRPC connection the agent opens to the server (TLS, per-cluster token). The server never connects into a cluster.
 - **talam-server** groups findings into incidents, asks the LLM (configured by `ModelBinding`) to explain them and propose fixes, and holds approvals.
 - **Your system** fetches approved fixes from the server's REST API, applies them itself (talam never does), and can report the outcome back.
 
@@ -68,20 +68,20 @@ What travels over the stream:
 sequenceDiagram
     participant A as talam-agent
     participant S as talam-server
-    A->>S: Connect (gRPC stream, per-cluster token)
+    A->>S: Connect over TLS with per-cluster token, open Report and Tools RPCs
     A->>S: Hello (agent version, mesh backend)
     S-->>A: Welcome
     loop every scan
-        A->>S: FindingsReport (version, nonce, all current findings)
+        A->>S: FindingsReport (version, nonce, findings, analyzer status)
         S-->>A: Ack (nonce)
     end
     Note over S: new incident → LLM explains it
-    S->>A: MCP request (e.g. get_destination_rule)
+    S->>A: MCP request on Tools RPC (e.g. get_destination_rule)
     A-->>S: MCP result
     Note over S: LLM proposes a fix
 ```
 
-Every report is the agent's *complete* current set of findings, so an empty report means the cluster is clean and the server resolves anything no longer reported. The server identifies the cluster from its token, not from anything in the messages. When the server's LLM needs more context, it calls the agent's MCP tools down the same stream.
+Every report is the agent's *complete* current set of findings from the analyzers that ran, and says which ran, so the server resolves an incident only when its analyzer ran and no longer reports it. The server identifies the cluster from its token, not from anything in the messages. When the server's LLM needs more context, it calls the agent's MCP tools over a second RPC on the same connection, so a large tool response can't delay reports.
 
 ### Fleet-wide view (v0.1 as implemented)
 

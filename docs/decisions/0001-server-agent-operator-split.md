@@ -1,6 +1,6 @@
 # ADR-0001: Split into server, agent, and operator instead of one binary
 
-**Status:** Accepted — the REST agent↔server transport is superseded by [`ADR-0010`](0010-telltale-agent-server-protocol.md) (the Telltale gRPC stream). The three-component split and its trust direction (the agent always dials out; the server holds no credentials into any cluster) are unchanged.
+**Status:** Accepted. The proposed [`ADR-0010`](0010-telltale-agent-server-protocol.md) would replace the REST agent↔server transport with the Telltale gRPC connection. The three-component split and its trust direction (the agent always dials out; the server holds no credentials into any cluster) would be unchanged.
 **Related:** affects [`../components/operator/README.md`](../components/operator/README.md), [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md); see [`../architecture/overview.md#system-topology`](../architecture/overview.md#system-topology)
 
 ## Context

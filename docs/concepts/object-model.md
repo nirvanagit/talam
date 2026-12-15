@@ -110,7 +110,7 @@ Namespaced, server-owned like `ModelBinding`. Full schema: [`../api/crds.md#mcps
 4. A human reads the explanation and patch in the dashboard, clicks Approve. talam-server's REST store flips the proposal to `Approved`.
 5. Next `CRDSync` tick: `MeshResolution.spec.approved` becomes `true` — advisory metadata only, nothing in talam reconciles on it.
 6. Whatever external system is subscribed to `MeshResolution` in that cluster — a GitOps controller, a config pipeline, or a human running `kubectl` — applies the patch on its own, then writes `status.outcome=Applied`, `status.appliedBy`, `status.appliedAt` back onto the object.
-7. `ResolutionReconciler` sees `status.outcome` go non-empty, relays it to talam-server, and sets `status.outcomeReported=true` — retrying only this relay, never touching a mesh resource, if it fails.
+7. `ResolutionReconciler` sees `status.outcome` go non-empty, relays it to talam-server, and records the value sent in `status.reportedOutcome`. A transient failure is retried with backoff; a permanent refusal is recorded in `status.relayError`. Neither path touches a mesh resource.
 8. `IncidentReconciler` sees the referenced `MeshResolution` has an outcome, sets `MeshIncident.status.complete = true`.
 9. Next scan: the orphaned subset is gone, the finding clears, talam-server marks the `Incident` `Resolved` — independently computing the same `Complete` value the CR already has, so `kubectl` and the dashboard never disagree.
 
