@@ -1,6 +1,6 @@
 # ADR-0007: talam-agent never applies remediation; external systems subscribe and act
 
-**Status:** Accepted
+**Status:** Accepted — the rule stands (talam never applies a fix). The hand-off mechanism is amended by [`ADR-0010`](0010-telltale-agent-server-protocol.md): external systems fetch approved fixes and report outcomes through the server's REST API instead of a `MeshResolution` CRD.
 **Supersedes:** the apply mechanism in [`ADR-0003`](0003-human-in-the-loop-remediation.md) — the human-approval-gate principle it established still holds, just enforced one layer up (below).
 **Related:** reads [`ADR-0001`](0001-server-agent-operator-split.md), [`ADR-0005`](0005-crd-native-incidents-and-resolutions.md), [`../concepts/remediation-flow.md`](../concepts/remediation-flow.md), [`../concepts/security-model.md`](../concepts/security-model.md); affects [`../components/agent/README.md`](../components/agent/README.md), [`../api/crds.md`](../api/crds.md), [`../concepts/finding-and-incident.md`](../concepts/finding-and-incident.md), [`../concepts/object-model.md`](../concepts/object-model.md)
 

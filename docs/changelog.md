@@ -15,8 +15,7 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ### Accepted, not yet implemented
 
-- [ADR-0008](decisions/0008-kubernetes-native-fleet-transport.md): replace the agent↔server REST API with cross-cluster Kubernetes objects.
-- [ADR-0009](decisions/0009-agent-side-evidence-gathering-and-fleet-correlation.md): move MCP evidence gathering from talam-server to the agent.
+- [ADR-0010](decisions/0010-telltale-agent-server-protocol.md) (**Telltale**): the agent and server talk over one agent-initiated, authenticated gRPC stream. `MeshIncident` and `MeshResolution` are removed (incident state lives only on the server), `MeshDiagnostics` is renamed `TalamAgent`, and `talam-mesh-mcp`'s tools move into the agent, which the server calls over the stream. Supersedes ADR-0008, which was never implemented.
 
 ## [v0.1.0] — 2026-09-17
 
@@ -66,7 +65,7 @@ The other five analyzers in the [catalog](api/analyzer-catalog.md) are designed 
 - Manual approval required (no auto-apply policies yet)
 - MCP evidence enrichment is Istio-specific
 - No cluster federation (single cluster per agent)
-- Agent↔server transport is plain HTTP with no authentication (fixed by [ADR-0008](decisions/0008-kubernetes-native-fleet-transport.md), not yet implemented)
+- Agent↔server transport is plain HTTP with no authentication (fixed by [ADR-0010](decisions/0010-telltale-agent-server-protocol.md), not yet implemented)
 
 ### Breaking Changes
 

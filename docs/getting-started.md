@@ -2,7 +2,7 @@
 
 talam detects mesh misconfigurations automatically and proposes fixes. This guide walks you through a local setup.
 
-This describes v0.1 as implemented. [ADR-0008](decisions/0008-kubernetes-native-fleet-transport.md) and [ADR-0009](decisions/0009-agent-side-evidence-gathering-and-fleet-correlation.md) are accepted but not built yet, so `MeshIncident`/`MeshResolution` still live in the agent's own cluster here.
+This describes v0.1 as implemented. [ADR-0010](decisions/0010-telltale-agent-server-protocol.md) (the Telltale protocol, which removes `MeshIncident`/`MeshResolution` and renames `MeshDiagnostics` to `TalamAgent`) is accepted but not built yet, so the steps below still use the current CRDs.
 
 ## Prerequisites
 

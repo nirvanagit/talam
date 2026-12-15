@@ -10,7 +10,9 @@ The agent's `ClusterRole` is **read-only** (`get`/`list`/`watch`) on core resour
 
 ## Agent ↔ server transport
 
-mTLS between every agent and talam-server, with a per-cluster identity/certificate so a compromised agent can be revoked individually without affecting the rest of the fleet.
+**v0.1:** plain HTTP with no authentication. The server accepts any request and trusts the `cluster` field a request claims. Don't expose talam-server beyond a trusted network until this is fixed.
+
+**Planned ([ADR-0010](../decisions/0010-telltale-agent-server-protocol.md)):** the agent opens one gRPC stream to the server, authenticated with a per-cluster bearer token (mTLS later). The server derives the cluster's identity from that credential, never from message contents, so one cluster can't report as another, and a compromised agent's token can be revoked without affecting the rest of the fleet.
 
 ## Evidence redaction
 

@@ -1,6 +1,6 @@
 # ADR-0008: Fleet coordination is Kubernetes-native — agent and server exchange objects, not REST calls
 
-**Status:** Accepted
+**Status:** Superseded by [`ADR-0010`](0010-telltale-agent-server-protocol.md) before implementation. Its motivating problems (no authentication on the agent↔server channel; duplicated incident state) are solved there with a per-cluster credential on one agent-initiated gRPC stream, instead of cross-cluster Kubernetes objects.
 **Supersedes:** the REST transport in [`ADR-0001`](0001-server-agent-operator-split.md) and the "agent creates/owns MeshIncident/MeshResolution in its own cluster" mechanism in [`ADR-0005`](0005-crd-native-incidents-and-resolutions.md). The trust-boundary *principles* both ADRs establish — server never holds credentials into a spoke cluster it doesn't own, agent is the sole writer of remediation-adjacent state — are unchanged; only the wire format and where objects physically live changes.
 **Related:** reads [`ADR-0001`](0001-server-agent-operator-split.md), [`ADR-0005`](0005-crd-native-incidents-and-resolutions.md), [`ADR-0006`](0006-mcp-evidence-enrichment.md), [`ADR-0007`](0007-agent-never-applies-remediation.md), [`../concepts/security-model.md`](../concepts/security-model.md), [`../concepts/object-model.md`](../concepts/object-model.md); affects [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`../components/operator/README.md`](../components/operator/README.md), [`../api/crds.md`](../api/crds.md)
 
