@@ -65,6 +65,7 @@ spec:
                 explanation: { type: string }
                 riskTier: { type: string, enum: ["Low", "Medium", "High"] }
                 approved: { type: boolean, default: false }
+                unapprovedApply: { type: boolean }
             status:
               type: object
               x-kubernetes-preserve-unknown-fields: true

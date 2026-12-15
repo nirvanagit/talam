@@ -234,7 +234,7 @@ func (s *Store) Decide(id string, d api.DecisionRequest) (*api.RemediationPropos
 		p.State = api.ProposalApproved
 	} else {
 		p.State = api.ProposalRejected
-		p.Outcome = "rejected: " + d.Reason
+		p.RejectReason = d.Reason
 	}
 	s.persistLocked()
 	return p, nil

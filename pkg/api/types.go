@@ -123,6 +123,9 @@ type RemediationProposal struct {
 	// Outcome records what the external system that applied this proposal
 	// reported back, regardless of result. Empty until that system reports.
 	Outcome string `json:"outcome,omitempty"`
+	// RejectReason is the reason given when the proposal was rejected. Kept
+	// apart from Outcome so a later unapproved apply doesn't erase it.
+	RejectReason string `json:"rejectReason,omitempty"`
 	// UnapprovedApply is set when an outcome arrives for a proposal that was
 	// still Pending or had been Rejected. Approval is advisory to external
 	// systems (ADR-0007), so talam can't prevent this; it records it.

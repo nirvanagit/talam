@@ -19,7 +19,18 @@ All notable changes to talam are documented here. This project follows [semantic
 - **Unapproved applies are recorded, not refused.** An outcome reported on a Pending or Rejected proposal is stored with `unapprovedApply: true` instead of returning 409. A later outcome replaces an earlier one. An unknown proposal returns 404.
 - **Patches enforce their `resourceVersion` pin.** Every proposed patch starts with a JSON Patch `test` op on `/metadata/resourceVersion`, so applying it verbatim fails on a changed target or a second application.
 - **Partial scans no longer close incidents.** Reports carry `failedAnalyzers`, and the server doesn't auto-resolve incidents raised by an analyzer that errored that scan.
-- **Upgrading from the previous agent** needs no manual step: for any `MeshResolution` with no `status.outcome`, the agent copies a terminal outcome already recorded on talam-server, so incidents don't flip back to incomplete. Leftover `spec.triggered`, `status.performed` and `status.dryRunDiff` fields are ignored.
+- **Upgrading from the previous agent.** For any `MeshResolution` with no `status.outcome`, the new agent copies a terminal outcome already recorded on talam-server, so incidents don't flip back to incomplete. Leftover `spec.triggered`, `status.performed` and `status.dryRunDiff` fields are ignored.
+
+  One case needs a manual step: a fix the old agent applied but hadn't yet reported to talam-server. The server has no outcome to copy, and after the upgrade the object's `phase` is re-synced from the server, which hides whether it was Applied or Failed. **Before upgrading**, list them with their phase:
+
+  ```bash
+  kubectl get meshresolutions -n talam-system -o json | jq -r \
+    '.items[] | select(.status.performed == true and .status.outcomeReported != true) | "\(.metadata.name) \(.status.phase)"'
+  ```
+
+  After upgrading, report each one's outcome (`Applied` or `Failed`, as listed) with the status patch in [Getting Started, step 4](getting-started.md#4-apply-it-yourself-then-report-back).
+- **`spec.approved` now reflects the human decision, not the proposal's state.** A proposal applied without approval reaches Applied or Failed but keeps `spec.approved: false`, and `spec.unapprovedApply: true` mirrors the server's audit flag into the cluster. A rejection's reason is kept in its own `rejectReason` field, so a later unapproved apply doesn't overwrite it.
+- **The agent Deployment uses the `Recreate` strategy.** A rolling update briefly ran two agents for one cluster, each reporting the full state.
 
 ### Proposed, not implemented
 

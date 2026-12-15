@@ -114,7 +114,7 @@ async function refresh() {
       ${p.state === 'Pending' ? `<div class="actions">
         <button data-action="approve" data-id="${p.id}">Approve</button>
         <button class="reject" data-action="reject" data-id="${p.id}">Reject</button>
-      </div>` : (p.outcome ? `<div class="muted" style="margin-top:6px">${p.outcome}</div>` : '')}
+      </div>` : ((p.outcome || p.rejectReason) ? `<div class="muted" style="margin-top:6px">${p.outcome || ('rejected: ' + p.rejectReason)}</div>` : '')}
     </div>`).join('') : '<div class="empty">No proposals yet.</div>';
 }
 

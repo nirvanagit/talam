@@ -155,6 +155,10 @@ type MeshResolutionSpec struct {
 	// free to honor it as a gate on its own automation, or to ignore it
 	// entirely and apply on its own criteria.
 	Approved bool `json:"approved"`
+	// UnapprovedApply mirrors the server's audit flag: an external system
+	// reported an outcome for this proposal before anyone approved it (or
+	// after it was rejected). See ADR-0007.
+	UnapprovedApply bool `json:"unapprovedApply,omitempty"`
 }
 
 // MeshResolutionStatus reports the proposal's outcome once some external

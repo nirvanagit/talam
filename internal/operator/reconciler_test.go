@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -125,5 +126,21 @@ func TestEnsureRBACGrantsWhatCRDSyncAndReconcilersNeed(t *testing.T) {
 				t.Errorf("agent ClusterRole rule %v grants %q; it must be read-only (ADR-0007)", rule.Resources, v)
 			}
 		}
+	}
+}
+
+func TestAgentDeploymentNeverRunsTwoAgents(t *testing.T) {
+	rec, core := newTestReconciler(t)
+	if err := rec.reconcileOne(context.Background(), newTestMeshDiagnostics("kind-local")); err != nil {
+		t.Fatalf("reconcileOne failed: %v", err)
+	}
+	dep, err := core.AppsV1().Deployments("talam-system").Get(context.Background(), "talam-agent-kind-local", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each agent reports the cluster's full state, so two at once (as a
+	// rolling update briefly runs) would race each other.
+	if dep.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType || *dep.Spec.Replicas != 1 {
+		t.Fatalf("agent must run as one replica with the Recreate strategy, got %s x%d", dep.Spec.Strategy.Type, *dep.Spec.Replicas)
 	}
 }

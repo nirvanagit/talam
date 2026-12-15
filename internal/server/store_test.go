@@ -134,7 +134,7 @@ func TestRecordOutcomeOnUnapprovedProposalIsRecordedAndFlagged(t *testing.T) {
 		s.AddProposal(&api.RemediationProposal{IncidentID: "inc-1"})
 		id := onlyProposalID(t, s)
 		if decide == "rejected" {
-			if _, err := s.Decide(id, api.DecisionRequest{Approve: false, DecidedBy: "sre"}); err != nil {
+			if _, err := s.Decide(id, api.DecisionRequest{Approve: false, DecidedBy: "sre", Reason: "too risky"}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -146,6 +146,9 @@ func TestRecordOutcomeOnUnapprovedProposalIsRecordedAndFlagged(t *testing.T) {
 		p := s.Proposals[id]
 		if p.State != api.ProposalApplied || !p.UnapprovedApply || p.AppliedBy != "argocd" {
 			t.Fatalf("%s: expected Applied + UnapprovedApply by argocd, got state=%s unapproved=%v by=%q", decide, p.State, p.UnapprovedApply, p.AppliedBy)
+		}
+		if decide == "rejected" && p.RejectReason != "too risky" {
+			t.Fatalf("the rejection reason must survive a later unapproved apply, got %q", p.RejectReason)
 		}
 	}
 }

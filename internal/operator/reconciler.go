@@ -222,6 +222,10 @@ func (r *Reconciler) ensureDeployment(ctx context.Context, mdName, clusterName, 
 		ObjectMeta: metav1.ObjectMeta{Name: depName, Namespace: r.Namespace, Labels: labels},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
+			// Recreate, not the default rolling update: a rollout must never
+			// run two agents for one cluster, since each reports the full
+			// state of the cluster and they would race each other.
+			Strategy: appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType},
 			Selector: &metav1.LabelSelector{MatchLabels: labels},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
@@ -248,6 +252,7 @@ func (r *Reconciler) ensureDeployment(ctx context.Context, mdName, clusterName, 
 		return nil, err
 	}
 	existing.Spec.Replicas = &replicas
+	existing.Spec.Strategy = dep.Spec.Strategy
 	existing.Spec.Template = dep.Spec.Template
 	return r.Core.AppsV1().Deployments(r.Namespace).Update(ctx, existing, metav1.UpdateOptions{})
 }

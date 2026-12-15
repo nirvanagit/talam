@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/dynamic"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/nirvanagit/talam/pkg/api"
 	"github.com/nirvanagit/talam/pkg/mesh"
@@ -201,5 +202,59 @@ func TestCRDSyncMirrorsServerOutcomeWhenNoneLocal(t *testing.T) {
 		if got, _, _ := unstructured.NestedString(live.Object, "status", f); got != "Applied" {
 			t.Errorf("old object: expected status.%s=Applied, got %q", f, got)
 		}
+	}
+}
+
+func TestCRDSyncUnapprovedApplyIsNotShownAsApproved(t *testing.T) {
+	// An external system applied a proposal nobody approved. The server
+	// records it as Applied with unapprovedApply; the cluster must show
+	// approved=false and carry the flag, not claim it was approved.
+	prop := api.RemediationProposal{ID: "prop-1", IncidentID: "inc-1", Cluster: "kind-local",
+		Target: mesh.ResourceRef{Kind: "DestinationRule", Namespace: "demo", Name: "httpbin"},
+		State:  api.ProposalApplied, UnapprovedApply: true}
+	live := syncOne(t, newFakeDynamicClient(), prop)
+	if approved, _, _ := unstructured.NestedBool(live.Object, "spec", "approved"); approved {
+		t.Error("an unapproved apply must not show spec.approved=true")
+	}
+	if flag, _, _ := unstructured.NestedBool(live.Object, "spec", "unapprovedApply"); !flag {
+		t.Error("spec.unapprovedApply must mirror the server's audit flag")
+	}
+
+	prop.UnapprovedApply = false
+	live = syncOne(t, newFakeDynamicClient(), prop)
+	if approved, _, _ := unstructured.NestedBool(live.Object, "spec", "approved"); !approved {
+		t.Error("an approved-then-applied proposal must show spec.approved=true")
+	}
+}
+
+func TestCRDSyncStatusPatchIsConditional(t *testing.T) {
+	res := newFakeMeshResolution("talam-system", "prop-1", "inc-1", "prop-1", false)
+	res.SetResourceVersion("7")
+	fake := newFakeDynamicClient(res)
+	prop := api.RemediationProposal{ID: "prop-1", IncidentID: "inc-1", Cluster: "kind-local",
+		Target: mesh.ResourceRef{Kind: "DestinationRule", Namespace: "demo", Name: "httpbin"}, State: api.ProposalRejected}
+	syncOne(t, fake, prop)
+
+	var checked bool
+	for _, a := range fake.Actions() {
+		p, ok := a.(k8stesting.PatchAction)
+		if !ok || p.GetSubresource() != "status" {
+			continue
+		}
+		var body struct {
+			Metadata struct {
+				ResourceVersion string `json:"resourceVersion"`
+			} `json:"metadata"`
+		}
+		if err := json.Unmarshal(p.GetPatch(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Metadata.ResourceVersion == "" {
+			t.Fatal("CRDSync's status patch must carry a resourceVersion precondition")
+		}
+		checked = true
+	}
+	if !checked {
+		t.Fatal("expected a status patch")
 	}
 }

@@ -103,7 +103,8 @@ A server refuses an incompatible agent with gRPC `FAILED_PRECONDITION` and a rea
 ### Report rules
 
 - **State of the world.** Each report holds every current finding from analyzers that ran. The server resolves an incident only when the analyzer that raised it is `RAN` and its finding is absent. `SKIPPED` or `ERROR` means "didn't look", never "clean". (v0.1 already does this via `failedAnalyzers`.)
-- **Staleness is per stream.** On a stream, the latest report wins; a newer stream for the same cluster replaces older ones, which the server closes. `version` is a content hash rather than a counter, so it survives agent restarts and lets the server skip an unchanged report.
+- **Staleness is per stream.** On a stream, the latest report wins. `version` is a content hash rather than a counter, so it survives agent restarts and lets the server skip an unchanged report.
+- **One agent per cluster.** A newer stream for the same cluster replaces the older one: the server ends the older stream with `ALREADY_EXISTS` and the reason `superseded`. An agent whose stream was superseded doesn't reconnect on its normal backoff. It waits 5 minutes and sets a `Superseded` condition on `TalamAgent.status`, so two live agents can't keep displacing each other, and an operator sees why. The operator prevents the normal cause by running the agent as one replica with the `Recreate` strategy (already the case in v0.1), so a rollout never overlaps two agents.
 - **One report in flight.** If a newer scan finishes while a report is unacknowledged, it replaces the pending one rather than queueing behind it, so a slow server never accumulates obsolete snapshots.
 - **What an ACK means:** received and applied to the server's state. ACK and NACK carry the `version` as well as the nonce, so a late ACK for an old report can't clear a newer one. On every new stream the agent resends its latest report regardless of earlier ACKs.
 - **NACK.** The agent doesn't resend a NACKed version, only a changed one, so a malformed report isn't retried forever. The reason is surfaced on `TalamAgent.status` and as a metric.
@@ -135,7 +136,7 @@ A server refuses an incompatible agent with gRPC `FAILED_PRECONDITION` and a rea
 
 ### Server replicas and stream lifecycle
 
-- **Phase 1 runs one active server replica**, chosen by leader election; standbys refuse streams with `UNAVAILABLE`. That matches today's single-process store. Several active replicas would need a shared store plus routing of tool calls to whichever replica holds a cluster's stream — a future ADR.
+- **Phase 1 runs one active server replica**, chosen by leader election; standbys refuse streams with `UNAVAILABLE` and fail their readiness probe, so the load balancer doesn't send agents to them. That matches today's single-process store. Several active replicas would need a shared store plus routing of tool calls to whichever replica holds a cluster's stream — a future ADR.
 - **Draining and rebalancing:** the maximum stream age above also rebalances clients; on rollout the server sends `Goodbye` and an HTTP/2 GOAWAY.
 - **Reconnect storms:** agents reconnect with jittered exponential backoff (1 second to 60 seconds), and the server caps how many streams it sets up at once.
 - **Load balancers:** both sides send HTTP/2 keepalive pings every 30 seconds, with a matching server enforcement policy, so idle timeouts don't cut streams.
