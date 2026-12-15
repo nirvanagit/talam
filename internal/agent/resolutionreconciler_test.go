@@ -2,17 +2,20 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
+	k8stesting "k8s.io/client-go/testing"
 )
 
-func newFakeMeshResolution(namespace, name, incidentRef, serverProposalID string, triggered bool, targetRV string) *unstructured.Unstructured {
+func newFakeMeshResolution(namespace, name, incidentRef, serverProposalID string, approved bool) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "talam.dev/v1alpha1",
 		"kind":       "MeshResolution",
@@ -21,155 +24,244 @@ func newFakeMeshResolution(namespace, name, incidentRef, serverProposalID string
 			"incidentRef":           incidentRef,
 			"serverProposalId":      serverProposalID,
 			"target":                map[string]any{"kind": "DestinationRule", "namespace": "demo", "name": "httpbin"},
-			"targetResourceVersion": targetRV,
+			"targetResourceVersion": "10",
 			"riskTier":              "Low",
 			"patch": []any{
 				map[string]any{"op": "replace", "path": "/spec/subsets/1/labels/version", "value": "v2-fixed"},
 			},
-			"triggered": triggered,
+			"approved": approved,
 		},
 		"status": map[string]any{
-			"phase":     "Pending",
-			"performed": false,
+			"phase": "Pending",
 		},
 	}}
 }
 
-func TestResolutionReconcilerSkipsUntriggered(t *testing.T) {
-	dr := newFakeDestinationRule("demo", "httpbin", "10")
-	res := newFakeMeshResolution("talam-system", "prop-1", "inc-1", "prop-1", false, "10")
-	fake := newFakeDynamicClient(dr, res)
-	rr := &ResolutionReconciler{
-		Namespace: "talam-system",
-		Dynamic:   fake,
-		Applier:   testApplier(fake),
-		Log:       testLogger(),
-	}
-	rr.reconcileOnce(context.Background())
-
-	live := getFakeResolution(t, fake, "prop-1")
-	performed, _, _ := unstructured.NestedBool(live.Object, "status", "performed")
-	if performed {
-		t.Fatal("an untriggered resolution must never be applied")
-	}
+// fakeOutcomeServer records outcome POSTs and answers with whatever status
+// the test sets.
+type fakeOutcomeServer struct {
+	*httptest.Server
+	mu       sync.Mutex
+	status   int
+	received []map[string]any
 }
 
-func TestResolutionReconcilerAppliesTriggeredResolution(t *testing.T) {
-	dr := newFakeDestinationRule("demo", "httpbin", "10")
-	res := newFakeMeshResolution("talam-system", "prop-1", "inc-1", "prop-1", true, "10")
-	fake := newFakeDynamicClient(dr, res)
-	rr := &ResolutionReconciler{
-		Namespace: "talam-system",
-		Dynamic:   fake,
-		Applier:   testApplier(fake),
-		Log:       testLogger(),
-	}
-	rr.reconcileOnce(context.Background())
-
-	live := getFakeResolution(t, fake, "prop-1")
-	performed, _, _ := unstructured.NestedBool(live.Object, "status", "performed")
-	phase, _, _ := unstructured.NestedString(live.Object, "status", "phase")
-	if !performed || phase != "Applied" {
-		t.Fatalf("expected performed=true phase=Applied, got performed=%v phase=%q", performed, phase)
-	}
-}
-
-func TestResolutionReconcilerSkipsAlreadyPerformed(t *testing.T) {
-	dr := newFakeDestinationRule("demo", "httpbin", "10")
-	res := newFakeMeshResolution("talam-system", "prop-1", "inc-1", "prop-1", true, "10")
-	res.Object["status"] = map[string]any{"phase": "Applied", "performed": true}
-	fake := newFakeDynamicClient(dr, res)
-	rr := &ResolutionReconciler{
-		Namespace: "talam-system",
-		Dynamic:   fake,
-		Applier:   testApplier(fake),
-		Log:       testLogger(),
-	}
-	rr.reconcileOnce(context.Background())
-
-	live, err := fake.Resource(schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "destinationrules"}).
-		Namespace("demo").Get(context.Background(), "httpbin", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	subsets, _, _ := unstructured.NestedSlice(live.Object, "spec", "subsets")
-	subset1, _ := subsets[1].(map[string]any)
-	labels, _ := subset1["labels"].(map[string]any)
-	if labels["version"] != "v2" {
-		t.Fatal("an already-performed resolution must not be re-applied")
-	}
-}
-
-func TestResolutionReconcilerRetriesFailedOutcomeReportWithoutReapplying(t *testing.T) {
-	// The resolution was already applied locally (performed=true) but the
-	// outcome report to talam-server never succeeded (outcomeReported=false)
-	// — simulating a transient network failure on the first attempt.
-	dr := newFakeDestinationRule("demo", "httpbin", "10") // still has 2 subsets
-	res := newFakeMeshResolution("talam-system", "prop-1", "inc-1", "prop-1", true, "10")
-	res.Object["status"] = map[string]any{
-		"phase": "Applied", "performed": true, "outcomeReported": false, "detail": "applied",
-	}
-	fake := newFakeDynamicClient(dr, res)
-
-	var reported []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		reported = append(reported, r.URL.Path)
-		w.WriteHeader(http.StatusOK)
+func newFakeOutcomeServer(t *testing.T, status int) *fakeOutcomeServer {
+	t.Helper()
+	f := &fakeOutcomeServer{status: status}
+	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		body["path"] = r.URL.Path
+		f.received = append(f.received, body)
+		w.WriteHeader(f.status)
 	}))
-	defer srv.Close()
+	t.Cleanup(f.Close)
+	return f
+}
 
-	rr := &ResolutionReconciler{
-		Namespace: "talam-system",
-		Dynamic:   fake,
-		Applier:   &Applier{ServerURL: srv.URL, Dynamic: fake, Client: srv.Client(), Log: testLogger()},
-		Log:       testLogger(),
+func (f *fakeOutcomeServer) setStatus(s int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.status = s
+}
+
+func (f *fakeOutcomeServer) calls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.received)
+}
+
+func newTestReconciler(fake dynamic.Interface, srv *fakeOutcomeServer, now *time.Time) *ResolutionReconciler {
+	return &ResolutionReconciler{
+		Namespace:       "talam-system",
+		Dynamic:         fake,
+		OutcomeReporter: &OutcomeReporter{ServerURL: srv.URL, Client: srv.Client(), Log: testLogger()},
+		Log:             testLogger(),
+		Now:             func() time.Time { return *now },
 	}
-	rr.reconcileOnce(context.Background())
+}
 
-	if len(reported) != 1 || reported[0] != "/v1/proposals/prop-1/outcome" {
-		t.Fatalf("expected exactly one outcome report retry, got %v", reported)
+func withStatus(res *unstructured.Unstructured, status map[string]any) *unstructured.Unstructured {
+	res.Object["status"] = status
+	return res
+}
+
+func statusString(t *testing.T, obj *unstructured.Unstructured, field string) string {
+	t.Helper()
+	v, _, _ := unstructured.NestedString(obj.Object, "status", field)
+	return v
+}
+
+func TestResolutionReconcilerSkipsResolutionWithNoOutcomeYet(t *testing.T) {
+	// No external system has reported anything yet — the reconciler must not
+	// invent an outcome or call talam-server.
+	fake := newFakeDynamicClient(newFakeMeshResolution("talam-system", "prop-1", "inc-1", "prop-1", true))
+	srv := newFakeOutcomeServer(t, http.StatusOK)
+	now := time.Now()
+	newTestReconciler(fake, srv, &now).reconcileOnce(context.Background())
+
+	if srv.calls() != 0 {
+		t.Fatal("a resolution with no status.outcome must never trigger an outcome report")
 	}
+}
 
+func TestResolutionReconcilerRelaysOutcomeAndRecordsWhatWasSent(t *testing.T) {
+	res := withStatus(newFakeMeshResolution("talam-system", "prop-1", "inc-1", "prop-1", true),
+		map[string]any{"phase": "Approved", "outcome": "Applied", "appliedBy": "argocd", "detail": "synced"})
+	fake := newFakeDynamicClient(res)
+	srv := newFakeOutcomeServer(t, http.StatusOK)
+	now := time.Now()
+	newTestReconciler(fake, srv, &now).reconcileOnce(context.Background())
+
+	if srv.calls() != 1 || srv.received[0]["path"] != "/v1/proposals/prop-1/outcome" || srv.received[0]["success"] != true {
+		t.Fatalf("expected one successful-outcome report, got %v", srv.received)
+	}
 	live := getFakeResolution(t, fake, "prop-1")
-	outcomeReported, _, _ := unstructured.NestedBool(live.Object, "status", "outcomeReported")
-	if !outcomeReported {
-		t.Error("outcomeReported should be true after a successful retry")
+	if got := statusString(t, live, "reportedOutcome"); got != "Applied" {
+		t.Errorf("reportedOutcome must record the value sent, got %q", got)
 	}
-
-	// Crucially: the apply must NOT have run again.
-	liveDR, err := fake.Resource(schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "destinationrules"}).
-		Namespace("demo").Get(context.Background(), "httpbin", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	subsets, _, _ := unstructured.NestedSlice(liveDR.Object, "spec", "subsets")
-	if len(subsets) != 2 {
-		t.Fatal("a resolution that's already performed must never trigger a second apply, even while retrying the outcome report")
+	if got := statusString(t, live, "phase"); got != "Applied" {
+		t.Errorf("expected phase copied from outcome, got %q", got)
 	}
 }
 
 func TestResolutionReconcilerSkipsAlreadyReportedOutcome(t *testing.T) {
-	res := newFakeMeshResolution("talam-system", "prop-1", "inc-1", "prop-1", true, "10")
-	res.Object["status"] = map[string]any{"phase": "Applied", "performed": true, "outcomeReported": true}
+	res := withStatus(newFakeMeshResolution("talam-system", "prop-1", "inc-1", "prop-1", true),
+		map[string]any{"phase": "Applied", "outcome": "Applied", "reportedOutcome": "Applied"})
 	fake := newFakeDynamicClient(res)
+	srv := newFakeOutcomeServer(t, http.StatusOK)
+	now := time.Now()
+	newTestReconciler(fake, srv, &now).reconcileOnce(context.Background())
 
-	called := false
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called = true
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
+	if srv.calls() != 0 {
+		t.Fatal("an outcome equal to reportedOutcome must not be re-reported")
+	}
+}
 
-	rr := &ResolutionReconciler{
-		Namespace: "talam-system",
-		Dynamic:   fake,
-		Applier:   &Applier{ServerURL: srv.URL, Dynamic: fake, Client: srv.Client(), Log: testLogger()},
-		Log:       testLogger(),
+func TestResolutionReconcilerRelaysCorrectedOutcome(t *testing.T) {
+	// Failed was relayed earlier; the external system then retried and
+	// succeeded. The new outcome must reach the server.
+	res := withStatus(newFakeMeshResolution("talam-system", "prop-1", "inc-1", "prop-1", true),
+		map[string]any{"phase": "Failed", "outcome": "Applied", "reportedOutcome": "Failed"})
+	fake := newFakeDynamicClient(res)
+	srv := newFakeOutcomeServer(t, http.StatusOK)
+	now := time.Now()
+	newTestReconciler(fake, srv, &now).reconcileOnce(context.Background())
+
+	if srv.calls() != 1 || srv.received[0]["success"] != true {
+		t.Fatalf("a corrected outcome must be relayed, got %v", srv.received)
+	}
+	if got := statusString(t, getFakeResolution(t, fake, "prop-1"), "reportedOutcome"); got != "Applied" {
+		t.Errorf("expected reportedOutcome updated to Applied, got %q", got)
+	}
+}
+
+func TestResolutionReconcilerStopsRetryingPermanentRejection(t *testing.T) {
+	res := withStatus(newFakeMeshResolution("talam-system", "prop-1", "inc-1", "prop-1", true),
+		map[string]any{"phase": "Approved", "outcome": "Applied"})
+	fake := newFakeDynamicClient(res)
+	srv := newFakeOutcomeServer(t, http.StatusNotFound)
+	now := time.Now()
+	rr := newTestReconciler(fake, srv, &now)
+
+	rr.reconcileOnce(context.Background())
+	live := getFakeResolution(t, fake, "prop-1")
+	if statusString(t, live, "relayError") == "" || statusString(t, live, "relayErrorOutcome") != "Applied" {
+		t.Fatalf("a 404 must be recorded as a relay error for this outcome, got status %v", live.Object["status"])
+	}
+	if statusString(t, live, "reportedOutcome") != "" {
+		t.Error("a rejected relay must not be recorded as reported")
+	}
+
+	// Much later, the same outcome must still not be retried.
+	now = now.Add(time.Hour)
+	rr.reconcileOnce(context.Background())
+	if srv.calls() != 1 {
+		t.Fatalf("a permanently rejected outcome must not be retried, got %d calls", srv.calls())
+	}
+
+	// A different outcome is a new report and is relayed.
+	srv.setStatus(http.StatusOK)
+	_ = unstructured.SetNestedField(live.Object, "Failed", "status", "outcome")
+	if _, err := fake.Resource(gvrMeshResolution).Namespace("talam-system").UpdateStatus(context.Background(), live, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
 	}
 	rr.reconcileOnce(context.Background())
+	live = getFakeResolution(t, fake, "prop-1")
+	if srv.calls() != 2 || statusString(t, live, "reportedOutcome") != "Failed" || statusString(t, live, "relayError") != "" {
+		t.Fatalf("a changed outcome must be relayed and clear the error, got calls=%d status=%v", srv.calls(), live.Object["status"])
+	}
+}
 
-	if called {
-		t.Fatal("a resolution with outcomeReported=true must not be re-reported")
+func TestResolutionReconcilerBacksOffOnTransientFailure(t *testing.T) {
+	res := withStatus(newFakeMeshResolution("talam-system", "prop-1", "inc-1", "prop-1", true),
+		map[string]any{"phase": "Approved", "outcome": "Applied"})
+	fake := newFakeDynamicClient(res)
+	srv := newFakeOutcomeServer(t, http.StatusServiceUnavailable)
+	now := time.Now()
+	rr := newTestReconciler(fake, srv, &now)
+
+	rr.reconcileOnce(context.Background()) // fails; next try in 5s
+	rr.reconcileOnce(context.Background()) // still inside the backoff window
+	if srv.calls() != 1 {
+		t.Fatalf("expected no retry inside the backoff window, got %d calls", srv.calls())
+	}
+	if statusString(t, getFakeResolution(t, fake, "prop-1"), "relayError") != "" {
+		t.Error("a transient failure must not be recorded as a permanent relay error")
+	}
+
+	now = now.Add(5 * time.Second)
+	rr.reconcileOnce(context.Background()) // fails again; next try in 10s
+	now = now.Add(5 * time.Second)
+	rr.reconcileOnce(context.Background()) // only 5s of 10s elapsed
+	if srv.calls() != 2 {
+		t.Fatalf("expected the second backoff to double, got %d calls", srv.calls())
+	}
+
+	srv.setStatus(http.StatusOK)
+	now = now.Add(5 * time.Second)
+	rr.reconcileOnce(context.Background())
+	if srv.calls() != 3 || statusString(t, getFakeResolution(t, fake, "prop-1"), "reportedOutcome") != "Applied" {
+		t.Fatalf("expected a successful retry once the backoff elapsed, got %d calls", srv.calls())
+	}
+}
+
+func TestResolutionReconcilerStatusPatchIsConditional(t *testing.T) {
+	// The status write must carry the object's resourceVersion, so an outcome
+	// written between our read and our write conflicts instead of being
+	// marked reported without ever being sent.
+	res := withStatus(newFakeMeshResolution("talam-system", "prop-1", "inc-1", "prop-1", true),
+		map[string]any{"phase": "Approved", "outcome": "Applied"})
+	res.SetResourceVersion("42")
+	fake := newFakeDynamicClient(res)
+	srv := newFakeOutcomeServer(t, http.StatusOK)
+	now := time.Now()
+	newTestReconciler(fake, srv, &now).reconcileOnce(context.Background())
+
+	var patched bool
+	for _, a := range fake.Actions() {
+		p, ok := a.(k8stesting.PatchAction)
+		if !ok || p.GetSubresource() != "status" {
+			continue
+		}
+		var body struct {
+			Metadata struct {
+				ResourceVersion string `json:"resourceVersion"`
+			} `json:"metadata"`
+		}
+		if err := json.Unmarshal(p.GetPatch(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Metadata.ResourceVersion != "42" {
+			t.Fatalf("status patch must be conditional on resourceVersion 42, got %q", body.Metadata.ResourceVersion)
+		}
+		patched = true
+	}
+	if !patched {
+		t.Fatal("expected a status patch")
 	}
 }
 

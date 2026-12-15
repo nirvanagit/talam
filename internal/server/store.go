@@ -5,6 +5,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -121,11 +122,19 @@ func (s *Store) Ingest(req api.ReportRequest) (newIncidents []api.Incident) {
 		inc.LastSeen = f.DetectedAt
 	}
 
+	// Auto-resolve open incidents this report no longer contains, except
+	// those raised by an analyzer that failed this scan: its findings are
+	// missing because it didn't run, not because the problem went away.
+	failed := map[string]bool{}
+	for _, id := range req.FailedAnalyzers {
+		failed[id] = true
+	}
 	for _, inc := range s.Incidents {
 		if inc.State != api.IncidentOpen || len(inc.Findings) == 0 {
 			continue
 		}
-		if inc.Findings[0].Cluster == req.Cluster && !seen[inc.Fingerprint] {
+		latest := inc.Findings[len(inc.Findings)-1]
+		if latest.Cluster == req.Cluster && !seen[inc.Fingerprint] && !failed[latest.AnalyzerID] {
 			inc.State = api.IncidentResolved
 		}
 	}
@@ -225,27 +234,35 @@ func (s *Store) Decide(id string, d api.DecisionRequest) (*api.RemediationPropos
 		p.State = api.ProposalApproved
 	} else {
 		p.State = api.ProposalRejected
-		p.Outcome = "rejected: " + d.Reason
+		p.RejectReason = d.Reason
 	}
 	s.persistLocked()
 	return p, nil
 }
 
-// RecordOutcome records the agent's apply result. Outcomes are recorded
-// regardless of success — rejected patches and failed dry-runs are history
-// too (docs/concepts/remediation-flow.md). Idempotent: a proposal already in
-// the terminal state this same outcome would produce is treated as success,
-// not an error — the agent retries a report whose HTTP response it never
-// saw (e.g. the POST landed and was processed, but the ack was lost), and
-// that retry must not fail just because the state transition already
-// happened (see internal/agent/resolutionreconciler.go's outcomeReported
-// bookkeeping, ADR-0005).
+// ErrNoSuchProposal is returned for an outcome on a proposal ID the server
+// doesn't know (e.g. its store was reset). It's permanent: retrying won't help.
+var ErrNoSuchProposal = errors.New("no such proposal")
+
+// RecordOutcome records what an external system reported after acting on a
+// proposal; talam-agent only relays it (ADR-0007). It accepts every report
+// for a known proposal, because the external system is the source of truth
+// for what it did:
+//   - On an Approved proposal: the normal path.
+//   - On a Pending or Rejected one: approval is advisory, so this can't be
+//     prevented, only recorded. It's kept as UnapprovedApply for audit rather
+//     than refused, since refusing would lose the most audit-relevant event.
+//   - On an Applied or Failed one: a later report replaces the earlier one,
+//     e.g. a failed apply that a retry then fixed.
+//
+// Repeating the outcome a proposal already has succeeds without change, so
+// the agent can safely retry a report whose response it never saw.
 func (s *Store) RecordOutcome(id string, o api.OutcomeRequest) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	p, ok := s.Proposals[id]
 	if !ok {
-		return fmt.Errorf("no such proposal %q", id)
+		return fmt.Errorf("%w %q", ErrNoSuchProposal, id)
 	}
 	wantState := api.ProposalFailed
 	if o.Success {
@@ -254,10 +271,10 @@ func (s *Store) RecordOutcome(id string, o api.OutcomeRequest) error {
 	if p.State == wantState {
 		return nil
 	}
-	if p.State != api.ProposalApproved {
-		return fmt.Errorf("proposal %q is %s, not Approved", id, p.State)
+	if p.State == api.ProposalPending || p.State == api.ProposalRejected {
+		p.UnapprovedApply = true
 	}
-	p.DryRunDiff = o.DryRunDiff
+	p.AppliedBy = o.AppliedBy
 	p.Outcome = o.Detail
 	p.State = wantState
 	s.persistLocked()
@@ -285,8 +302,8 @@ func incidentInCluster(inc *api.Incident, cluster string) bool {
 }
 
 // withCompleteLocked computes Incident.Complete: true once every proposal for
-// this incident has been Performed (Applied or Failed) and there's at least
-// one. A Rejected proposal leaves the incident incomplete — see ADR-0005.
+// this incident has a reported outcome (Applied or Failed) and there's at
+// least one. A Rejected proposal leaves the incident incomplete — see ADR-0005.
 // Caller must hold s.mu.
 func (s *Store) withCompleteLocked(inc api.Incident) api.Incident {
 	n := 0

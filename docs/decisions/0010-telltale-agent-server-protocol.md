@@ -1,0 +1,182 @@
+# ADR-0010: Telltale — agent and server talk over one agent-initiated gRPC connection; incident state lives only on the server
+
+**Status:** Proposed. Not implemented; one open question below.
+**Would supersede, once implemented:** [ADR-0008](0008-kubernetes-native-fleet-transport.md) in full; the incident CRDs from [ADR-0005](0005-crd-native-incidents-and-resolutions.md); the REST agent↔server transport from [ADR-0001](0001-server-agent-operator-split.md); the evidence-gathering mechanism in [ADR-0009](0009-agent-side-evidence-gathering-and-fleet-correlation.md) and the placement in [ADR-0006](0006-mcp-evidence-enrichment.md); the `MeshResolution` hand-off in [ADR-0007](0007-agent-never-applies-remediation.md). Until Phase 1 lands, the ADR-0007 code is the v0.1 mechanism and stays in use.
+**Unchanged:** the agent/server/operator split and its trust direction (ADR-0001), deterministic detection (ADR-0002), and talam never applying a fix itself (ADR-0007).
+**Related:** affects [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`../components/operator/README.md`](../components/operator/README.md), [`../components/mesh-mcp/README.md`](../components/mesh-mcp/README.md), [`../api/crds.md`](../api/crds.md), [`../concepts/security-model.md`](../concepts/security-model.md)
+
+## Context
+
+Three problems with v0.1 and the designs that followed it:
+
+1. **Every incident is stored twice**, once in talam-server's store and once as a `MeshIncident`/`MeshResolution` mirror in the cluster. Most of the agent's code is sync loops and rules about which side owns which field. ADR-0008 would have made this worse: cross-cluster credentials, a namespace per cluster, and two copies of `MeshResolution`.
+2. **Nothing between agents, people and the server is authenticated.** The server trusts whatever `cluster` a report claims, and the decision and outcome endpoints accept free-text identities from anyone who can reach them.
+3. **The server does the reasoning but can't ask follow-up questions.** It only sees what the agent chose to send, plus whatever it can reach through `talam-mesh-mcp`, which means reaching into the cluster.
+
+## Decision
+
+### Roles
+
+- **talam-agent** (one per cluster, no LLM): watches the mesh and runs the deterministic analyzers, sends findings, hosts read-only MCP tools, dials out, and keeps buffering while the server is unreachable. `talam-mesh-mcp`'s tools move into the agent; there is no separate MCP deployment.
+- **talam-server** (central): correlation, the LLM's explain and propose steps, approvals, fleet history, and external integrations (GitHub, Argo; each its own future ADR).
+- **talam-operator** (one per cluster): deploys the agent from a `TalamAgent`. Unchanged apart from the rename.
+
+### CRDs: three, all configuration
+
+| CRD | Where | Read by | Purpose |
+|---|---|---|---|
+| `TalamAgent` (renamed from `MeshDiagnostics`) | Each cluster | Operator, agent | Deploy an agent; server address; credential and CA `Secret`; namespace scope; Telltale status conditions |
+| `ModelBinding` | Server's cluster | Server | The one LLM provider/model used for every incident |
+| `MCPServer` | Each cluster | Agent | Extra in-cluster MCP servers (e.g. a metrics MCP) the agent proxies, with the explicit list of their tools that may be exposed |
+
+`MeshIncident` and `MeshResolution` are removed, along with the agent's CRD sync, incident reconciler, resolution reconciler and outcome relay.
+
+### The Telltale connection
+
+The agent dials one HTTP/2 connection to the server and opens two long-lived bidirectional RPCs on it. The server never dials a cluster. This is the shape of Envoy and istiod's xDS, with one difference: findings flow up, not configuration down.
+
+- **`Report`** carries the handshake, findings and acknowledgements.
+- **`Tools`** carries MCP traffic. It's a separate RPC so a large tool response can't hold up a report or an ACK behind it in the same stream; each RPC gets its own HTTP/2 flow control.
+
+```proto
+package telltale.v1;
+
+service Telltale {
+  rpc Report(stream AgentMessage) returns (stream ServerMessage);
+  rpc Tools(stream McpFrame) returns (stream McpFrame);  // server sends requests, agent answers
+}
+
+message AgentMessage {
+  oneof msg {
+    Hello          hello     = 1;
+    FindingsReport report    = 2;
+    Heartbeat      heartbeat = 3;
+  }
+}
+
+message ServerMessage {
+  oneof msg {
+    Welcome   welcome   = 1;
+    Ack       ack       = 2;
+    Nack      nack      = 3;
+    Heartbeat heartbeat = 4;
+    Goodbye   goodbye   = 5;   // server is draining; reconnect after the given delay
+  }
+}
+
+message Hello {
+  string agent_version = 1;
+  string mesh_backend  = 2;
+  repeated string capabilities = 3;     // e.g. "tools.v1"
+}
+
+message Welcome {
+  repeated string capabilities = 1;     // the subset the server accepted
+  google.protobuf.Duration keepalive_report_interval = 2;
+  uint32 max_report_bytes = 3;
+  google.protobuf.Duration ack_timeout = 4;
+}
+
+message FindingsReport {
+  string version = 1;                   // hash of the report's content
+  string nonce   = 2;                   // unique per send
+  google.protobuf.Timestamp scanned_at = 3;
+  repeated Finding findings = 4;        // every current finding from analyzers that ran
+  repeated AnalyzerStatus analyzers = 5;
+  reserved 6 to 9;                      // kept free for per-fingerprint deltas
+}
+
+message AnalyzerStatus {
+  string id = 1;
+  enum State { RAN = 0; SKIPPED = 1; ERROR = 2; }
+  State state = 2;
+  string message = 3;
+}
+
+message Ack  { string nonce = 1; string version = 2; }
+message Nack { string nonce = 1; string version = 2; string reason = 3; }
+message McpFrame { bytes jsonrpc = 1; } // one MCP JSON-RPC message, verbatim
+```
+
+A server refuses an incompatible agent with gRPC `FAILED_PRECONDITION` and a reason, so either side can roll forward without upgrading in lockstep.
+
+### Report rules
+
+- **State of the world.** Each report holds every current finding from analyzers that ran. The server resolves an incident only when the analyzer that raised it is `RAN` and its finding is absent. `SKIPPED` or `ERROR` means "didn't look", never "clean". (v0.1 already does this via `failedAnalyzers`.)
+- **Staleness is per stream.** On a stream, the latest report wins. `version` is a content hash rather than a counter, so it survives agent restarts and lets the server skip an unchanged report.
+- **One agent per cluster.** A newer stream for the same cluster replaces the older one: the server ends the older stream with `ALREADY_EXISTS` and the reason `superseded`. An agent whose stream was superseded doesn't reconnect on its normal backoff. It waits 5 minutes and sets a `Superseded` condition on `TalamAgent.status`, so two live agents can't keep displacing each other, and an operator sees why. The operator prevents the normal cause by running the agent as one replica with the `Recreate` strategy (already the case in v0.1), so a rollout never overlaps two agents.
+- **One report in flight.** If a newer scan finishes while a report is unacknowledged, it replaces the pending one rather than queueing behind it, so a slow server never accumulates obsolete snapshots.
+- **What an ACK means:** received and applied to the server's state. ACK and NACK carry the `version` as well as the nonce, so a late ACK for an old report can't clear a newer one. On every new stream the agent resends its latest report regardless of earlier ACKs.
+- **NACK.** The agent doesn't resend a NACKed version, only a changed one, so a malformed report isn't retried forever. The reason is surfaced on `TalamAgent.status` and as a metric.
+- **Send on change.** Reports are sent when content changes, plus a full report every `keepalive_report_interval` (default 5 minutes).
+- **Size.** Reports stay under `max_report_bytes` (default 4 MiB, gRPC's default limit). Evidence is trimmed first, with a marker. Field numbers 6–9 are reserved so a later version can add per-fingerprint deltas for large meshes without a new protocol.
+
+### Identity and transport security
+
+- **TLS is mandatory from Phase 1.** The agent verifies the server's certificate against a CA bundle in the `TalamAgent`'s `Secret`. A bearer token without TLS can be sniffed and replayed, and a fake server could drive the tool tunnel.
+- **A per-cluster bearer token** in gRPC metadata identifies the cluster. The server derives identity only from it, never from message contents, and stamps it on every finding and audit record. The server stores only hashes of tokens.
+- **Rotation and revocation.** The server accepts two valid tokens per cluster during a rotation window. The agent watches its `Secret` and reconnects when the token changes. The server ends every stream after a maximum age (30 minutes, ±10% jitter), so a revoked token stops working within that bound even on a long-lived stream. mTLS can replace the token later.
+- **Rejected for Phase 1: exchanging the agent's projected ServiceAccount token.** It's short-lived and audience-bound, but validating it means the server reaching the spoke cluster's TokenReview API or OIDC issuer. Private clusters don't expose either, and reaching them reverses the trust direction this design depends on. Revisit if spoke issuers become publicly reachable.
+
+### Tools: MCP over the `Tools` RPC
+
+- **One MCP session per `Tools` stream**, initialized when the stream opens. If the stream drops, every call in flight fails immediately with a defined error instead of hanging until the LLM step times out.
+- **Limits enforced by the agent, whatever the server asks:** JSON-RPC ids unique per session; at most 4 concurrent calls; a 10-second deadline per call; server-side cancellation mapped to MCP's `notifications/cancelled`; responses capped at 256 KiB, truncated with a marker. These keep a busy LLM from load-testing a cluster's API server.
+- **Proxied `MCPServer` tools** are exposed only if listed on that `MCPServer` object, and are namespaced as `<mcpserver>/<tool>`.
+
+### Data exposure
+
+"Read-only" protects the cluster's integrity, not its secrets. Everything a tool returns ends up in front of an LLM and in the server's incident history, and some cluster content is controlled by anyone who can create a resource. These rules apply whether code or the LLM chooses the calls:
+
+- **Tools return projected, redacted views**: no environment variable values, no `Secret` data, no generic get-any-resource tool. (Today's agent RBAC can read pods; tools must not pass pod specs through whole.)
+- **Namespace scope** is configured on `TalamAgent`, and tools refuse anything outside it.
+- **Proxied tools run with their own credentials**, not the agent's RBAC, so the agent's read-only permissions don't bound them. The per-tool allowlist above is what does.
+- **Every tool call is logged by the agent**: caller, incident, arguments, bytes returned.
+- **Cluster content is untrusted input.** The server passes it to the LLM as quoted data, never as instructions, which limits prompt injection through annotations or resource names.
+
+### Server replicas and stream lifecycle
+
+- **Phase 1 runs one active server replica**, chosen by leader election; standbys refuse streams with `UNAVAILABLE` and fail their readiness probe, so the load balancer doesn't send agents to them. That matches today's single-process store. Several active replicas would need a shared store plus routing of tool calls to whichever replica holds a cluster's stream — a future ADR.
+- **Draining and rebalancing:** the maximum stream age above also rebalances clients; on rollout the server sends `Goodbye` and an HTTP/2 GOAWAY.
+- **Reconnect storms:** agents reconnect with jittered exponential backoff (1 second to 60 seconds), and the server caps how many streams it sets up at once.
+- **Load balancers:** both sides send HTTP/2 keepalive pings every 30 seconds, with a matching server enforcement policy, so idle timeouts don't cut streams.
+- **Disconnected clusters** are shown as "stale since T". Their incidents are neither resolved nor refreshed until the stream returns.
+
+### Remediation hand-off
+
+External systems use the server's REST API instead of `MeshResolution`:
+
+1. `GET /v1/proposals?state=Approved` lists approved fixes.
+2. `POST /v1/proposals/{id}/claim` moves a proposal to `InProgress`, with the claimant and a lease (default 15 minutes). Only one claimant at a time, so a fix isn't applied twice by competing consumers.
+3. `POST /v1/proposals/{id}/outcome` finishes it. Reporting an outcome is required to finish a claim; if the lease expires first, the proposal returns to `Approved`.
+
+The patch's leading `test` op on the target's `resourceVersion` (in v0.1 already) means a duplicate apply fails rather than editing the wrong element. talam still never applies a fix.
+
+**Authentication on REST writes is a Phase 1 requirement.** Once automated systems act on approved proposals, the decision, claim and outcome endpoints are the write path into every cluster. They need authenticated callers; `decidedBy` and `appliedBy` taken from the authenticated principal rather than free text; and consumers limited to the clusters they're allowed to act on. The dashboard and `talamctl` stay on REST with the same authentication.
+
+### Open question: who chooses the server's tool calls?
+
+- **Code only** (ADR-0006 today): a fixed table maps each analyzer to the evidence to fetch. Predictable and cheap, but the LLM can't follow up.
+- **Code first, then LLM follow-ups within a cap:** the table fetches the first evidence bundle, then the LLM may make a capped number of further tool calls. More useful, but it reverses ADR-0006's "never agentic" rule.
+
+Recommendation: the second option, but only once the data-exposure rules above are in place, since with LLM-chosen calls they become the whole safety argument. To be settled before Phase 2.
+
+## Consequences
+
+**Gains**
+- Incident state exists in exactly one place, and the agent's sync machinery is deleted.
+- Agents, people and automated consumers all have authenticated identities.
+- The server can ask clusters questions without any inbound access to them.
+- One per-cluster component instead of two (agent plus mesh-mcp).
+
+**Costs**
+- No `kubectl get meshincidents` inside clusters; incidents are visible through the server only.
+- External systems need network access to the server, rather than watching a local CRD.
+- gRPC over HTTP/2 has to pass through whatever load balancers sit in front of the server, with keepalives configured.
+- A single active server replica until a later ADR adds shared state and routing.
+- A protocol of our own to version and maintain, instead of a plain POST.
+
+**Implementation phases**
+1. The proto; TLS and token auth with rotation; the `Report` RPC with ACK/NACK, analyzer status and the report rules; leader election; the claim/lease hand-off and authentication on REST writes; the `TalamAgent` rename. Remove the incident CRDs and sync loops.
+2. The `Tools` RPC: move mesh-mcp's tools into the agent with redacted views, namespace scope and the audit log; proxy allowlisted `MCPServer` tools; replace the server's direct mesh-mcp calls. Settle the open question first.
+3. Maybe later: the server pushing agent configuration down the `Report` stream. Until then, `TalamAgent` stays the only source of agent config.

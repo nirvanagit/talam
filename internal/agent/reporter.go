@@ -36,10 +36,11 @@ func NewReporter(serverURL, cluster string, log *slog.Logger) *Reporter {
 
 // Report sends findings (plus any buffered backlog). An empty batch is still
 // sent: it tells the server "this cluster scanned clean", which is what lets
-// incidents resolve.
-func (r *Reporter) Report(ctx context.Context, findings []mesh.Finding) {
+// incidents resolve. failed lists analyzers that errored this scan, so the
+// server doesn't treat their missing findings as resolved.
+func (r *Reporter) Report(ctx context.Context, findings []mesh.Finding, failed []string) {
 	batch := append(r.pending, findings...)
-	if err := r.post(ctx, batch); err != nil {
+	if err := r.post(ctx, batch, failed); err != nil {
 		r.Log.Warn("report failed, buffering", "buffered", len(batch), "err", err)
 		const maxBuffer = 10000
 		if len(batch) > maxBuffer {
@@ -51,8 +52,8 @@ func (r *Reporter) Report(ctx context.Context, findings []mesh.Finding) {
 	r.pending = nil
 }
 
-func (r *Reporter) post(ctx context.Context, findings []mesh.Finding) error {
-	body, err := json.Marshal(api.ReportRequest{Cluster: r.Cluster, Findings: findings})
+func (r *Reporter) post(ctx context.Context, findings []mesh.Finding, failed []string) error {
+	body, err := json.Marshal(api.ReportRequest{Cluster: r.Cluster, Findings: findings, FailedAnalyzers: failed})
 	if err != nil {
 		return err
 	}
