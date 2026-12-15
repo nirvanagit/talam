@@ -4,24 +4,21 @@ Step-by-step guides for common tasks with talam.
 
 ## Quick Reference
 
-### Patch a MeshIncident to mark it as reviewed
+In v0.1, `MeshIncident` and `MeshResolution` live in `talam-system` in the agent's own cluster. Commands that go through talam-server assume `make port-forward` is running.
+
+### Approve or reject a proposal
+
+Decisions go through talam-server, not `kubectl` — the agent overwrites `MeshResolution.spec` from the server on every sync, so a direct `kubectl patch` of `spec.approved` is undone within 15 seconds.
 
 ```bash
-kubectl patch meshincident <name> -n <namespace> \
-  -p '{"status":{"reviewedBy":"user@example.com"}}'
-```
-
-### Reject a resolution proposal
-
-```bash
-kubectl patch meshresolution <name> -n <namespace> \
-  -p '{"spec":{"approved":false}}'
+./bin/talamctl approve <proposal-id> <your-name>
+./bin/talamctl reject  <proposal-id> <your-name> "reason"
 ```
 
 ### View the LLM's explanation
 
 ```bash
-kubectl get meshincident <name> -n <namespace> -o jsonpath='{.status.explanation}'
+kubectl get meshincident <name> -n talam-system -o jsonpath='{.status.explanation}'
 ```
 
 ### Check if a resolution has been applied
@@ -29,7 +26,7 @@ kubectl get meshincident <name> -n <namespace> -o jsonpath='{.status.explanation
 talam never applies a resolution itself ([ADR-0007](decisions/0007-agent-never-applies-remediation.md)) — this checks whether an external system has reported an outcome:
 
 ```bash
-kubectl get meshresolution <name> -n <namespace> -o jsonpath='{.status.outcome}'
+kubectl get meshresolution <name> -n talam-system -o jsonpath='{.status.outcome}'
 # Empty until an external system reports; then "Applied" or "Failed"
 ```
 
@@ -38,39 +35,27 @@ kubectl get meshresolution <name> -n <namespace> -o jsonpath='{.status.outcome}'
 If nothing in the cluster is watching `MeshResolution` objects, apply the patch yourself and report it so talam's incident tracking closes:
 
 ```bash
-kubectl patch meshresolution <name> -n <namespace> --subresource=status -p \
+kubectl patch meshresolution <name> -n talam-system --subresource=status --type=merge -p \
   '{"status":{"outcome":"Applied","appliedBy":"me","appliedAt":"'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'"}}'
 ```
 
-### Restart talam-agent to resync from server
+### Restart talam-agent
+
+The operator names the agent Deployment `talam-agent-<MeshDiagnostics name>` (`talam-agent-kind-local` for the sample):
 
 ```bash
-kubectl rollout restart deployment/talam-agent -n talam-system
+kubectl rollout restart deployment/talam-agent-kind-local -n talam-system
 ```
 
-### List all incidents in a namespace
+### List, inspect, or watch incidents
 
 ```bash
-kubectl get meshincidents -n <namespace>
+kubectl get meshincidents -n talam-system
+kubectl get meshincident <name> -n talam-system -o yaml
+kubectl get meshincidents -n talam-system -w
 ```
 
-### View incident details
-
-```bash
-kubectl get meshincident <name> -n <namespace> -o yaml
-```
-
-### Watch for new incidents in real-time
-
-```bash
-kubectl get meshincidents -n <namespace> -w
-```
-
-### Delete a resolved incident
-
-```bash
-kubectl delete meshincident <name> -n <namespace>
-```
+Deleting a `MeshIncident` by hand doesn't help: the agent recreates it from talam-server on the next sync.
 
 ## Coming Soon
 

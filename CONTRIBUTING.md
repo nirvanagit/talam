@@ -5,7 +5,9 @@
 - `cmd/talam-operator/` — operator entrypoint. See [`docs/components/operator/README.md`](docs/components/operator/README.md).
 - `cmd/talam-agent/` — agent entrypoint. See [`docs/components/agent/README.md`](docs/components/agent/README.md).
 - `cmd/talam-server/` — server entrypoint. See [`docs/components/server/README.md`](docs/components/server/README.md).
-- `api/v1alpha1/` — CRD types (`MeshDiagnostics`, `MeshFinding`). See [`docs/api/crds.md`](docs/api/crds.md).
+- `cmd/talam-mesh-mcp/` — read-only Istio MCP server. See [`docs/components/mesh-mcp/README.md`](docs/components/mesh-mcp/README.md).
+- `cmd/talamctl/` — CLI for listing incidents and approving/rejecting proposals.
+- `api/v1alpha1/` — CRD types (`MeshDiagnostics`, `MeshIncident`, `MeshResolution`, `ModelBinding`, `MCPServer`). See [`docs/api/crds.md`](docs/api/crds.md).
 - `internal/` — private implementation shared across components (analyzer engine, collectors, LLM gateway).
 - `pkg/` — code intended for reuse outside this module (the `Analyzer` interface itself lives here so a future out-of-tree analyzer plugin can implement it).
 

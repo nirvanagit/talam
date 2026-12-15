@@ -287,8 +287,8 @@ func incidentInCluster(inc *api.Incident, cluster string) bool {
 }
 
 // withCompleteLocked computes Incident.Complete: true once every proposal for
-// this incident has been Performed (Applied or Failed) and there's at least
-// one. A Rejected proposal leaves the incident incomplete — see ADR-0005.
+// this incident has a reported outcome (Applied or Failed) and there's at
+// least one. A Rejected proposal leaves the incident incomplete — see ADR-0005.
 // Caller must hold s.mu.
 func (s *Store) withCompleteLocked(inc api.Incident) api.Incident {
 	n := 0

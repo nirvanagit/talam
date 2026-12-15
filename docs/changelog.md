@@ -11,7 +11,12 @@ All notable changes to talam are documented here. This project follows [semantic
   - `MeshResolutionStatus.performed` removed; replaced by `status.outcome` (`"Applied"` | `"Failed"`, written externally) and `status.appliedBy`.
   - `MeshResolutionStatus.dryRunDiff` removed — talam's dry-run validation required the same RBAC write verb this change removes, so it no longer exists; a consuming system does its own pre-apply validation.
   - `MeshIncidentStatus.complete` now derives from `status.outcome` being non-empty across referenced resolutions, instead of `status.performed`.
-- If no external system is subscribed to `MeshResolution` in a cluster, the escape hatch is a direct `kubectl patch` against the resolution's `status` subresource after applying the change by hand — see [Getting Started, step 5](getting-started.md#5-approve-a-remediation).
+- If no external system is subscribed to `MeshResolution` in a cluster, the escape hatch is a direct `kubectl patch` against the resolution's `status` subresource after applying the change by hand — see [Getting Started, step 4](getting-started.md#4-apply-it-yourself-then-report-back).
+
+### Accepted, not yet implemented
+
+- [ADR-0008](decisions/0008-kubernetes-native-fleet-transport.md): replace the agent↔server REST API with cross-cluster Kubernetes objects.
+- [ADR-0009](decisions/0009-agent-side-evidence-gathering-and-fleet-correlation.md): move MCP evidence gathering from talam-server to the agent.
 
 ## [v0.1.0] — 2026-09-17
 
@@ -33,9 +38,11 @@ All notable changes to talam are documented here. This project follows [semantic
 - `ModelBinding` — Configure LLM provider/model per namespace (Kubernetes-native env var alternative)
 
 **Analyzers (Istio):**
-- `istio-mismatch-routes` — VirtualService route missing in DestinationRule
-- `destination-rule-unused` — DestinationRule defined but no VirtualService routes to it
-- `mtls-policy-mismatch` — PeerAuthentication and DestinationRule mTLS modes conflict
+- `istio.destinationrule.orphaned-subset` — DestinationRule subset selector matches no pods with live endpoints
+- `istio.virtualservice.dangling-host` — VirtualService routes to a host with no backing Service/ServiceEntry
+- `istio.gateway.unbound-selector` — Gateway selector matches no ingress workload
+
+The other five analyzers in the [catalog](api/analyzer-catalog.md) are designed but not implemented.
 
 **Workflow:**
 - Deterministic analyzer-first detection (no LLM guessing)
@@ -59,7 +66,7 @@ All notable changes to talam are documented here. This project follows [semantic
 - Manual approval required (no auto-apply policies yet)
 - MCP evidence enrichment is Istio-specific
 - No cluster federation (single cluster per agent)
-- LLM provider must be configured via env var (ModelBinding CRD planned for v0.2)
+- Agent↔server transport is plain HTTP with no authentication (fixed by [ADR-0008](decisions/0008-kubernetes-native-fleet-transport.md), not yet implemented)
 
 ### Breaking Changes
 

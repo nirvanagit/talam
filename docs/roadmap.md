@@ -20,7 +20,7 @@ talam is in active development. Here's what's planned.
 - Istio only (other meshes supported in v0.2+)
 - Manual approval required, and closing the loop needs an external system subscribed to `MeshResolution` in-cluster — no such system, no automatic apply, only the `kubectl` escape hatch
 - Single cluster per agent (federation in v0.2)
-- LLM provider via env var (ModelBinding CRD in v0.2)
+- Agent↔server transport is plain HTTP with no authentication — [ADR-0008](decisions/0008-kubernetes-native-fleet-transport.md) replaces it with Kubernetes RBAC, not yet implemented
 
 ---
 

@@ -2,7 +2,7 @@
 
 **Related:** reads [`0001`](../decisions/0001-server-agent-operator-split.md), [`0002`](../decisions/0002-deterministic-analyzers-then-llm.md), [`0003`](../decisions/0003-human-in-the-loop-remediation.md), [`0004`](../decisions/0004-mesh-agnostic-analyzer-interface.md), [`0007`](../decisions/0007-agent-never-applies-remediation.md), [`0008`](../decisions/0008-kubernetes-native-fleet-transport.md), [`0009`](../decisions/0009-agent-side-evidence-gathering-and-fleet-correlation.md); links out to every node under [`../components/`](../components/) and [`../concepts/`](../concepts/)
 
-**Note:** the fleet-wide diagram and REST-call descriptions further below (`GET /v1/incidents`, `POST /v1/findings`, etc.) still describe the v0.1 transport, which [ADR-0008](../decisions/0008-kubernetes-native-fleet-transport.md) supersedes with cross-cluster Kubernetes watches. That diagram is pending an update; the single-cluster diagram immediately below is current.
+> **Design vs. implementation.** The single-cluster diagrams below show the **target design** from [ADR-0008](../decisions/0008-kubernetes-native-fleet-transport.md) and [ADR-0009](../decisions/0009-agent-side-evidence-gathering-and-fleet-correlation.md), which are accepted but **not yet implemented**. The v0.1 code still runs the REST transport the fleet-wide diagram describes: the agent posts findings to `POST /v1/findings`, polls `GET /v1/incidents` / `GET /v1/proposals`, and mirrors them into `MeshIncident`/`MeshResolution` objects in its *own* cluster; talam-server (not the agent) calls `talam-mesh-mcp`. [ADR-0007](../decisions/0007-agent-never-applies-remediation.md) (agent never applies remediation) *is* implemented.
 
 talam reads Kubernetes and Istio API objects, runs deterministic analyzers against them, and hands the results to an LLM to explain in plain English — the same loop k8sgpt runs one layer down the stack. talam's failures live one layer up: not "pod won't schedule" but "pod is healthy, mesh routing is not."
 
@@ -15,7 +15,7 @@ talam reads Kubernetes and Istio API objects, runs deterministic analyzers again
 
 ## System topology
 
-### Single-cluster view
+### Single-cluster view (target design — ADR-0008/0009, not yet implemented)
 
 Each mesh-bearing cluster runs one [operator](../components/operator/README.md) and one [agent](../components/agent/README.md). A single diagram trying to show setup, detection, *and* remediation together turned out to be the reason this section was hard to follow — split below into the two halves of the agent's job, each simple enough to read without a legend.
 
@@ -111,9 +111,9 @@ flowchart TB
 
 Cyan is the operator, teal the agent, violet the external system that actually applies remediation — the same two-arrow rule as before: no two components ever write to the same target. Local CRD state (`MeshDiagnostics`, the `MeshResolution` mirror) is queryable with `kubectl get` in the spoke cluster; `MeshIncident` and the canonical `MeshResolution` only exist in the server's cluster.
 
-### Fleet-wide view
+### Fleet-wide view (v0.1 as implemented)
 
-Agents from multiple clusters report findings to a central talam-server, which coordinates with an LLM provider:
+Agents from multiple clusters report findings to a central talam-server over HTTP, which coordinates with an LLM provider. This is what the code does today; ADR-0008 replaces the HTTP legs with cross-cluster Kubernetes objects:
 
 ```mermaid
 flowchart TB

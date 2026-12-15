@@ -2,154 +2,77 @@
 
 talam detects mesh misconfigurations automatically and proposes fixes. This guide walks you through a local setup.
 
+This describes v0.1 as implemented. [ADR-0008](decisions/0008-kubernetes-native-fleet-transport.md) and [ADR-0009](decisions/0009-agent-side-evidence-gathering-and-fleet-correlation.md) are accepted but not built yet, so `MeshIncident`/`MeshResolution` still live in the agent's own cluster here.
+
 ## Prerequisites
 
-- Kubernetes 1.26+ (local cluster via kind, minikube, or Docker Desktop)
-- Istio 1.17+ installed in the cluster
-- kubectl configured to access your cluster
-- Go 1.21+ (to build from source)
+- Go, Docker, [kind](https://kind.sigs.k8s.io/), [istioctl](https://istio.io/latest/docs/setup/getting-started/), and kubectl on your `PATH`
+- An `ANTHROPIC_API_KEY` exported, so the in-cluster talam-server can reach an LLM (or see the [README](../README.md#run-it-locally) for the host-side `claude` CLI alternative)
 
-## 1. Set up a test cluster
-
-Create a local Kubernetes cluster with Istio:
-
-```bash
-kind create cluster --name talam-demo
-istioctl install --set profile=demo -y
-```
-
-Deploy a sample application:
-
-```bash
-kubectl create namespace demo
-kubectl label namespace demo istio-injection=enabled
-kubectl apply -n demo -f https://raw.githubusercontent.com/istio/istio/release-1.17/samples/bookinfo/platform/kube/bookinfo.yaml
-```
-
-## 2. Deploy talam
-
-Clone the repository and deploy talam-operator:
+## 1. Stand everything up
 
 ```bash
 git clone https://github.com/nirvanagit/talam.git
 cd talam
-kubectl apply -k deploy/crds
-kubectl apply -k deploy/operator
+export ANTHROPIC_API_KEY=...
+make up
 ```
 
-Verify the operator is running:
+`make up` creates a kind cluster (`talam-demo`), installs Istio, builds and loads the images, installs the CRDs, deploys talam-operator + talam-server + talam-mesh-mcp, applies a sample [`MeshDiagnostics`](../deploy/operator/meshdiagnostics-sample.yaml) (which makes the operator deploy talam-agent), applies a demo mesh with two deliberately broken configs, and waits until the server has an LLM explanation for each. `make help` lists the individual targets.
+
+## 2. Look at what talam found
+
+The demo mesh trips two analyzers: `istio.destinationrule.orphaned-subset` (a `DestinationRule` subset that matches no pods) and `istio.virtualservice.dangling-host` (a `VirtualService` routing to a host that doesn't exist). See the [analyzer catalog](api/analyzer-catalog.md).
 
 ```bash
-kubectl get deployment -n talam-system talam-operator
+kubectl get meshincidents -n talam-system
+kubectl get meshincident <name> -n talam-system -o jsonpath='{.status.explanation}'
 ```
 
-## 3. Deploy talam-server and talam-agent
-
-Create a MeshDiagnostics object to configure talam:
-
-```yaml
-apiVersion: talam.io/v1alpha1
-kind: MeshDiagnostics
-metadata:
-  name: default
-  namespace: talam-system
-spec:
-  serverEndpoint: "http://talam-server:8080"
-  scanInterval: 5m
-  enabledAnalyzers:
-    - "istio-mismatch-routes"
-    - "destination-rule-unused"
-    - "mtls-policy-mismatch"
-```
-
-Apply it:
+Or through talam-server:
 
 ```bash
-kubectl apply -f meshdiagnostics.yaml
+make port-forward          # dashboard at http://localhost:8443
+./bin/talamctl incidents
+./bin/talamctl proposals Pending
 ```
 
-Deploy the server and agent:
+## 3. Approve a remediation
 
 ```bash
-kubectl apply -k deploy/server
-kubectl apply -k deploy/agent
+./bin/talamctl approve <proposal-id> <your-name>
 ```
 
-Check their status:
+Within one sync interval (15s) the agent mirrors the approval onto the matching `MeshResolution` as `spec.approved: true`. That field is advisory ([ADR-0007](decisions/0007-agent-never-applies-remediation.md)):
 
 ```bash
-kubectl get pods -n talam-system
-kubectl logs -n talam-system deployment/talam-server
-kubectl logs -n talam-system deployment/talam-agent
+kubectl get meshresolutions -n talam-system
+kubectl get meshresolution <proposal-id> -n talam-system -o yaml
 ```
 
-## 4. Trigger your first scan
+`spec.patch` is the proposed fix, pinned to the `spec.targetResourceVersion` it was computed against.
 
-Port-forward to the server:
+## 4. Apply it yourself, then report back
+
+**talam does not apply this patch.** `MeshResolution` is the artifact you, a GitOps controller, or an existing config pipeline acts on. For this walkthrough, apply it by hand:
 
 ```bash
-kubectl port-forward -n talam-system svc/talam-server 8080:8080
+kubectl patch destinationrule httpbin -n demo --type=json \
+  -p "$(kubectl get meshresolution <proposal-id> -n talam-system -o jsonpath='{.spec.patch}')"
 ```
 
-Manually trigger a scan (or wait for the next interval):
+Then report the outcome so the incident closes:
 
 ```bash
-curl -X POST http://localhost:8080/v1/scan \
-  -H "Content-Type: application/json" \
-  -d '{"namespace": "demo"}'
-```
-
-Watch incidents appear:
-
-```bash
-kubectl get meshincidents -n demo -w
-```
-
-## 5. Approve a remediation
-
-List pending resolutions:
-
-```bash
-kubectl get meshresolutions -n demo
-```
-
-View a resolution's details:
-
-```bash
-kubectl get meshresolution <name> -n demo -o yaml
-```
-
-`spec.patch` is the proposed fix, pinned to the exact `spec.targetResourceVersion` it was computed against. When ready, approve it via the dashboard or `talamctl` — this flips `spec.approved: true` on the object (advisory metadata; see [ADR-0007](decisions/0007-agent-never-applies-remediation.md)):
-
-```bash
-kubectl patch meshresolution <name> -n demo -p '{"spec":{"approved":true}}'
-```
-
-**talam does not apply this patch itself.** `MeshResolution` is the artifact you (or a GitOps controller, or an existing config pipeline already watching this cluster) subscribe to and act on. For this walkthrough, apply it by hand:
-
-```bash
-# Read spec.target and spec.patch from the resolution above, then:
-kubectl patch destinationrule <target-name> -n demo \
-  --type=json -p "$(kubectl get meshresolution <name> -n demo -o jsonpath='{.spec.patch}')"
-```
-
-Then report the outcome back onto the resolution so talam's incident tracking closes the loop:
-
-```bash
-kubectl patch meshresolution <name> -n demo --subresource=status -p \
+kubectl patch meshresolution <proposal-id> -n talam-system --subresource=status --type=merge -p \
   '{"status":{"outcome":"Applied","appliedBy":"me","appliedAt":"'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'"}}'
 ```
 
-Watch the agent relay it to talam-server:
+The agent relays the outcome to talam-server and marks `status.outcomeReported: true`; once every resolution for the incident has an outcome, `MeshIncident.status.complete` flips to `true`:
 
 ```bash
-kubectl logs -n talam-system deployment/talam-agent -f
-```
-
-Check the incident status:
-
-```bash
-kubectl get meshincident <incident-name> -n demo -o yaml
+make logs-agent
+kubectl get meshincident <incident-name> -n talam-system -o jsonpath='{.status.complete}'
 ```
 
 ## Next steps
@@ -162,14 +85,14 @@ kubectl get meshincident <incident-name> -n demo -o yaml
 ## Troubleshooting
 
 **No incidents showing up?**
-- Check server logs: `kubectl logs -n talam-system deployment/talam-server`
-- Verify the cluster has actual misconfigurations (talam detects real issues, not test noise)
-- Check MeshDiagnostics is applied and scanInterval has passed
+- Check server logs: `make logs-server`
+- Check the operator deployed the agent: `kubectl get meshdiagnostics` should show `Healthy: true`
+- Check `ANTHROPIC_API_KEY` was set before `make deploy` — without it, findings are ingested but explanations fail
 
 **Resolution's outcome isn't showing up on the incident?**
 - Verify `status.outcome` is actually set on the `MeshResolution` (talam-agent never sets this itself — see [ADR-0007](decisions/0007-agent-never-applies-remediation.md))
 - Check `status.outcomeReported` — if `false`, the agent hasn't successfully relayed it to talam-server yet
-- Check agent logs for relay errors: `kubectl logs -n talam-system deployment/talam-agent -f`
+- Check agent logs for relay errors: `make logs-agent`
 
 **Can't see mesh resources?**
 - Verify Istio is installed: `kubectl get ns istio-system`
