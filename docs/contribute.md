@@ -10,10 +10,8 @@ Be kind. Assume good intent. If you experience or witness a problem, [reach out]
 
 ### Prerequisites
 
-- Go 1.21+
-- Kubernetes 1.26+ (kind or similar for local testing)
-- Istio 1.17+ (to test analyzers)
-- kubectl, kustomize
+- Go (the version in `go.mod`)
+- Docker, [kind](https://kind.sigs.k8s.io/), [istioctl](https://istio.io/latest/docs/setup/getting-started/), kubectl — only for running against a live cluster
 
 ### Clone and Build
 
@@ -21,14 +19,9 @@ Be kind. Assume good intent. If you experience or witness a problem, [reach out]
 git clone https://github.com/nirvanagit/talam.git
 cd talam
 
-# Build all binaries
-make build
-
-# Run tests
-make test
-
-# Run locally against a live cluster
-make deploy
+make build   # all binaries to bin/
+make test    # unit tests, no cluster required
+make up      # kind cluster + Istio + talam + broken demo mesh, verified end to end
 ```
 
 ### Project Structure
@@ -40,16 +33,19 @@ talam/
 │   ├── talam-operator/    # Operator binary
 │   ├── talam-server/      # Server binary
 │   ├── talam-agent/       # Agent binary
-│   └── talam-mesh-mcp/    # Istio introspection MCP server
+│   ├── talam-mesh-mcp/    # Istio introspection MCP server
+│   └── talamctl/          # CLI for incidents and approve/reject
 ├── internal/
-│   ├── analyzer/          # Detection logic (deterministic)
-│   ├── operator/          # Operator reconcilers
-│   ├── agent/             # Agent reconcilers (CRD sync, apply)
-│   ├── server/            # API, LLM coordination, MCP registry
+│   ├── analyzers/istio/   # Detection logic (deterministic); registered in All()
+│   ├── collect/istio/     # Builds the mesh snapshot analyzers run against
+│   ├── operator/          # Operator reconciler (agent RBAC + Deployment)
+│   ├── agent/             # Scan loop, reporter, CRD sync, outcome relay — never applies remediation
+│   ├── server/            # REST API, store, LLM gateway, MCP registry and enrichment
 │   └── meshmcp/           # Mesh-specific MCP tools
-├── deploy/                # Kubernetes manifests (CRDs, RBAC, deployments)
-├── docs/                  # Architecture and design documentation (markdown)
-└── site/                  # Hugo documentation website (optional)
+├── pkg/                   # Shared wire types and the Analyzer interface
+├── deploy/                # Kubernetes manifests (CRDs, RBAC, deployments, demo mesh)
+├── scripts/               # kind config, Istio install, end-to-end verify
+└── docs/                  # Architecture and design documentation (markdown)
 ```
 
 ## Contribution Types
@@ -98,10 +94,10 @@ Have an idea? [Discuss it first](https://github.com/nirvanagit/talam/discussions
 
 Analyzers are deterministic rule-based checks. To add one:
 
-1. Implement the [analyzer interface](concepts/analyzer-interface.md)
-2. Add tests (use real xDS data from istioctl or KIND)
+1. Implement the [analyzer interface](concepts/analyzer-interface.md) in `internal/analyzers/istio/`
+2. Add fixture-based tests alongside it (see `analyzers_test.go`)
 3. Document the check in [analyzer-catalog.md](api/analyzer-catalog.md)
-4. Wire it into the server's analyzer catalog
+4. Register it in `All()` in `internal/analyzers/istio/helpers.go` — analyzers run in the agent, not the server
 
 ## Review Process
 
@@ -132,17 +128,9 @@ Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `chore`
 ## Running Tests Locally
 
 ```bash
-# Unit tests
-make test
-
-# Integration tests (requires a kind cluster)
-make test-integration
-
-# Coverage report
-make test-coverage
-
-# Lint
-make lint
+make test     # unit tests
+make lint     # go vet + tests
+make verify   # end-to-end check against a running `make up` cluster
 ```
 
 ## Development Workflow

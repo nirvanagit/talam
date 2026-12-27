@@ -1,15 +1,19 @@
-// ResolutionReconciler watches local MeshResolution objects and applies the
-// ones a human has authorized — spec.triggered set true, mirrored down by
-// CRDSync from a server-side approval (ADR-0005) — reusing the same
-// resourceVersion-gated apply path as before. It is the sole trigger for
-// Applier.apply; nothing else in this package calls it anymore.
+// ResolutionReconciler watches local MeshResolution objects for an outcome
+// that some external system has reported (status.outcome, set by whatever
+// applied the patch — a GitOps controller, a custom operator, a human via
+// kubectl) and relays it to talam-server. talam-agent never applies a patch
+// itself; see ADR-0007
+// (docs/decisions/0007-agent-never-applies-remediation.md). It is the sole
+// caller of OutcomeReporter.reportOutcome; nothing else in this package
+// calls it.
 package agent
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -18,14 +22,33 @@ import (
 	"k8s.io/client-go/dynamic"
 
 	"github.com/nirvanagit/talam/pkg/api"
-	"github.com/nirvanagit/talam/pkg/mesh"
+)
+
+const (
+	relayBackoffBase = 5 * time.Second
+	relayBackoffMax  = 5 * time.Minute
 )
 
 type ResolutionReconciler struct {
-	Namespace string
-	Dynamic   dynamic.Interface
-	Applier   *Applier
-	Log       *slog.Logger
+	Namespace       string
+	Dynamic         dynamic.Interface
+	OutcomeReporter *OutcomeReporter
+	Log             *slog.Logger
+
+	// Now defaults to time.Now; tests override it.
+	Now func() time.Time
+
+	mu      sync.Mutex
+	backoff map[string]relayBackoff // by resolution name
+}
+
+// relayBackoff tracks transient relay failures for one outcome of one
+// resolution. It is in memory only: after a restart the agent simply retries
+// once immediately, which the server's idempotent RecordOutcome tolerates.
+type relayBackoff struct {
+	outcome  string
+	failures int
+	next     time.Time
 }
 
 func (r *ResolutionReconciler) Run(ctx context.Context, interval time.Duration) {
@@ -41,6 +64,13 @@ func (r *ResolutionReconciler) Run(ctx context.Context, interval time.Duration) 
 	}
 }
 
+func (r *ResolutionReconciler) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
 func (r *ResolutionReconciler) reconcileOnce(ctx context.Context) {
 	list, err := r.Dynamic.Resource(gvrMeshResolution).Namespace(r.Namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
@@ -49,118 +79,113 @@ func (r *ResolutionReconciler) reconcileOnce(ctx context.Context) {
 	}
 	for i := range list.Items {
 		obj := &list.Items[i]
-		triggered, _, _ := unstructured.NestedBool(obj.Object, "spec", "triggered")
-		performed, _, _ := unstructured.NestedBool(obj.Object, "status", "performed")
-		outcomeReported, _, _ := unstructured.NestedBool(obj.Object, "status", "outcomeReported")
+		outcome, _, _ := unstructured.NestedString(obj.Object, "status", "outcome")
+		reported, _, _ := unstructured.NestedString(obj.Object, "status", "reportedOutcome")
+		rejected, _, _ := unstructured.NestedString(obj.Object, "status", "relayErrorOutcome")
 
 		switch {
-		case triggered && !performed:
-			// Not yet applied: apply now. This never re-runs once performed
-			// is true, however reportOutcome below turns out — an apply is
-			// never retried, only the report of it (see MeshResolutionStatus).
-			if err := r.applyAndRecord(ctx, obj); err != nil {
-				r.Log.Error("resolution reconcile failed", "resolution", obj.GetName(), "err", err)
-			}
-		case performed && !outcomeReported:
-			// Already applied (or failed to), but talam-server never
-			// acknowledged it — retry only the report, never the apply.
-			if err := r.retryOutcomeReport(ctx, obj); err != nil {
-				r.Log.Warn("outcome report retry failed", "resolution", obj.GetName(), "err", err)
-			}
+		case outcome == "" || outcome == reported:
+			r.clearBackoff(obj.GetName())
+		case outcome == rejected:
+			// The server permanently refused this exact outcome. Don't retry
+			// until the external system reports a different one.
+		case !r.due(obj.GetName(), outcome):
+		default:
+			r.relayOutcome(ctx, obj, outcome)
 		}
 	}
 }
 
-func (r *ResolutionReconciler) applyAndRecord(ctx context.Context, obj *unstructured.Unstructured) error {
-	p, err := proposalFromResolutionSpec(obj)
-	if err != nil {
-		return fmt.Errorf("invalid spec: %w", err)
-	}
-
-	outcome := r.Applier.apply(ctx, p)
-
-	// "performed" is unconditionally true here: reaching this call at all
-	// means an apply was attempted (Applied) or refused/failed (Failed) —
-	// either way it's no longer "not yet tried", which is the only state
-	// "performed" needs to distinguish (see ADR-0005). It never flips back,
-	// and it never causes another call to Applier.apply.
+// relayOutcome sends one outcome to talam-server and records the result on
+// the object. Success sets reportedOutcome to the value actually sent; a
+// permanent rejection is recorded in relayError so it isn't retried; a
+// transient failure backs off exponentially.
+func (r *ResolutionReconciler) relayOutcome(ctx context.Context, obj *unstructured.Unstructured, outcome string) {
+	name := obj.GetName()
 	serverProposalID, _, _ := unstructured.NestedString(obj.Object, "spec", "serverProposalId")
-	reportErr := r.Applier.reportOutcome(ctx, serverProposalID, outcome)
+	appliedBy, _, _ := unstructured.NestedString(obj.Object, "status", "appliedBy")
+	detail, _, _ := unstructured.NestedString(obj.Object, "status", "detail")
 
-	status := map[string]any{
-		"performed":       true,
-		"outcomeReported": reportErr == nil,
-		"dryRunDiff":      outcome.DryRunDiff,
-		"detail":          outcome.Detail,
-	}
-	if outcome.Success {
-		status["phase"] = string(api.ProposalApplied)
-		status["appliedAt"] = time.Now().UTC().Format(time.RFC3339)
-	} else {
-		status["phase"] = string(api.ProposalFailed)
-	}
+	err := r.OutcomeReporter.reportOutcome(ctx, serverProposalID, api.OutcomeRequest{
+		Success:   outcome == string(api.ProposalApplied),
+		AppliedBy: appliedBy,
+		Detail:    detail,
+	})
 
-	body, err := json.Marshal(map[string]any{"status": status})
+	var rerr *relayError
+	switch {
+	case err == nil:
+		r.clearBackoff(name)
+		r.patchStatus(ctx, obj, map[string]any{
+			"reportedOutcome":   outcome,
+			"phase":             outcome,
+			"relayError":        nil,
+			"relayErrorOutcome": nil,
+		})
+	case errors.As(err, &rerr) && rerr.permanent():
+		r.clearBackoff(name)
+		r.Log.Warn("outcome relay rejected; not retrying until the outcome changes",
+			"resolution", name, "outcome", outcome, "err", err)
+		r.patchStatus(ctx, obj, map[string]any{
+			"relayError":        err.Error(),
+			"relayErrorOutcome": outcome,
+		})
+	default:
+		delay := r.recordFailure(name, outcome)
+		r.Log.Warn("outcome relay failed; will retry", "resolution", name, "outcome", outcome, "retryIn", delay, "err", err)
+	}
+}
+
+// patchStatus merge-patches status with the object's resourceVersion as a
+// precondition, so an outcome written after we read the object makes the
+// patch conflict instead of being marked handled without ever being sent.
+// A conflict needs no special handling: the next tick re-reads the object
+// and relays the newer outcome.
+func (r *ResolutionReconciler) patchStatus(ctx context.Context, obj *unstructured.Unstructured, status map[string]any) {
+	body, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{"resourceVersion": obj.GetResourceVersion()},
+		"status":   status,
+	})
 	if err != nil {
-		return err
+		r.Log.Error("marshal status patch", "resolution", obj.GetName(), "err", err)
+		return
 	}
 	if _, err := r.Dynamic.Resource(gvrMeshResolution).Namespace(r.Namespace).
 		Patch(ctx, obj.GetName(), types.MergePatchType, body, metav1.PatchOptions{}, "status"); err != nil {
-		return fmt.Errorf("status patch: %w", err)
+		r.Log.Info("status patch did not apply; will re-read next tick", "resolution", obj.GetName(), "err", err)
 	}
-	return nil
 }
 
-// retryOutcomeReport re-sends the already-computed outcome to talam-server
-// for a resolution that was performed locally but never got acknowledged —
-// no apply happens here, just the report.
-func (r *ResolutionReconciler) retryOutcomeReport(ctx context.Context, obj *unstructured.Unstructured) error {
-	serverProposalID, _, _ := unstructured.NestedString(obj.Object, "spec", "serverProposalId")
-	phase, _, _ := unstructured.NestedString(obj.Object, "status", "phase")
-	dryRunDiff, _, _ := unstructured.NestedString(obj.Object, "status", "dryRunDiff")
-	detail, _, _ := unstructured.NestedString(obj.Object, "status", "detail")
-
-	outcome := api.OutcomeRequest{
-		Success:    phase == string(api.ProposalApplied),
-		DryRunDiff: dryRunDiff,
-		Detail:     detail,
-	}
-	if err := r.Applier.reportOutcome(ctx, serverProposalID, outcome); err != nil {
-		return err
-	}
-
-	body, err := json.Marshal(map[string]any{"status": map[string]any{"outcomeReported": true}})
-	if err != nil {
-		return err
-	}
-	_, err = r.Dynamic.Resource(gvrMeshResolution).Namespace(r.Namespace).
-		Patch(ctx, obj.GetName(), types.MergePatchType, body, metav1.PatchOptions{}, "status")
-	return err
+func (r *ResolutionReconciler) due(name, outcome string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b, ok := r.backoff[name]
+	return !ok || b.outcome != outcome || !r.now().Before(b.next)
 }
 
-// proposalFromResolutionSpec adapts a MeshResolution's spec into the
-// api.RemediationProposal shape Applier.apply already knows how to execute.
-func proposalFromResolutionSpec(obj *unstructured.Unstructured) (api.RemediationProposal, error) {
-	spec, _, err := unstructured.NestedMap(obj.Object, "spec")
-	if err != nil || spec == nil {
-		return api.RemediationProposal{}, fmt.Errorf("missing spec")
+func (r *ResolutionReconciler) recordFailure(name, outcome string) time.Duration {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.backoff == nil {
+		r.backoff = map[string]relayBackoff{}
 	}
-	b, err := json.Marshal(spec)
-	if err != nil {
-		return api.RemediationProposal{}, err
+	b := r.backoff[name]
+	if b.outcome != outcome {
+		b = relayBackoff{outcome: outcome}
 	}
-	var wire struct {
-		Target                mesh.ResourceRef  `json:"target"`
-		TargetResourceVersion string            `json:"targetResourceVersion"`
-		Patch                 []api.JSONPatchOp `json:"patch"`
+	b.failures++
+	delay := relayBackoffBase
+	for i := 1; i < b.failures && delay < relayBackoffMax; i++ {
+		delay *= 2
 	}
-	if err := json.Unmarshal(b, &wire); err != nil {
-		return api.RemediationProposal{}, err
-	}
-	return api.RemediationProposal{
-		ID:                    obj.GetName(),
-		Target:                wire.Target,
-		TargetResourceVersion: wire.TargetResourceVersion,
-		Patch:                 wire.Patch,
-	}, nil
+	delay = min(delay, relayBackoffMax)
+	b.next = r.now().Add(delay)
+	r.backoff[name] = b
+	return delay
+}
+
+func (r *ResolutionReconciler) clearBackoff(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.backoff, name)
 }

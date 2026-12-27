@@ -27,7 +27,14 @@ The talam logo is a **teal triangle mesh** — three nodes (clusters/services) c
 - Use on light and dark backgrounds (contrast ≥ 4.5:1)
 - Single color: use `#0f766e`
 
-See [site/static/icons/logo.svg](../site/static/icons/logo.svg) for the SVG.
+```svg
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="30" height="30">
+  <circle cx="12" cy="14" r="5" fill="#0f766e"/>
+  <circle cx="36" cy="14" r="5" fill="#0891b2"/>
+  <circle cx="24" cy="36" r="5" fill="#075985"/>
+  <path d="M12 14 L36 14 M12 14 L24 36 M36 14 L24 36" stroke="#0f766e" stroke-width="2.5" fill="none"/>
+</svg>
+```
 
 ### Color Palette
 
@@ -56,8 +63,8 @@ Every visual should reinforce that talam's findings are rule-based, not guessed.
 ### 2. Clarity Over Prettiness
 Show the mesh state clearly. Color conveys status (green = healthy, yellow = caution, red = error), not decoration.
 
-### 3. Human-in-the-Loop
-Always show dry-run outputs and require explicit approval before applying. Make the review UX prominent.
+### 3. Human-in-the-Loop, and Never talam's Own Hand
+Require explicit approval before a proposal is exposed to whatever external system applies it — talam never applies a patch itself ([ADR-0007](decisions/0007-agent-never-applies-remediation.md)). Make the review UX prominent, and make it visually obvious that "Approved" hands off to another system rather than completing the fix.
 
 ### 4. Audit Trail
 Every action leaves a trace. Logs, proposals, outcomes are all visible and searchable in CRDs.
@@ -67,10 +74,11 @@ Every action leaves a trace. Logs, proposals, outcomes are all visible and searc
 ### Status Indicators
 
 ```
-✓ Applied         (green, checkmark)
+✓ Applied         (green, checkmark — reported by an external system)
 ⏳ Pending        (yellow, hourglass)
 ✗ Failed          (red, X)
 → Proposed        (blue, arrow)
+🔌 Approved, awaiting external system (violet, plug — approved but no outcome reported yet)
 ```
 
 ### Incident Card
@@ -83,7 +91,7 @@ Rule: destination-rule-unused
 Resource: bookinfo/reviews
 Impact: Traffic not reaching v3 backend
 
-Resolutions: 1 (1 approved, pending apply)
+Resolutions: 1 (1 approved, awaiting external system)
 ```
 
 ### Resolution Panel
@@ -92,12 +100,13 @@ Resolutions: 1 (1 approved, pending apply)
 Proposed by: LLM (v0.1)
 Approved by: [user@example.com] ✓
 
-Dry-run output:
-  ✓ Patch applied cleanly
-  ✓ No ResourceVersion conflict
-  
-[Apply] [Reject] [View YAML]
+talam does not apply this patch — approving exposes it to whatever
+system (GitOps, config pipeline, kubectl) is subscribed in this cluster.
+
+[Approve] [Reject] [View Patch YAML] [Copy kubectl command]
 ```
+
+No "Apply" button exists anywhere in the UI — the strongest signal that talam never performs the write itself. A reviewer approves a *proposal*, not an *action*.
 
 ## Content Tone
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -81,9 +82,10 @@ func (s *Server) handleListProposals(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.Store.ListProposals(state, cluster))
 }
 
-// handleDecide is the CLI/UI approval endpoint. It never applies anything
-// itself — that's the agent's job after polling for Approved proposals
-// (docs/concepts/remediation-flow.md).
+// handleDecide is the CLI/UI approval endpoint. Neither it nor the agent
+// applies anything: the agent mirrors the decision onto
+// MeshResolution.spec.approved, and an external system applies the patch
+// (ADR-0007, docs/concepts/remediation-flow.md).
 func (s *Server) handleDecide(w http.ResponseWriter, r *http.Request) {
 	var req api.DecisionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -109,7 +111,11 @@ func (s *Server) handleOutcome(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.Store.RecordOutcome(r.PathValue("id"), req); err != nil {
-		http.Error(w, err.Error(), http.StatusConflict)
+		status := http.StatusConflict
+		if errors.Is(err, ErrNoSuchProposal) {
+			status = http.StatusNotFound
+		}
+		http.Error(w, err.Error(), status)
 		return
 	}
 	w.WriteHeader(http.StatusOK)

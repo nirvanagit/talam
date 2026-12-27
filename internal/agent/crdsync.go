@@ -152,23 +152,27 @@ func (s *CRDSync) upsertResolution(ctx context.Context, p api.RemediationProposa
 		"explanation":           p.Explanation,
 		"riskTier":              string(p.RiskTier),
 		"patch":                 patchOps,
-		// Authorized once a human has approved (or the reconciler has already
-		// acted on) this proposal server-side. Never true while Pending or
-		// Rejected — see ADR-0005 and ADR-0003.
-		"triggered": p.State != api.ProposalPending && p.State != api.ProposalRejected,
+		// Advisory only (ADR-0007): a subscribing system may treat this as a
+		// gate on its own automation, but talam-agent never reads it — it
+		// never acts on a MeshResolution at all. Mirrored from the server on
+		// every tick, so a locally set value is overwritten: approval only
+		// happens server-side, where it's attributed to decidedBy. True once
+		// a human has approved the proposal; false while Pending or Rejected,
+		// and false if it was applied without approval (it then reaches
+		// Applied/Failed without ever being approved) — see ADR-0003.
+		"approved": approvedByHuman(p),
+		// Mirrors the server's audit flag so the cluster shows it too.
+		"unapprovedApply": p.UnapprovedApply,
 	}
 
-	existing, err := res.Get(ctx, p.ID, metav1.GetOptions{})
+	_, err = res.Get(ctx, p.ID, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		obj := &unstructured.Unstructured{Object: map[string]any{
 			"apiVersion": "talam.dev/v1alpha1",
 			"kind":       "MeshResolution",
 			"metadata":   map[string]any{"name": p.ID, "namespace": s.Namespace},
 			"spec":       spec,
-			"status": map[string]any{
-				"phase":     string(p.State),
-				"performed": false,
-			},
+			"status":     syncedStatus(p.State),
 		}}
 		_, err := res.Create(ctx, obj, metav1.CreateOptions{})
 		return err
@@ -180,27 +184,59 @@ func (s *CRDSync) upsertResolution(ctx context.Context, p api.RemediationProposa
 	if err != nil {
 		return err
 	}
-	if _, err := res.Patch(ctx, p.ID, types.MergePatchType, specPatch, metav1.PatchOptions{}); err != nil {
+	updated, err := res.Patch(ctx, p.ID, types.MergePatchType, specPatch, metav1.PatchOptions{})
+	if err != nil {
 		return err
 	}
 
-	// Keep status.phase mirrored from the server for as long as this
-	// resolution hasn't been locally performed — this is how a Rejected (or
-	// any other non-apply) decision actually shows up via kubectl, since
-	// nothing else ever touches phase for a resolution that never triggers.
-	// Once Performed is true, ResolutionReconciler owns status exclusively —
-	// see MeshResolutionStatus's doc comment — so phase is left alone here
-	// even if the server hasn't caught up yet (e.g. outcome-report lag).
-	performed, _, _ := unstructured.NestedBool(existing.Object, "status", "performed")
-	if performed {
+	// Keep status mirrored from the server for as long as no outcome is set
+	// locally — this is how a Rejected (or any other) decision shows up via
+	// kubectl, since nothing else touches phase for a resolution nobody has
+	// acted on. Once status.outcome is set, ResolutionReconciler owns the
+	// relay fields (see MeshResolutionStatus's doc comment, ADR-0007), so
+	// status is left alone here even if the server hasn't caught up yet.
+	outcome, _, _ := unstructured.NestedString(updated.Object, "status", "outcome")
+	if outcome != "" {
 		return nil
 	}
-	statusPatch, err := json.Marshal(map[string]any{"status": map[string]any{"phase": string(p.State)}})
+	// Conditional on the resourceVersion we just read: status.outcome is
+	// owned by the external system, so an outcome it writes in between must
+	// make this patch conflict (retried next tick), not be overwritten.
+	statusPatch, err := json.Marshal(map[string]any{
+		"metadata": map[string]any{"resourceVersion": updated.GetResourceVersion()},
+		"status":   syncedStatus(p.State),
+	})
 	if err != nil {
 		return err
 	}
 	_, err = res.Patch(ctx, p.ID, types.MergePatchType, statusPatch, metav1.PatchOptions{}, "status")
 	return err
+}
+
+// approvedByHuman reports whether a human approved p. A proposal can now
+// reach Applied or Failed without approval (an external system applied it
+// anyway), so state alone isn't enough; UnapprovedApply records that case.
+func approvedByHuman(p api.RemediationProposal) bool {
+	switch p.State {
+	case api.ProposalApproved, api.ProposalApplied, api.ProposalFailed:
+		return !p.UnapprovedApply
+	}
+	return false
+}
+
+// syncedStatus is the MeshResolution status the Sync loop writes while no
+// outcome is set locally. If the server already has a terminal outcome on
+// record, it's copied into outcome and reportedOutcome too: it was reported
+// earlier (before this object was recreated, or by an older agent that
+// tracked it differently), so there's nothing left to relay, and the
+// incident's completeness stays correct.
+func syncedStatus(state api.ProposalState) map[string]any {
+	status := map[string]any{"phase": string(state)}
+	if state == api.ProposalApplied || state == api.ProposalFailed {
+		status["outcome"] = string(state)
+		status["reportedOutcome"] = string(state)
+	}
+	return status
 }
 
 func getJSON[T any](ctx context.Context, client *http.Client, url string) (T, error) {

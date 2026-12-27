@@ -2,6 +2,40 @@
 
 All notable changes to talam are documented here. This project follows [semantic versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed — Breaking
+
+- **talam-agent no longer applies remediation.** Per [ADR-0007](decisions/0007-agent-never-applies-remediation.md), `Applier` is removed and the agent's `ClusterRole` is now read-only against every mesh resource — no write verb on any Istio CRD, in any cluster. `MeshResolution` is now the artifact an **external system** (a GitOps controller, an existing config pipeline, or a human via `kubectl`) subscribes to and acts on; talam only relays whatever outcome that system reports back onto the object.
+  - `MeshResolutionSpec.triggered` renamed to `spec.approved` — same population (mirrors a human's dashboard decision), now purely advisory: talam-agent never reads it.
+  - `MeshResolutionStatus.performed` removed; replaced by `status.outcome` (`"Applied"` | `"Failed"`, written externally) and `status.appliedBy`.
+  - `MeshResolutionStatus.dryRunDiff` removed — talam's dry-run validation required the same RBAC write verb this change removes, so it no longer exists; a consuming system does its own pre-apply validation.
+  - `MeshIncidentStatus.complete` now derives from `status.outcome` being non-empty across referenced resolutions, instead of `status.performed`.
+- If no external system is subscribed to `MeshResolution` in a cluster, the escape hatch is a direct `kubectl patch` against the resolution's `status` subresource after applying the change by hand — see [Getting Started, step 4](getting-started.md#4-apply-it-yourself-then-report-back).
+
+### Changed
+
+- **Outcome relay.** `status.outcomeReported` (bool) is replaced by `status.reportedOutcome`, the value actually relayed, so a corrected outcome (Failed, then Applied) is relayed again. A permanent refusal from talam-server is recorded in `status.relayError` and not retried until the outcome changes; transient failures back off from 5 seconds to 5 minutes.
+- **Unapproved applies are recorded, not refused.** An outcome reported on a Pending or Rejected proposal is stored with `unapprovedApply: true` instead of returning 409. A later outcome replaces an earlier one. An unknown proposal returns 404.
+- **Patches enforce their `resourceVersion` pin.** Every proposed patch starts with a JSON Patch `test` op on `/metadata/resourceVersion`, so applying it verbatim fails on a changed target or a second application.
+- **Partial scans no longer close incidents.** Reports carry `failedAnalyzers`, and the server doesn't auto-resolve incidents raised by an analyzer that errored that scan.
+- **Upgrading from the previous agent.** For any `MeshResolution` with no `status.outcome`, the new agent copies a terminal outcome already recorded on talam-server, so incidents don't flip back to incomplete. Leftover `spec.triggered`, `status.performed` and `status.dryRunDiff` fields are ignored.
+
+  One case needs a manual step: a fix the old agent applied but hadn't yet reported to talam-server. The server has no outcome to copy, and after the upgrade the object's `phase` is re-synced from the server, which hides whether it was Applied or Failed. **Before upgrading**, list them with their phase:
+
+  ```bash
+  kubectl get meshresolutions -n talam-system -o json | jq -r \
+    '.items[] | select(.status.performed == true and .status.outcomeReported != true) | "\(.metadata.name) \(.status.phase)"'
+  ```
+
+  After upgrading, report each one's outcome (`Applied` or `Failed`, as listed) with the status patch in [Getting Started, step 4](getting-started.md#4-apply-it-yourself-then-report-back).
+- **`spec.approved` now reflects the human decision, not the proposal's state.** A proposal applied without approval reaches Applied or Failed but keeps `spec.approved: false`, and `spec.unapprovedApply: true` mirrors the server's audit flag into the cluster. A rejection's reason is kept in its own `rejectReason` field, so a later unapproved apply doesn't overwrite it.
+- **The agent Deployment uses the `Recreate` strategy.** A rolling update briefly ran two agents for one cluster, each reporting the full state.
+
+### Proposed, not implemented
+
+- [ADR-0010](decisions/0010-telltale-agent-server-protocol.md) (**Telltale**): the agent and server would talk over one agent-initiated gRPC connection with TLS and per-cluster tokens. `MeshIncident` and `MeshResolution` are removed (incident state lives only on the server), `MeshDiagnostics` is renamed `TalamAgent`, and `talam-mesh-mcp`'s tools move into the agent, which the server calls over the stream. Replaces ADR-0008, which is withdrawn.
+
 ## [v0.1.0] — 2026-09-17
 
 **Initial release.** talam ships with core functionality for Istio mesh diagnostics.
@@ -22,9 +56,11 @@ All notable changes to talam are documented here. This project follows [semantic
 - `ModelBinding` — Configure LLM provider/model per namespace (Kubernetes-native env var alternative)
 
 **Analyzers (Istio):**
-- `istio-mismatch-routes` — VirtualService route missing in DestinationRule
-- `destination-rule-unused` — DestinationRule defined but no VirtualService routes to it
-- `mtls-policy-mismatch` — PeerAuthentication and DestinationRule mTLS modes conflict
+- `istio.destinationrule.orphaned-subset` — DestinationRule subset selector matches no pods with live endpoints
+- `istio.virtualservice.dangling-host` — VirtualService routes to a host with no backing Service/ServiceEntry
+- `istio.gateway.unbound-selector` — Gateway selector matches no ingress workload
+
+The other five analyzers in the [catalog](api/analyzer-catalog.md) are designed but not implemented.
 
 **Workflow:**
 - Deterministic analyzer-first detection (no LLM guessing)
@@ -48,7 +84,7 @@ All notable changes to talam are documented here. This project follows [semantic
 - Manual approval required (no auto-apply policies yet)
 - MCP evidence enrichment is Istio-specific
 - No cluster federation (single cluster per agent)
-- LLM provider must be configured via env var (ModelBinding CRD planned for v0.2)
+- Agent↔server transport is plain HTTP with no authentication (fixed by [ADR-0010](decisions/0010-telltale-agent-server-protocol.md), not yet implemented)
 
 ### Breaking Changes
 
@@ -72,7 +108,7 @@ None (initial release).
 ## Roadmap (v0.2+)
 
 - [ ] Analyzer support for Linkerd, Amazon Mesh
-- [ ] Auto-apply policies (conditional, progressive rollout)
+- [ ] Auto-*approval* policies (`spec.approved` set automatically for allowlisted low-risk classes — still never applied by talam itself, see [ADR-0007](decisions/0007-agent-never-applies-remediation.md)); GitOps-native mode (proposals rendered as PRs)
 - [ ] WebUI for incident triage and resolution approval
 - [ ] Cluster federation (multi-cluster incident correlation)
 - [ ] Policy engine (which checks to run, which clusters, time-based)

@@ -79,6 +79,17 @@ func TestProposeAcceptsValidPatch(t *testing.T) {
 	if p.TargetResourceVersion != "123" {
 		t.Errorf("expected TargetResourceVersion pinned from evidence, got %q", p.TargetResourceVersion)
 	}
+	// The pin must be enforced inside the patch itself, so applying it
+	// verbatim fails closed on a drifted or already-patched object.
+	if len(p.Patch) != 2 {
+		t.Fatalf("expected the test op plus the model's one op, got %d ops: %+v", len(p.Patch), p.Patch)
+	}
+	if first := p.Patch[0]; first.Op != "test" || first.Path != "/metadata/resourceVersion" || first.Value != "123" {
+		t.Errorf("first op must test the pinned resourceVersion, got %+v", first)
+	}
+	if p.Patch[1].Op != "remove" || p.Patch[1].Path != "/spec/subsets/1" {
+		t.Errorf("model's op must follow the test op unchanged, got %+v", p.Patch[1])
+	}
 }
 
 func TestProposeRejectsPathThatOnlyLooksLikeSpec(t *testing.T) {

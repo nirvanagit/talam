@@ -24,7 +24,7 @@ This creates a local kind cluster, installs Istio, builds and deploys talam-oper
 - `make deploy` — build/load images and install talam without the demo workload.
 - `make demo` — apply just the broken demo mesh (after `make deploy`).
 - `make port-forward` — expose the management dashboard at http://localhost:8443.
-- `./bin/talamctl -server http://localhost:8443 proposals` — list/approve/reject remediation proposals from the CLI.
+- `go run ./cmd/talamctl -server http://localhost:8443 proposals` — list/approve/reject remediation proposals from the CLI. (`bin/` holds Linux builds for the cluster, so use `go run` on your machine.)
 - `make down` — delete the kind cluster.
 - `make help` — full target list.
 

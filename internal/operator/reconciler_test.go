@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -53,7 +54,7 @@ func grants(rules []rbacv1.PolicyRule, group, resource, verb string) bool {
 			}
 		}
 		for _, res := range r.Resources {
-			if res == resource {
+			if res == resource || res == "*" {
 				hasResource = true
 			}
 		}
@@ -99,18 +100,47 @@ func TestEnsureRBACGrantsWhatCRDSyncAndReconcilersNeed(t *testing.T) {
 		}
 	}
 
-	// The agent ClusterRole — Istio access CRDSync/reconcilers don't touch,
-	// but the scan/apply path (internal/agent/engine.go, applier.go) does.
+	// The agent ClusterRole — Istio access the scan path (internal/agent/engine.go)
+	// reads from, read-only only: talam-agent never applies a remediation
+	// itself (ADR-0007), so it must never hold a write verb on a mesh resource.
 	cr, err := core.RbacV1().ClusterRoles().Get(context.Background(), "talam-agent-kind-local", metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("agent ClusterRole not created: %v", err)
 	}
 	for _, n := range []struct{ group, resource, verb string }{
-		{"networking.istio.io", "destinationrules", "patch"},
+		{"networking.istio.io", "destinationrules", "get"},
+		{"networking.istio.io", "destinationrules", "watch"},
 		{"", "pods", "get"},
 	} {
 		if !grants(cr.Rules, n.group, n.resource, n.verb) {
 			t.Errorf("agent ClusterRole missing grant: apiGroup=%q resource=%q verb=%q", n.group, n.resource, n.verb)
 		}
+	}
+	// ADR-0007's invariant, stated directly: every cluster-wide rule is
+	// read-only. Checking each rule (not one resource) keeps this correct as
+	// rules are added, and catches write verbs, "*", escalate and bind alike.
+	readOnly := map[string]bool{"get": true, "list": true, "watch": true}
+	for _, rule := range cr.Rules {
+		for _, v := range rule.Verbs {
+			if !readOnly[v] {
+				t.Errorf("agent ClusterRole rule %v grants %q; it must be read-only (ADR-0007)", rule.Resources, v)
+			}
+		}
+	}
+}
+
+func TestAgentDeploymentNeverRunsTwoAgents(t *testing.T) {
+	rec, core := newTestReconciler(t)
+	if err := rec.reconcileOne(context.Background(), newTestMeshDiagnostics("kind-local")); err != nil {
+		t.Fatalf("reconcileOne failed: %v", err)
+	}
+	dep, err := core.AppsV1().Deployments("talam-system").Get(context.Background(), "talam-agent-kind-local", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each agent reports the cluster's full state, so two at once (as a
+	// rolling update briefly runs) would race each other.
+	if dep.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType || *dep.Spec.Replicas != 1 {
+		t.Fatalf("agent must run as one replica with the Recreate strategy, got %s x%d", dep.Spec.Strategy.Type, *dep.Spec.Replicas)
 	}
 }

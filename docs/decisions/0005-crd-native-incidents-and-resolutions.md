@@ -1,6 +1,6 @@
 # ADR-0005: Incidents and remediation are Kubernetes CRDs, agent-owned, synced from server
 
-**Status:** Accepted
+**Status:** Accepted, and implemented in v0.1. The proposed [`ADR-0010`](0010-telltale-agent-server-protocol.md) would remove `MeshIncident` and `MeshResolution` so incident state lives only on the server; until it's implemented, this remains the mechanism in use. (The apply step was already superseded by [`ADR-0007`](0007-agent-never-applies-remediation.md).)
 **Related:** reads [`ADR-0001`](0001-server-agent-operator-split.md), [`ADR-0003`](0003-human-in-the-loop-remediation.md), [`../concepts/finding-and-incident.md`](../concepts/finding-and-incident.md), [`../concepts/remediation-flow.md`](../concepts/remediation-flow.md); affects [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`../api/crds.md`](../api/crds.md)
 
 ## Context

@@ -117,6 +117,13 @@ func (g *Gateway) Propose(ctx context.Context, inc api.Incident, explanation str
 	if !ok {
 		return nil, fmt.Errorf("proposal rejected at schema boundary: target %s does not match any finding's resource in this incident's evidence", wire.Target)
 	}
+	// Added after validation, which only admits /spec paths. With this first,
+	// a consumer applying the patch verbatim gets it rejected atomically if
+	// the target changed since the evidence was collected, or if the patch
+	// was already applied once.
+	patch := append([]api.JSONPatchOp{
+		{Op: "test", Path: "/metadata/resourceVersion", Value: targetRV},
+	}, wire.Patch...)
 	return &api.RemediationProposal{
 		IncidentID:            inc.ID,
 		Cluster:               clusterOf(inc),
@@ -125,7 +132,7 @@ func (g *Gateway) Propose(ctx context.Context, inc api.Incident, explanation str
 		Summary:               wire.Summary,
 		Explanation:           explanation,
 		RiskTier:              wire.RiskTier,
-		Patch:                 wire.Patch,
+		Patch:                 patch,
 	}, nil
 }
 
