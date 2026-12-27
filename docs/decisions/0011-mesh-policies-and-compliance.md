@@ -105,9 +105,9 @@ A clean result closes a policy incident, so every way of producing a result with
 
 - **The server doesn't know its policies yet.** Until talam-server has read `TalamPolicy` objects once, it answers `GET /v1/policysets/{cluster}` with 503, never an empty set. Otherwise every server restart would hand agents an empty set, their empty reports would close every policy incident, and the next scan would reopen them all and run the LLM again. A missing CRD counts as read: there can't be any policies. A list error before the first successful read (for example, the server's RBAC not yet applied) leaves it unloaded and visible in `GET /v1/policies` and the console.
 - **The report evaluated a different set.** Incidents are opened and resolved only from a report whose `policySetVersion` is the set the server holds now. Any other report is stored and shown as stale, but changes no incident: it may not have evaluated a policy the server would resolve, or may have seen different exemptions.
+- **The agent couldn't read an input.** Namespaces, PeerAuthentications and AuthorizationPolicies are listed only for policies. If listing one fails, the scan continues for the analyzers, and every check that needs the missing resource reports `Error` (each check declares what it reads). Without namespaces nothing can be scoped, so every policy errors.
 
 The server answers `200` to a report it acted on and `202` to one it only stored (policies not loaded, or a different set). The agent treats `202` like a failed send and resends on its next scan, so incidents catch up within one scan of the server being ready instead of after the 5-minute keepalive.
-- **The agent couldn't read an input.** Namespaces, PeerAuthentications and AuthorizationPolicies are listed only for policies. If listing one fails, the scan continues for the analyzers, and every check that needs the missing resource reports `Error` (each check declares what it reads). Without namespaces nothing can be scoped, so every policy errors.
 
 ### Transport
 
