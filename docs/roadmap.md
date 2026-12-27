@@ -47,9 +47,17 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 - [ ] Proposal consistency: same incident type gets same fix everywhere
 - [ ] Cross-cluster dependency detection (e.g., "service A calls service B")
 
+### Policies and Compliance ([ADR-0011](decisions/0011-mesh-policies-and-compliance.md))
+- [x] `TalamPolicy` CRD, declared once on the server for the whole fleet
+- [x] Built-in checks: `istio.mtls.strict`, `istio.workload.in-mesh`, `istio.authz.default-deny`
+- [x] Per-cluster compliance reports, attributed and time-boxed exemptions, optional incidents for violations
+- [ ] More checks: egress `REGISTRY_ONLY`, minimum proxy version, gateway TLS, no allow-all AuthorizationPolicy
+- [ ] Compliance history and export
+- [ ] Label-based cluster selection (needs the server-side cluster registry from [ADR-0010](decisions/0010-telltale-agent-server-protocol.md))
+- [ ] Admin-written CEL checks (own ADR)
+
 ### Developer Experience
-- [ ] WebUI for incident triage and approval
-- [ ] Real-time incident dashboard
+- [x] Console for incident triage, approval and compliance, with the per-incident investigation trace ([ADR-0012](decisions/0012-fleet-console-and-investigation-trace.md))
 - [ ] Search and filter across all incidents
 - [ ] Export incidents to CSV/JSON
 
@@ -86,10 +94,9 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 - [ ] Remediation templates (parameterized fixes)
 
 ### Governance
-- [ ] Policy engine: enforce which checks run where, when
 - [ ] RBAC integration: only approved users can see certain clusters
 - [ ] Audit log archival (export to S3/GCS)
-- [ ] Compliance report generation (CIS, CISA guidelines)
+- [ ] Compliance mappings: tag policies with the CIS / NIST controls they evidence, and export reports per framework
 
 ### Ecosystem
 - [ ] Terraform provider (define talam config as IaC)

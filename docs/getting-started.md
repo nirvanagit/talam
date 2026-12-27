@@ -32,7 +32,7 @@ kubectl get meshincident <name> -n talam-system -o jsonpath='{.status.explanatio
 Or through talam-server:
 
 ```bash
-make port-forward          # dashboard at http://localhost:8443, leave it running
+make port-forward          # console at http://localhost:8443, leave it running
 go run ./cmd/talamctl incidents
 go run ./cmd/talamctl proposals Pending
 ```

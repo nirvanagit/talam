@@ -1,6 +1,6 @@
 # Architecture overview
 
-**Related:** reads [`0001`](../decisions/0001-server-agent-operator-split.md), [`0002`](../decisions/0002-deterministic-analyzers-then-llm.md), [`0003`](../decisions/0003-human-in-the-loop-remediation.md), [`0004`](../decisions/0004-mesh-agnostic-analyzer-interface.md), [`0007`](../decisions/0007-agent-never-applies-remediation.md), [`0008`](../decisions/0008-kubernetes-native-fleet-transport.md), [`0009`](../decisions/0009-agent-side-evidence-gathering-and-fleet-correlation.md), [`0010`](../decisions/0010-telltale-agent-server-protocol.md); links out to every node under [`../components/`](../components/) and [`../concepts/`](../concepts/)
+**Related:** reads [`0001`](../decisions/0001-server-agent-operator-split.md), [`0002`](../decisions/0002-deterministic-analyzers-then-llm.md), [`0003`](../decisions/0003-human-in-the-loop-remediation.md), [`0004`](../decisions/0004-mesh-agnostic-analyzer-interface.md), [`0007`](../decisions/0007-agent-never-applies-remediation.md), [`0008`](../decisions/0008-kubernetes-native-fleet-transport.md), [`0009`](../decisions/0009-agent-side-evidence-gathering-and-fleet-correlation.md), [`0010`](../decisions/0010-telltale-agent-server-protocol.md), [`0011`](../decisions/0011-mesh-policies-and-compliance.md), [`0012`](../decisions/0012-fleet-console-and-investigation-trace.md); links out to every node under [`../components/`](../components/) and [`../concepts/`](../concepts/)
 
 > **Design vs. implementation.** The *Proposed design* section below is [ADR-0010](../decisions/0010-telltale-agent-server-protocol.md), **proposed and not implemented**. The *v0.1 as implemented* section is what the code does today: the agent posts findings to `POST /v1/findings`, polls `GET /v1/incidents` / `GET /v1/proposals`, and mirrors them into `MeshIncident`/`MeshResolution` objects in its own cluster, and talam-server calls `talam-mesh-mcp` directly. [ADR-0007](../decisions/0007-agent-never-applies-remediation.md) (talam never applies a fix) is implemented.
 
@@ -147,6 +147,14 @@ flowchart TB
 
 Component-level detail: [operator](../components/operator/README.md) · [agent](../components/agent/README.md) · [server](../components/server/README.md).
 
+## Policies and compliance
+
+Analyzers find what's broken; policies state what admins require. A mesh admin declares a `TalamPolicy` on the server, for example "mTLS is STRICT everywhere". The server sends each agent the policies that select its cluster; the agent evaluates them against the same snapshot its analyzers read and sends back a compliance report. Checks resolve configuration the way Istio does, so "compliant" means enforced, and talam never enforces anything itself. A policy can also open incidents for its violations, which then follow the normal explain, propose and approve path. See [ADR-0011](../decisions/0011-mesh-policies-and-compliance.md) and [`../concepts/policy-and-compliance.md`](../concepts/policy-and-compliance.md).
+
+## Console and investigation trace
+
+talam-server's built-in console shows incidents, proposals and per-cluster compliance. For each incident it shows the **trace**: what the agent reported, which MCP tools were called and what they returned, what the LLM was sent and answered (including answers talam rejected), and who decided what. Everything displayed is treated as untrusted and is never interpreted as HTML. See [ADR-0012](../decisions/0012-fleet-console-and-investigation-trace.md) and [`../concepts/investigation-trace.md`](../concepts/investigation-trace.md).
+
 ## LLM integration
 
 The [server](../components/server/README.md)'s LLM gateway makes two calls per finding, never one, and both are schema-validated before storage — see [`../concepts/finding-and-incident.md`](../concepts/finding-and-incident.md) for the shapes involved:
@@ -161,7 +169,7 @@ A malformed or hallucinated patch is rejected at the schema boundary and surface
 | Phase | Scope |
 |---|---|
 | **v0.1** | Single-cluster Istio, core analyzer catalog ([`../api/analyzer-catalog.md`](../api/analyzer-catalog.md)), manual-approval remediation talam only proposes and exposes, never applies ([ADR-0003](../decisions/0003-human-in-the-loop-remediation.md), [ADR-0007](../decisions/0007-agent-never-applies-remediation.md)) |
-| **v0.2** | Multi-cluster correlation into incidents, web dashboard, richer xDS-drift analyzers |
+| **v0.2** | Multi-cluster correlation into incidents, richer xDS-drift analyzers, more policy checks and compliance history ([ADR-0011](../decisions/0011-mesh-policies-and-compliance.md)) |
 | **v0.3** | Policy-gated auto-approval for allowlisted low-risk classes (still handed off, never applied by talam); GitOps-native mode (proposals rendered as PRs against the repo an external controller already reconciles from) |
 | **v0.4** | Linkerd analyzer set behind the existing interface ([ADR-0004](../decisions/0004-mesh-agnostic-analyzer-interface.md)); ambient/sidecar-less (Cilium) support with new eBPF-aware collectors |
 
