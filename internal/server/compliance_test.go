@@ -239,7 +239,9 @@ func (offlineProvider) Complete(context.Context, string, string) (string, error)
 	return "", errors.New("offline")
 }
 
-func postReport(t *testing.T, ts *httptest.Server, r policy.ComplianceReport) {
+// postReport posts a report and checks the status: 200 when the server acts
+// on it, 202 when it only stores it.
+func postReport(t *testing.T, ts *httptest.Server, r policy.ComplianceReport, wantStatus int) {
 	t.Helper()
 	body, _ := json.Marshal(r)
 	resp, err := http.Post(ts.URL+"/v1/compliance", "application/json", bytes.NewReader(body))
@@ -247,8 +249,8 @@ func postReport(t *testing.T, ts *httptest.Server, r policy.ComplianceReport) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /v1/compliance: %s", resp.Status)
+	if resp.StatusCode != wantStatus {
+		t.Fatalf("POST /v1/compliance: %s, want %d", resp.Status, wantStatus)
 	}
 }
 
@@ -269,7 +271,7 @@ func TestUnloadedRegistryServesNoSetAndResolvesNothing(t *testing.T) {
 	}
 
 	// An empty report posted meanwhile must not close the incident.
-	postReport(t, ts, complianceReport("c1", policy.NewPolicySet(nil).Version))
+	postReport(t, ts, complianceReport("c1", policy.NewPolicySet(nil).Version), http.StatusAccepted)
 	if inc, _ := store.GetIncident(news[0].ID); inc.State != api.IncidentOpen {
 		t.Fatal("report ingested before policies were loaded resolved a policy incident")
 	}
@@ -298,18 +300,18 @@ func TestReportForOlderPolicySetResolvesNothing(t *testing.T) {
 	current := reg.SetFor("c1")
 
 	nc := policy.Result{Policy: "mtls", Status: policy.StatusNonCompliant, Target: mesh.ResourceRef{Kind: "Namespace", Namespace: "shop", Name: "shop"}}
-	postReport(t, ts, complianceReport("c1", current.Version, nc))
+	postReport(t, ts, complianceReport("c1", current.Version, nc), http.StatusOK)
 	open := store.ListIncidents("c1")
 	if len(open) != 1 {
 		t.Fatalf("want 1 policy incident from a current report, got %d", len(open))
 	}
 
 	// A clean report that evaluated a different set version doesn't count.
-	postReport(t, ts, complianceReport("c1", "some-older-version", policy.Result{Policy: "mtls", Status: policy.StatusCompliant}))
+	postReport(t, ts, complianceReport("c1", "some-older-version", policy.Result{Policy: "mtls", Status: policy.StatusCompliant}), http.StatusAccepted)
 	if inc, _ := store.GetIncident(open[0].ID); inc.State != api.IncidentOpen {
 		t.Fatal("report for an older policy set resolved an incident")
 	}
-	postReport(t, ts, complianceReport("c1", current.Version, policy.Result{Policy: "mtls", Status: policy.StatusCompliant}))
+	postReport(t, ts, complianceReport("c1", current.Version, policy.Result{Policy: "mtls", Status: policy.StatusCompliant}), http.StatusOK)
 	if inc, _ := store.GetIncident(open[0].ID); inc.State != api.IncidentResolved {
 		t.Fatal("current clean report didn't resolve the incident")
 	}

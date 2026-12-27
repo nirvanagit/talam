@@ -137,6 +137,13 @@ func (s *Server) handleCompliance(w http.ResponseWriter, r *http.Request) {
 	set := s.Policies.SetFor(report.Cluster)
 	authoritative := s.Policies.Loaded() && report.PolicySetVersion == set.Version
 	newIncidents := s.Store.IngestCompliance(report, authoritative, ipolicy.Findings(set, report))
+	if !authoritative {
+		// 202, not 200: stored, but not acted on. The agent resends on its
+		// next scan rather than treating it as delivered and waiting for
+		// its keepalive interval.
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 	if len(newIncidents) > 0 {
 		go s.Orchestrator.Handle(context.Background(), newIncidents)

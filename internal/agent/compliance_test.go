@@ -19,11 +19,12 @@ import (
 )
 
 type fakePolicyServer struct {
-	mu      sync.Mutex
-	set     policy.PolicySet
-	down    bool
-	setPath string
-	reports []policy.ComplianceReport
+	mu       sync.Mutex
+	set      policy.PolicySet
+	down     bool
+	accepted bool // answer reports with 202 (stored, not applied)
+	setPath  string
+	reports  []policy.ComplianceReport
 }
 
 func (f *fakePolicyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -41,6 +42,9 @@ func (f *fakePolicyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var rep policy.ComplianceReport
 		_ = json.NewDecoder(r.Body).Decode(&rep)
 		f.reports = append(f.reports, rep)
+		if f.accepted {
+			w.WriteHeader(http.StatusAccepted)
+		}
 	default:
 		http.NotFound(w, r)
 	}
@@ -114,5 +118,35 @@ func TestComplianceWithoutAnySetReportsNothing(t *testing.T) {
 	c.Evaluate(context.Background(), &mesh.MeshSnapshot{Backend: mesh.BackendIstio, Cluster: "c1"})
 	if len(fake.reports) != 0 {
 		t.Fatal("reported compliance without ever receiving a policy set")
+	}
+}
+
+// A 202 means the server stored the report without acting on it; the agent
+// must resend on the next scan, not wait for the keepalive interval.
+func TestComplianceResendsReportsTheServerDidNotApply(t *testing.T) {
+	fake := &fakePolicyServer{accepted: true, set: policy.NewPolicySet([]policy.Policy{
+		{Name: "mtls", Check: policy.CheckRef{ID: "istio.mtls.strict"}},
+	})}
+	ts := httptest.NewServer(fake)
+	defer ts.Close()
+	c := &Compliance{
+		ServerURL: ts.URL, Cluster: "c1", Engine: ipolicy.NewEngine(policyistio.All()...),
+		Client: ts.Client(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	snap := &mesh.MeshSnapshot{
+		Backend: mesh.BackendIstio, Cluster: "c1",
+		Core:         mesh.CoreState{Namespaces: []mesh.Namespace{{Name: "shop"}}},
+		BackendState: &istiostate.State{},
+	}
+	c.Evaluate(context.Background(), snap)
+	c.Evaluate(context.Background(), snap)
+	if len(fake.reports) != 2 {
+		t.Fatalf("unchanged report after a 202 sent %d times in two scans, want 2", len(fake.reports))
+	}
+	fake.accepted = false
+	c.Evaluate(context.Background(), snap)
+	c.Evaluate(context.Background(), snap)
+	if len(fake.reports) != 3 {
+		t.Fatalf("after a 200 the unchanged report must not be resent; got %d sends", len(fake.reports))
 	}
 }

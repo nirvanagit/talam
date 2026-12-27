@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -67,7 +68,10 @@ func (c *Compliance) Evaluate(ctx context.Context, snap *mesh.MeshSnapshot) {
 	if report.Version == c.lastRep && t.Sub(c.lastSent) < resend {
 		return
 	}
-	if err := c.post(ctx, report); err != nil {
+	if err := c.post(ctx, report); errors.Is(err, errNotApplied) {
+		c.Log.Info("compliance report stored but not applied by the server (policies loading or changed); will resend next scan")
+		return
+	} else if err != nil {
 		c.Log.Warn("compliance report failed; will resend next scan", "err", err)
 		return
 	}
@@ -110,8 +114,17 @@ func (c *Compliance) post(ctx context.Context, report policy.ComplianceReport) e
 		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return nil
+	case http.StatusAccepted:
+		return errNotApplied
+	default:
 		return fmt.Errorf("server returned %s", resp.Status)
 	}
-	return nil
 }
+
+// errNotApplied means the server stored a report but didn't act on it: it
+// hadn't loaded its policies yet, or the report evaluated a set that has
+// since changed. The agent resends on the next scan.
+var errNotApplied = errors.New("report stored but not applied")
