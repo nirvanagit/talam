@@ -273,3 +273,24 @@ func getFakeResolution(t *testing.T, fake dynamic.Interface, name string) *unstr
 	}
 	return obj
 }
+
+func TestResolutionReconcilerForgetsBackoffOfDeletedResolutions(t *testing.T) {
+	res := withStatus(newFakeMeshResolution("talam-system", "prop-1", "inc-1", "prop-1", true),
+		map[string]any{"phase": "Approved", "outcome": "Applied"})
+	fake := newFakeDynamicClient(res)
+	srv := newFakeOutcomeServer(t, http.StatusServiceUnavailable)
+	now := time.Now()
+	rr := newTestReconciler(fake, srv, &now)
+
+	rr.reconcileOnce(context.Background())
+	if len(rr.backoff) != 1 {
+		t.Fatalf("expected a backoff entry after a transient failure, got %d", len(rr.backoff))
+	}
+	if err := fake.Resource(gvrMeshResolution).Namespace("talam-system").Delete(context.Background(), "prop-1", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	rr.reconcileOnce(context.Background())
+	if len(rr.backoff) != 0 {
+		t.Fatalf("backoff kept %d entries for deleted resolutions", len(rr.backoff))
+	}
+}

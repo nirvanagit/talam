@@ -25,8 +25,11 @@ type Engine struct {
 	Collector Snapshotter
 	Analyzers []mesh.Analyzer
 	Reporter  *Reporter
-	Interval  time.Duration
-	Log       *slog.Logger
+	// Compliance, if set, evaluates policies on each scan's snapshot
+	// (ADR-0011).
+	Compliance *Compliance
+	Interval   time.Duration
+	Log        *slog.Logger
 }
 
 // Run blocks until ctx is cancelled, scanning immediately and then every
@@ -69,4 +72,7 @@ func (e *Engine) scanOnce(ctx context.Context) {
 	e.Log.Info("scan complete",
 		"services", len(snap.Core.Services), "pods", len(snap.Core.Pods), "findings", len(all), "failedAnalyzers", len(failed))
 	e.Reporter.Report(ctx, all, failed)
+	if e.Compliance != nil {
+		e.Compliance.Evaluate(ctx, snap)
+	}
 }

@@ -22,6 +22,8 @@ import (
 	"github.com/nirvanagit/talam/internal/agent"
 	analyzeristio "github.com/nirvanagit/talam/internal/analyzers/istio"
 	collectistio "github.com/nirvanagit/talam/internal/collect/istio"
+	ipolicy "github.com/nirvanagit/talam/internal/policy"
+	policyistio "github.com/nirvanagit/talam/internal/policy/istio"
 )
 
 func main() {
@@ -58,8 +60,15 @@ func main() {
 		Collector: collectistio.NewCollector(dyn, *cluster),
 		Analyzers: analyzeristio.All(),
 		Reporter:  reporter,
-		Interval:  *scanInterval,
-		Log:       log,
+		Compliance: &agent.Compliance{
+			ServerURL: *serverURL,
+			Cluster:   *cluster,
+			Engine:    ipolicy.NewEngine(policyistio.All()...),
+			Client:    httpClient,
+			Log:       log,
+		},
+		Interval: *scanInterval,
+		Log:      log,
 	}
 	sync := &agent.CRDSync{
 		ServerURL: *serverURL,

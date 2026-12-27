@@ -23,12 +23,15 @@ import (
 )
 
 var (
+	gvrNamespaces       = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
 	gvrServices         = schema.GroupVersionResource{Version: "v1", Resource: "services"}
 	gvrPods             = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
 	gvrDestinationRules = schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "destinationrules"}
 	gvrVirtualServices  = schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "virtualservices"}
 	gvrGateways         = schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "gateways"}
 	gvrServiceEntries   = schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "serviceentries"}
+	gvrPeerAuths        = schema.GroupVersionResource{Group: "security.istio.io", Version: "v1", Resource: "peerauthentications"}
+	gvrAuthzPolicies    = schema.GroupVersionResource{Group: "security.istio.io", Version: "v1", Resource: "authorizationpolicies"}
 )
 
 // Collector builds MeshSnapshots from a live cluster.
@@ -51,6 +54,12 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 	st := &istiostate.State{}
 	snap.BackendState = st
 
+	if err := c.each(ctx, gvrNamespaces, func(u *unstructured.Unstructured) {
+		snap.Core.Namespaces = append(snap.Core.Namespaces, mesh.Namespace{Name: u.GetName(), Labels: u.GetLabels()})
+	}); err != nil {
+		return nil, err
+	}
+
 	if err := c.each(ctx, gvrServices, func(u *unstructured.Unstructured) {
 		selector, _, _ := unstructured.NestedStringMap(u.Object, "spec", "selector")
 		snap.Core.Services = append(snap.Core.Services, mesh.Service{
@@ -64,6 +73,8 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		snap.Core.Pods = append(snap.Core.Pods, mesh.Pod{
 			Namespace: u.GetNamespace(), Name: u.GetName(),
 			Labels: u.GetLabels(), Ready: podReady(u),
+			Phase:      podPhase(u),
+			Containers: containerNames(u),
 		})
 	}); err != nil {
 		return nil, err
@@ -133,6 +144,46 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		return nil, err
 	}
 
+	if err := c.each(ctx, gvrPeerAuths, func(u *unstructured.Unstructured) {
+		pa := istiostate.PeerAuthentication{
+			Namespace: u.GetNamespace(), Name: u.GetName(),
+			CreatedAt:       u.GetCreationTimestamp().UTC().Format(time.RFC3339),
+			ResourceVersion: u.GetResourceVersion(),
+		}
+		pa.Selector, _, _ = unstructured.NestedStringMap(u.Object, "spec", "selector", "matchLabels")
+		pa.Mode, _, _ = unstructured.NestedString(u.Object, "spec", "mtls", "mode")
+		ports, _, _ := unstructured.NestedMap(u.Object, "spec", "portLevelMtls")
+		for port, v := range ports {
+			vm, ok := v.(map[string]any)
+			if !ok {
+				continue
+			}
+			mode, _, _ := unstructured.NestedString(vm, "mode")
+			if pa.PortModes == nil {
+				pa.PortModes = map[string]string{}
+			}
+			pa.PortModes[port] = mode
+		}
+		st.PeerAuthentications = append(st.PeerAuthentications, pa)
+	}); err != nil {
+		return nil, err
+	}
+
+	if err := c.each(ctx, gvrAuthzPolicies, func(u *unstructured.Unstructured) {
+		ap := istiostate.AuthorizationPolicy{Namespace: u.GetNamespace(), Name: u.GetName(), ResourceVersion: u.GetResourceVersion()}
+		for _, field := range []string{"selector", "targetRef", "targetRefs"} {
+			if _, found, _ := unstructured.NestedFieldNoCopy(u.Object, "spec", field); found {
+				ap.Targeted = true
+			}
+		}
+		ap.Action, _, _ = unstructured.NestedString(u.Object, "spec", "action")
+		rules, _, _ := unstructured.NestedSlice(u.Object, "spec", "rules")
+		ap.RuleCount = len(rules)
+		st.AuthorizationPolicies = append(st.AuthorizationPolicies, ap)
+	}); err != nil {
+		return nil, err
+	}
+
 	return snap, nil
 }
 
@@ -145,6 +196,28 @@ func (c *Collector) each(ctx context.Context, gvr schema.GroupVersionResource, f
 		fn(&list.Items[i])
 	}
 	return nil
+}
+
+func podPhase(u *unstructured.Unstructured) string {
+	phase, _, _ := unstructured.NestedString(u.Object, "status", "phase")
+	return phase
+}
+
+// containerNames returns container and init-container names only — never
+// images, env or args, per the security model.
+func containerNames(u *unstructured.Unstructured) []string {
+	var names []string
+	for _, field := range []string{"initContainers", "containers"} {
+		list, _, _ := unstructured.NestedSlice(u.Object, "spec", field)
+		for _, c := range list {
+			if cm, ok := c.(map[string]any); ok {
+				if name, _, _ := unstructured.NestedString(cm, "name"); name != "" {
+					names = append(names, name)
+				}
+			}
+		}
+	}
+	return names
 }
 
 func podReady(u *unstructured.Unstructured) bool {

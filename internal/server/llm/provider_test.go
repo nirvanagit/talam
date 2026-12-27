@@ -130,3 +130,38 @@ func TestExplainRejectsEmptyResponse(t *testing.T) {
 		t.Fatal("an empty explanation should be treated as a failed call")
 	}
 }
+
+type fakeRecorder struct{ events []api.TraceEvent }
+
+func (r *fakeRecorder) Record(incidentID string, ev api.TraceEvent) {
+	if incidentID == "inc-1" {
+		r.events = append(r.events, ev)
+	}
+}
+
+func TestGatewayRecordsPromptsResponsesAndRejections(t *testing.T) {
+	rec := &fakeRecorder{}
+	provider := &fakeProvider{response: "The subset matches no pods."}
+	g := &Gateway{ProviderFunc: func() Provider { return provider }, Recorder: rec}
+
+	if _, err := g.Explain(context.Background(), testIncident()); err != nil {
+		t.Fatal(err)
+	}
+	provider.response = "not json at all"
+	if _, err := g.Propose(context.Background(), testIncident(), "explanation"); err == nil {
+		t.Fatal("expected schema rejection")
+	}
+
+	if len(rec.events) != 2 {
+		t.Fatalf("recorded %d events, want 2", len(rec.events))
+	}
+	explain, propose := rec.events[0], rec.events[1]
+	if explain.Kind != api.TraceLLMExplain || explain.Actor != "llm:fake" || explain.Error != "" ||
+		explain.Detail["response"] != "The subset matches no pods." || explain.Detail["prompt"] == "" {
+		t.Errorf("explain event = %+v", explain)
+	}
+	if propose.Kind != api.TraceLLMPropose || propose.Detail["response"] != "not json at all" ||
+		propose.Error == "" || propose.Summary != "llm.propose response not used" {
+		t.Errorf("propose event = %+v", propose)
+	}
+}

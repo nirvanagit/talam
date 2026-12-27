@@ -107,3 +107,32 @@ func TestEnrichNilToolsIsNoOp(t *testing.T) {
 		t.Error("an Enricher with no ToolCaller configured must not attempt any call")
 	}
 }
+
+type fakeRecorder struct {
+	incident string
+	events   []api.TraceEvent
+}
+
+func (r *fakeRecorder) Record(incidentID string, ev api.TraceEvent) {
+	r.incident = incidentID
+	r.events = append(r.events, ev)
+}
+
+func TestEnrichRecordsToolCallsIncludingFailures(t *testing.T) {
+	rec := &fakeRecorder{}
+	e := &Enricher{Tools: &fakeToolCaller{err: fmt.Errorf("unreachable")}, Log: testLogger(), Recorder: rec}
+	e.Enrich(context.Background(), api.Incident{ID: "inc-7", Findings: []mesh.Finding{{
+		AnalyzerID: "istio.destinationrule.orphaned-subset",
+		Resource:   mesh.ResourceRef{Kind: "DestinationRule", Namespace: "demo", Name: "httpbin"},
+	}}})
+	if rec.incident != "inc-7" || len(rec.events) != 1 {
+		t.Fatalf("recorded %+v for %q", rec.events, rec.incident)
+	}
+	ev := rec.events[0]
+	if ev.Kind != api.TraceMCPCall || ev.Actor != "mcp:mesh" || ev.Error != "unreachable" || ev.Detail["tool"] != "get_destination_rule" {
+		t.Errorf("event = %+v", ev)
+	}
+	if args, _ := ev.Detail["arguments"].(map[string]any); args["name"] != "httpbin" {
+		t.Errorf("arguments not recorded: %+v", ev.Detail)
+	}
+}

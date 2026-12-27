@@ -43,6 +43,7 @@ func main() {
 	fallback := defaultFallbackProvider(log)
 	resolver := llm.NewBindingResolver(nil, nil, *bindingNamespace, *bindingName, fallback, log)
 	mcpRegistry := mcp.NewRegistry(nil, nil, *bindingNamespace, log)
+	policies := server.NewPolicyRegistry(nil, *bindingNamespace, log)
 
 	if cfg, err := loadKubeConfig(*kubeconfig); err != nil {
 		log.Warn("no Kubernetes config available; ModelBinding/MCPServer CRDs disabled, using env/CLI provider only", "err", err)
@@ -61,13 +62,17 @@ func main() {
 			mcpRegistry.Core = core
 			go mcpRegistry.Start(context.Background(), 30*time.Second)
 			log.Info("watching MCPServer objects for evidence enrichment (ADR-0006)", "namespace", *bindingNamespace)
+
+			policies.Dynamic = dyn
+			go policies.Start(context.Background(), 30*time.Second)
+			log.Info("watching TalamPolicy objects (ADR-0011)", "namespace", *bindingNamespace)
 		}
 	}
 
-	gateway := &llm.Gateway{ProviderFunc: resolver.Current}
-	enricher := &enrich.Enricher{Tools: mcpRegistry, Log: log}
+	gateway := &llm.Gateway{ProviderFunc: resolver.Current, Recorder: store}
+	enricher := &enrich.Enricher{Tools: mcpRegistry, Log: log, Recorder: store}
 	orchestrator := &server.Orchestrator{Store: store, Gateway: gateway, Enricher: enricher, Log: log}
-	srv := &server.Server{Store: store, Orchestrator: orchestrator, Resolver: resolver, Log: log}
+	srv := &server.Server{Store: store, Orchestrator: orchestrator, Resolver: resolver, Policies: policies, Log: log}
 
 	httpServer := &http.Server{Addr: *addr, Handler: srv.Routes()}
 

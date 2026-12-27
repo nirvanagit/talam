@@ -1,0 +1,50 @@
+# A baseline set of mesh policies. Apply on the cluster running talam-server,
+# in its namespace:  kubectl apply -f deploy/policies/baseline.yaml
+# See docs/api/policy-catalog.md for every check and its parameters.
+apiVersion: talam.dev/v1alpha1
+kind: TalamPolicy
+metadata:
+  name: mtls-strict
+  namespace: talam-system
+spec:
+  title: Mutual TLS is STRICT everywhere
+  description: Every workload accepts only mTLS traffic, so nothing in the mesh can be reached in plaintext.
+  severity: Critical
+  check:
+    id: istio.mtls.strict
+    params:
+      rootNamespace: istio-system
+  raiseIncident: true
+---
+apiVersion: talam.dev/v1alpha1
+kind: TalamPolicy
+metadata:
+  name: workloads-in-mesh
+  namespace: talam-system
+spec:
+  title: Every workload is in the mesh
+  description: Application namespaces are enrolled (sidecar or ambient) and every running pod is actually captured.
+  severity: Warning
+  check:
+    id: istio.workload.in-mesh
+  namespaces:
+    exclude: ["kube-system", "kube-public", "kube-node-lease", "istio-system", "talam-system"]
+---
+apiVersion: talam.dev/v1alpha1
+kind: TalamPolicy
+metadata:
+  name: authz-default-deny
+  namespace: talam-system
+spec:
+  title: Authorization is deny-by-default
+  description: Each namespace has an allow-nothing AuthorizationPolicy (or one mesh-wide), so access must be granted explicitly.
+  severity: Warning
+  check:
+    id: istio.authz.default-deny
+  namespaces:
+    exclude: ["kube-system", "kube-public", "kube-node-lease", "istio-system", "talam-system"]
+  exemptions:
+    - namespace: demo
+      reason: Demo namespace intentionally open while the walkthrough runs.
+      approvedBy: mesh-admins
+      expires: "2027-06-30T00:00:00Z"

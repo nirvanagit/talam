@@ -8,9 +8,15 @@ import (
 	"log/slog"
 	"net/http"
 
+	ipolicy "github.com/nirvanagit/talam/internal/policy"
 	"github.com/nirvanagit/talam/internal/server/llm"
 	"github.com/nirvanagit/talam/pkg/api"
+	"github.com/nirvanagit/talam/pkg/policy"
 )
+
+// maxComplianceReportBytes matches Telltale's default max_report_bytes
+// (ADR-0010).
+const maxComplianceReportBytes = 4 << 20
 
 //go:embed ui/dist
 var uiFS embed.FS
@@ -21,6 +27,7 @@ type Server struct {
 	Store        *Store
 	Orchestrator *Orchestrator
 	Resolver     *llm.BindingResolver
+	Policies     *PolicyRegistry
 	Log          *slog.Logger
 }
 
@@ -30,10 +37,15 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("POST /v1/findings", s.handleReport)
 	mux.HandleFunc("GET /v1/incidents", s.handleListIncidents)
 	mux.HandleFunc("GET /v1/incidents/{id}", s.handleGetIncident)
+	mux.HandleFunc("GET /v1/incidents/{id}/trace", s.handleGetTrace)
 	mux.HandleFunc("GET /v1/proposals", s.handleListProposals)
 	mux.HandleFunc("POST /v1/proposals/{id}/decision", s.handleDecide)
 	mux.HandleFunc("POST /v1/proposals/{id}/outcome", s.handleOutcome)
 	mux.HandleFunc("GET /v1/stats", s.handleStats)
+	mux.HandleFunc("GET /v1/policies", s.handleListPolicies)
+	mux.HandleFunc("GET /v1/policysets/{cluster}", s.handleGetPolicySet)
+	mux.HandleFunc("POST /v1/compliance", s.handleCompliance)
+	mux.HandleFunc("GET /v1/compliance", s.handleListCompliance)
 	mux.Handle("/", uiHandler())
 	return mux
 }
@@ -74,6 +86,54 @@ func (s *Server) handleGetIncident(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, inc)
+}
+
+// handleGetTrace returns an incident's investigation trace (ADR-0012).
+func (s *Server) handleGetTrace(w http.ResponseWriter, r *http.Request) {
+	events, ok := s.Store.Trace(r.PathValue("id"))
+	if !ok {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	writeJSON(w, http.StatusOK, events)
+}
+
+func (s *Server) handleListPolicies(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.Policies.List())
+}
+
+// handleGetPolicySet is how an agent learns which policies it is held to
+// (ADR-0011). Over Telltale this becomes a PolicySet pushed down the Report
+// stream.
+func (s *Server) handleGetPolicySet(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.Policies.SetFor(r.PathValue("cluster")))
+}
+
+// handleCompliance ingests an agent's compliance report. NonCompliant results
+// of policies with raiseIncident open incidents, which go through the same
+// explain/propose flow as analyzer incidents.
+func (s *Server) handleCompliance(w http.ResponseWriter, r *http.Request) {
+	var report policy.ComplianceReport
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxComplianceReportBytes)).Decode(&report); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if report.Cluster == "" {
+		http.Error(w, "cluster is required", http.StatusBadRequest)
+		return
+	}
+	set := s.Policies.SetFor(report.Cluster)
+	newIncidents := s.Store.IngestCompliance(report, set, ipolicy.Findings(set, report))
+	w.WriteHeader(http.StatusOK)
+	if len(newIncidents) > 0 {
+		go s.Orchestrator.Handle(context.Background(), newIncidents)
+	}
+}
+
+func (s *Server) handleListCompliance(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.Store.ComplianceStatuses(func(cluster string) string {
+		return s.Policies.SetFor(cluster).Version
+	}))
 }
 
 func (s *Server) handleListProposals(w http.ResponseWriter, r *http.Request) {
