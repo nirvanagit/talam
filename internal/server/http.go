@@ -105,7 +105,14 @@ func (s *Server) handleListPolicies(w http.ResponseWriter, r *http.Request) {
 // handleGetPolicySet is how an agent learns which policies it is held to
 // (ADR-0011). Over Telltale this becomes a PolicySet pushed down the Report
 // stream.
+// Until the server has read its policies once it answers 503, never an empty
+// set: an agent would evaluate nothing and its report would close every
+// policy incident. The agent keeps its last set on a non-200.
 func (s *Server) handleGetPolicySet(w http.ResponseWriter, r *http.Request) {
+	if !s.Policies.Loaded() {
+		http.Error(w, "policies not loaded yet", http.StatusServiceUnavailable)
+		return
+	}
 	writeJSON(w, http.StatusOK, s.Policies.SetFor(r.PathValue("cluster")))
 }
 
@@ -122,8 +129,14 @@ func (s *Server) handleCompliance(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cluster is required", http.StatusBadRequest)
 		return
 	}
+	// Incidents are derived only from a report that evaluated exactly the
+	// set the server holds now. Otherwise the report is stored (and shown
+	// as stale) but opens and resolves nothing: it may not have evaluated a
+	// policy the server would resolve, or seen its raiseIncident and
+	// exemptions as they are now.
 	set := s.Policies.SetFor(report.Cluster)
-	newIncidents := s.Store.IngestCompliance(report, set, ipolicy.Findings(set, report))
+	authoritative := s.Policies.Loaded() && report.PolicySetVersion == set.Version
+	newIncidents := s.Store.IngestCompliance(report, authoritative, ipolicy.Findings(set, report))
 	w.WriteHeader(http.StatusOK)
 	if len(newIncidents) > 0 {
 		go s.Orchestrator.Handle(context.Background(), newIncidents)
@@ -132,6 +145,9 @@ func (s *Server) handleCompliance(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListCompliance(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.Store.ComplianceStatuses(func(cluster string) string {
+		if !s.Policies.Loaded() {
+			return "" // unknown: every report shows as stale
+		}
 		return s.Policies.SetFor(cluster).Version
 	}))
 }

@@ -53,7 +53,7 @@ Cluster content, tool results, model output and typed reasons can all be written
 
 ### Access control comes with ADR-0010's authentication
 
-A trace contains what the LLM saw, which is what the agent's tools returned about a cluster. That is the same data the incident store already holds, so the trace doesn't widen exposure, but it makes the data easier to read. With ADR-0010 Phase 1:
+A trace **widens what talam stores and serves.** Before it, MCP tool results and full prompts were sent to the LLM and dropped; the store kept only the findings agents reported. The trace persists every tool result and every prompt and response (up to 16 KiB per field) and serves them on `/v1/incidents/{id}/trace`, which in v0.1 is unauthenticated. Today's tools return mesh configuration, so the sensitivity is modest. But `MCPServer` toolsets are pluggable by admins, and a tool that returns logs or metrics labels would put that content in the trace too. Register tools with that in mind. With ADR-0010 Phase 1:
 
 - the console and the REST API authenticate users;
 - a user sees incidents, traces and compliance only for clusters they're authorized for;
@@ -74,6 +74,7 @@ A framework would make richer views easier and would escape by default. But it w
 - An entire class of injection bugs is closed by construction, with tests to keep it closed.
 
 **Costs**
-- The store grows with traces, up to 100 events of at most 16 KiB of text per field per incident, until there's a retention policy, which comes with the Postgres store.
+- The store grows with traces, up to 100 events of at most 16 KiB of text per field per incident, until there's a retention policy, which comes with the Postgres store. When an incident hits the cap, MCP, LLM and reopen/resolve events are evicted oldest-first; the audit events (opened, proposal created, decided, outcome) are kept.
+- The v0.1 store rewrites its whole JSON file on every write. Trace events alone would multiply that several times per LLM round, so they are written in batches (every 5 seconds, at shutdown, or with the next other change). A crash can lose up to 5 seconds of trace events, never decisions or outcomes, which are written immediately. The rewrite cost still grows with fleet size until the Postgres store.
 - Prompts and tool results become visible to anyone who can open the console. That's acceptable on a trusted network and must be scoped per cluster once there is authentication.
 - Building DOM by hand is more verbose than templates.

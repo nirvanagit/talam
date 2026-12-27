@@ -266,6 +266,11 @@ type Check interface {
 	Backend() mesh.MeshBackend
 	// ValidateParams rejects parameters the check doesn't understand.
 	ValidateParams(params map[string]any) error
+	// Requires lists the resources (plural names, as in
+	// MeshSnapshot.Unavailable) the check reads. If the collector couldn't
+	// list one, the engine reports Error instead of running the check.
+	// Namespaces are always required, for scoping.
+	Requires() []string
 	// Evaluate returns one Result per target in scope. Results need only
 	// Status, Target, Message and Evidence; the engine fills in Policy and
 	// Severity and applies exemptions.

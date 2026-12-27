@@ -39,6 +39,7 @@ All notable changes to talam are documented here. This project follows [semantic
 - **Console.** The dashboard is now a three-view console: incidents with their trace, proposals, and per-cluster compliance. Fixes applied without approval are flagged instead of shown as a plain "Applied".
 - **Agent RBAC:** `get`/`list`/`watch` on `namespaces`, for policy namespace scoping. The collector now also reads PeerAuthentication and AuthorizationPolicy (already permitted) and pod container names (never images, env or args).
 - **Server RBAC:** read access to `talampolicies`, and to `mcpservers`, which the server already polled but the manifest didn't grant.
+- **Upgrading:** apply `deploy/operator/rbac.yaml` and `deploy/server/rbac.yaml` before rolling out the new images. The operator can only grant the agent `namespaces` access once it holds that access itself. If the RBAC lags, nothing breaks: the analyzers keep scanning, policy checks report `Error` ("could not list namespaces") until the agent can read namespaces, and the server serves no policy set (503) until it can read `TalamPolicy` objects.
 
 ### Security
 

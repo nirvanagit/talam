@@ -46,12 +46,14 @@ func main() {
 	policies := server.NewPolicyRegistry(nil, *bindingNamespace, log)
 
 	if cfg, err := loadKubeConfig(*kubeconfig); err != nil {
-		log.Warn("no Kubernetes config available; ModelBinding/MCPServer CRDs disabled, using env/CLI provider only", "err", err)
+		log.Warn("no Kubernetes config available; ModelBinding/MCPServer/TalamPolicy CRDs disabled, using env/CLI provider only", "err", err)
+		policies.Set(nil) // no Kubernetes, so no TalamPolicy objects: known to be empty
 	} else {
 		dyn, derr := dynamic.NewForConfig(cfg)
 		core, cerr := kubernetes.NewForConfig(cfg)
 		if derr != nil || cerr != nil {
-			log.Warn("failed to build Kubernetes clients; ModelBinding/MCPServer CRDs disabled", "err", firstErr(derr, cerr))
+			log.Warn("failed to build Kubernetes clients; ModelBinding/MCPServer/TalamPolicy CRDs disabled", "err", firstErr(derr, cerr))
+			policies.Set(nil)
 		} else {
 			resolver.Dynamic = dyn
 			resolver.Core = core
@@ -78,6 +80,11 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	flushed := make(chan struct{})
+	go func() {
+		store.StartFlusher(ctx, 5*time.Second)
+		close(flushed)
+	}()
 
 	go func() {
 		log.Info("talam-server listening", "addr", *addr, "provider", resolver.Current().Name())
@@ -93,6 +100,7 @@ func main() {
 	defer cancel()
 	_ = httpServer.Shutdown(shutdownCtx)
 	mcpRegistry.Close()
+	<-flushed
 }
 
 // defaultFallbackProvider picks claude-cli when there's no API key but a

@@ -115,6 +115,11 @@ type MeshSnapshot struct {
 	CollectedAt  time.Time   `json:"collectedAt"`
 	Core         CoreState   `json:"core"`
 	BackendState any         `json:"-"`
+	// Unavailable lists resources (by plural name, e.g. "namespaces") the
+	// collector couldn't list this tick, with the error. Only resources the
+	// analyzers don't depend on may be missing; whatever reads them must
+	// report that it couldn't look rather than treat them as empty.
+	Unavailable map[string]string `json:"unavailable,omitempty"`
 }
 
 // Analyzer is the unit of detection. Every check in talam implements this.

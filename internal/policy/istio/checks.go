@@ -81,13 +81,18 @@ func selects(selector, labels map[string]string) bool {
 // resolves to STRICT mutual TLS under Istio's PeerAuthentication precedence:
 // workload (selector) over namespace-wide over mesh-wide (root namespace),
 // with UNSET inheriting from the level above and PERMISSIVE as Istio's
-// default when nothing is set. Port-level overrides on workload policies are
-// checked too.
+// default when nothing is set. Like istiod, it applies one workload policy
+// per pod (the oldest matching one), ignores selector policies in the root
+// namespace, and checks port-level overrides.
+//
+// STRICT is enforced by the proxy, so a pod with no proxy accepts plaintext
+// whatever this check says; pair it with istio.workload.in-mesh.
 type MTLSStrict struct{}
 
 func (MTLSStrict) ID() string                                 { return "istio.mtls.strict" }
 func (MTLSStrict) Backend() mesh.MeshBackend                  { return mesh.BackendIstio }
 func (MTLSStrict) ValidateParams(params map[string]any) error { return rootNamespaceParams(params) }
+func (MTLSStrict) Requires() []string                         { return []string{"pods", "peerauthentications"} }
 
 func (c MTLSStrict) Evaluate(_ context.Context, snap *mesh.MeshSnapshot, scope policy.Scope, params map[string]any) ([]policy.Result, error) {
 	st, err := istioState(snap)
@@ -121,14 +126,12 @@ func (c MTLSStrict) Evaluate(_ context.Context, snap *mesh.MeshSnapshot, scope p
 		}
 		results = append(results, r)
 
-		for _, pa := range st.PeerAuthentications {
-			if pa.Namespace != ns.Name || len(pa.Selector) == 0 {
-				continue
-			}
-			pods := podsSelected(snap, ns.Name, pa.Selector)
-			if len(pods) == 0 {
-				continue // selects nothing, so changes nothing
-			}
+		// Istio ignores selector policies in the root namespace.
+		if ns.Name == root {
+			continue
+		}
+		for _, w := range workloadPolicies(st, snap, ns.Name) {
+			pa := w.policy
 			workload := effective
 			if m := normalizeMode(pa.Mode); m != "" {
 				workload = m
@@ -151,14 +154,14 @@ func (c MTLSStrict) Evaluate(_ context.Context, snap *mesh.MeshSnapshot, scope p
 				Target: mesh.ResourceRef{Kind: "PeerAuthentication", Namespace: pa.Namespace, Name: pa.Name},
 				Evidence: map[string]any{
 					"selector": pa.Selector, "mode": pa.Mode, "portModes": pa.PortModes,
-					"podsSelected": len(pods), "resourceVersion": pa.ResourceVersion,
+					"appliesToPods": w.pods, "resourceVersion": pa.ResourceVersion,
 				},
 			}
 			if len(weak) == 0 {
 				wr.Status, wr.Message = policy.StatusCompliant, "workload PeerAuthentication resolves to STRICT"
 			} else {
 				wr.Status = policy.StatusNonCompliant
-				wr.Message = fmt.Sprintf("workload PeerAuthentication weakens mTLS for %d pod(s): %v", len(pods), weak)
+				wr.Message = fmt.Sprintf("workload PeerAuthentication weakens mTLS for %d running pod(s): %v", len(w.pods), weak)
 			}
 			results = append(results, wr)
 		}
@@ -196,14 +199,51 @@ func normalizeMode(m string) string {
 	return m
 }
 
-func podsSelected(snap *mesh.MeshSnapshot, ns string, selector map[string]string) []string {
-	var names []string
-	for _, p := range snap.Core.Pods {
-		if p.Namespace == ns && selects(selector, p.Labels) {
-			names = append(names, p.Name)
+// workloadPolicy is a selector PeerAuthentication and the running pods it
+// actually applies to.
+type workloadPolicy struct {
+	policy *istiostate.PeerAuthentication
+	pods   []string
+}
+
+// workloadPolicies resolves, per running pod in ns, the one workload-level
+// PeerAuthentication Istio applies to it: the oldest selector policy that
+// matches the pod (ties broken by name). A policy shadowed by an older one
+// for all its pods, or matching no running pod, applies to nothing and is
+// left out.
+func workloadPolicies(st *istiostate.State, snap *mesh.MeshSnapshot, ns string) []workloadPolicy {
+	var candidates []*istiostate.PeerAuthentication
+	for i := range st.PeerAuthentications {
+		pa := &st.PeerAuthentications[i]
+		if pa.Namespace == ns && len(pa.Selector) > 0 {
+			candidates = append(candidates, pa)
 		}
 	}
-	return names
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].CreatedAt != candidates[j].CreatedAt {
+			return candidates[i].CreatedAt < candidates[j].CreatedAt
+		}
+		return candidates[i].Name < candidates[j].Name
+	})
+	pods := map[*istiostate.PeerAuthentication][]string{}
+	for _, p := range snap.Core.Pods {
+		if p.Namespace != ns || p.Phase != "Running" {
+			continue
+		}
+		for _, pa := range candidates {
+			if selects(pa.Selector, p.Labels) {
+				pods[pa] = append(pods[pa], p.Name)
+				break
+			}
+		}
+	}
+	var out []workloadPolicy
+	for _, pa := range candidates {
+		if len(pods[pa]) > 0 {
+			out = append(out, workloadPolicy{policy: pa, pods: pods[pa]})
+		}
+	}
+	return out
 }
 
 // ---------------------------------------------------------------------------
@@ -219,6 +259,7 @@ type WorkloadInMesh struct{}
 func (WorkloadInMesh) ID() string                                 { return "istio.workload.in-mesh" }
 func (WorkloadInMesh) Backend() mesh.MeshBackend                  { return mesh.BackendIstio }
 func (WorkloadInMesh) ValidateParams(params map[string]any) error { return noParams(params) }
+func (WorkloadInMesh) Requires() []string                         { return []string{"pods"} }
 
 const (
 	labelInjection     = "istio-injection"
@@ -296,6 +337,7 @@ type AuthzDefaultDeny struct{}
 
 func (AuthzDefaultDeny) ID() string                { return "istio.authz.default-deny" }
 func (AuthzDefaultDeny) Backend() mesh.MeshBackend { return mesh.BackendIstio }
+func (AuthzDefaultDeny) Requires() []string        { return []string{"authorizationpolicies"} }
 func (AuthzDefaultDeny) ValidateParams(params map[string]any) error {
 	return rootNamespaceParams(params)
 }
@@ -325,11 +367,12 @@ func (c AuthzDefaultDeny) Evaluate(_ context.Context, snap *mesh.MeshSnapshot, s
 	return results, nil
 }
 
-// allowNothing returns the name of a namespace-wide ALLOW policy with no
-// rules in ns, or "".
+// allowNothing returns the name of an enforced, namespace-wide ALLOW policy
+// with no rules in ns, or "". A dry-run policy is only logged by Istio, never
+// enforced, so it doesn't count.
 func allowNothing(st *istiostate.State, ns string) string {
 	for _, ap := range st.AuthorizationPolicies {
-		if ap.Namespace == ns && !ap.Targeted && (ap.Action == "" || ap.Action == "ALLOW") && ap.RuleCount == 0 {
+		if ap.Namespace == ns && !ap.Targeted && !ap.DryRun && (ap.Action == "" || ap.Action == "ALLOW") && ap.RuleCount == 0 {
 			return ap.Name
 		}
 	}

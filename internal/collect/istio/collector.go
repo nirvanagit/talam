@@ -54,11 +54,13 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 	st := &istiostate.State{}
 	snap.BackendState = st
 
-	if err := c.each(ctx, gvrNamespaces, func(u *unstructured.Unstructured) {
+	// Namespaces, PeerAuthentications and AuthorizationPolicies feed only
+	// the policy checks. A failure to list them (typically RBAC lagging an
+	// upgrade) is recorded on the snapshot, where the affected checks report
+	// Error, instead of stopping the analyzers too.
+	c.optional(ctx, snap, gvrNamespaces, func(u *unstructured.Unstructured) {
 		snap.Core.Namespaces = append(snap.Core.Namespaces, mesh.Namespace{Name: u.GetName(), Labels: u.GetLabels()})
-	}); err != nil {
-		return nil, err
-	}
+	})
 
 	if err := c.each(ctx, gvrServices, func(u *unstructured.Unstructured) {
 		selector, _, _ := unstructured.NestedStringMap(u.Object, "spec", "selector")
@@ -144,7 +146,7 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		return nil, err
 	}
 
-	if err := c.each(ctx, gvrPeerAuths, func(u *unstructured.Unstructured) {
+	c.optional(ctx, snap, gvrPeerAuths, func(u *unstructured.Unstructured) {
 		pa := istiostate.PeerAuthentication{
 			Namespace: u.GetNamespace(), Name: u.GetName(),
 			CreatedAt:       u.GetCreationTimestamp().UTC().Format(time.RFC3339),
@@ -165,13 +167,20 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 			pa.PortModes[port] = mode
 		}
 		st.PeerAuthentications = append(st.PeerAuthentications, pa)
-	}); err != nil {
-		return nil, err
-	}
+	})
 
-	if err := c.each(ctx, gvrAuthzPolicies, func(u *unstructured.Unstructured) {
-		ap := istiostate.AuthorizationPolicy{Namespace: u.GetNamespace(), Name: u.GetName(), ResourceVersion: u.GetResourceVersion()}
-		for _, field := range []string{"selector", "targetRef", "targetRefs"} {
+	c.optional(ctx, snap, gvrAuthzPolicies, func(u *unstructured.Unstructured) {
+		ap := istiostate.AuthorizationPolicy{
+			Namespace: u.GetNamespace(), Name: u.GetName(), ResourceVersion: u.GetResourceVersion(),
+			DryRun: u.GetAnnotations()["istio.io/dry-run"] == "true",
+		}
+		// Istio selects workloads by selector.matchLabels: an empty or
+		// absent matchLabels (e.g. selector: {}) still covers the whole
+		// namespace. Any targetRef narrows it.
+		if labels, _, _ := unstructured.NestedStringMap(u.Object, "spec", "selector", "matchLabels"); len(labels) > 0 {
+			ap.Targeted = true
+		}
+		for _, field := range []string{"targetRef", "targetRefs"} {
 			if _, found, _ := unstructured.NestedFieldNoCopy(u.Object, "spec", field); found {
 				ap.Targeted = true
 			}
@@ -180,9 +189,7 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		rules, _, _ := unstructured.NestedSlice(u.Object, "spec", "rules")
 		ap.RuleCount = len(rules)
 		st.AuthorizationPolicies = append(st.AuthorizationPolicies, ap)
-	}); err != nil {
-		return nil, err
-	}
+	})
 
 	return snap, nil
 }
@@ -196,6 +203,17 @@ func (c *Collector) each(ctx context.Context, gvr schema.GroupVersionResource, f
 		fn(&list.Items[i])
 	}
 	return nil
+}
+
+// optional lists a resource that only the policy checks need; a failure is
+// recorded in snap.Unavailable rather than returned.
+func (c *Collector) optional(ctx context.Context, snap *mesh.MeshSnapshot, gvr schema.GroupVersionResource, fn func(*unstructured.Unstructured)) {
+	if err := c.each(ctx, gvr, fn); err != nil {
+		if snap.Unavailable == nil {
+			snap.Unavailable = map[string]string{}
+		}
+		snap.Unavailable[gvr.Resource] = err.Error()
+	}
 }
 
 func podPhase(u *unstructured.Unstructured) string {

@@ -78,6 +78,11 @@ func (e *Engine) evaluateOne(ctx context.Context, p policy.Policy, snap *mesh.Me
 	if err := check.ValidateParams(p.Check.Params); err != nil {
 		return fail("invalid params for %q: %v", check.ID(), err)
 	}
+	for _, res := range append([]string{"namespaces"}, check.Requires()...) {
+		if why, missing := snap.Unavailable[res]; missing {
+			return fail("could not list %s, so %q could not look: %s", res, check.ID(), why)
+		}
+	}
 
 	scope := policy.Scope{}
 	for _, ns := range snap.Core.Namespaces {

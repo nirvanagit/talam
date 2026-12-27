@@ -235,6 +235,7 @@ function renderPolicies(list) {
     h('td', null, String((p.exemptions || []).length))));
   const invalid = Object.entries(list.invalid || {});
   fill('#policies', [
+    !list.loaded && h('div', { class: 'err' }, 'talam-server has not read its TalamPolicy objects yet (check its logs and RBAC). Agents get no policy set and compliance reports change no incidents until it does.'),
     rows.length
       ? h('table', null, h('tr', null, ['Policy', 'Check', 'Severity', 'Clusters', 'Raises incidents', 'Exemptions'].map((c) => h('th', null, c))), rows)
       : empty('No TalamPolicy objects. Apply deploy/policies/baseline.yaml on the server cluster to start.'),

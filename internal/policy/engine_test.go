@@ -18,10 +18,12 @@ type fakeCheck struct {
 	backend   mesh.MeshBackend
 	compliant map[string]bool
 	err       error
+	requires  []string
 }
 
 func (f fakeCheck) ID() string                { return f.id }
 func (f fakeCheck) Backend() mesh.MeshBackend { return f.backend }
+func (f fakeCheck) Requires() []string        { return f.requires }
 func (f fakeCheck) ValidateParams(p map[string]any) error {
 	if _, bad := p["bad"]; bad {
 		return errors.New("bad param")
@@ -186,5 +188,34 @@ func TestEmptyExcludeSurvivesJSON(t *testing.T) {
 	}
 	if !out.Policies[0].Namespaces.Matches(mesh.Namespace{Name: "kube-system"}) {
 		t.Error("kube-system excluded despite exclude: []")
+	}
+}
+
+func TestEngineReportsErrorWhenRequiredResourceUnavailable(t *testing.T) {
+	e := NewEngine(
+		fakeCheck{id: "needs-pa", backend: mesh.BackendIstio, requires: []string{"peerauthentications"}},
+		fakeCheck{id: "needs-pods", backend: mesh.BackendIstio, requires: []string{"pods"}},
+	)
+	set := policy.NewPolicySet([]policy.Policy{
+		{Name: "pa", Check: policy.CheckRef{ID: "needs-pa"}},
+		{Name: "pods", Check: policy.CheckRef{ID: "needs-pods"}},
+	})
+	s := snap()
+	s.Unavailable = map[string]string{"peerauthentications": "forbidden"}
+	r := e.Evaluate(context.Background(), set, s, now)
+	if sum := summaryOf(t, r, "pa"); sum.Status != policy.StatusError {
+		t.Errorf("check whose input couldn't be listed: %+v", sum)
+	}
+	if sum := summaryOf(t, r, "pods"); sum.Status == policy.StatusError {
+		t.Errorf("unrelated check affected: %+v", sum)
+	}
+
+	// Without namespaces nothing can be scoped, so every policy errors
+	// rather than reporting NotApplicable.
+	s.Unavailable = map[string]string{"namespaces": "forbidden"}
+	s.Core.Namespaces = nil
+	r = e.Evaluate(context.Background(), set, s, now)
+	if sum := summaryOf(t, r, "pods"); sum.Status != policy.StatusError {
+		t.Errorf("missing namespaces must be an error, got %+v", sum)
 	}
 }

@@ -84,9 +84,13 @@ type PeerAuthentication struct {
 type AuthorizationPolicy struct {
 	Namespace string `json:"namespace"`
 	Name      string `json:"name"`
-	// Targeted is true when spec.selector, spec.targetRef or spec.targetRefs
-	// is set, i.e. the policy does not apply to the whole namespace.
+	// Targeted is true when spec.selector.matchLabels is non-empty or
+	// spec.targetRef(s) is set, i.e. the policy does not apply to the whole
+	// namespace.
 	Targeted bool `json:"targeted,omitempty"`
+	// DryRun is the istio.io/dry-run annotation: Istio evaluates and logs
+	// the policy but does not enforce it.
+	DryRun bool `json:"dryRun,omitempty"`
 	// Action is spec.action; "" means ALLOW.
 	Action string `json:"action,omitempty"`
 	// RuleCount is len(spec.rules). An ALLOW policy with no rules matches

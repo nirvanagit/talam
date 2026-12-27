@@ -48,8 +48,9 @@ func expect(t *testing.T, got map[string]policy.Result, key string, want policy.
 
 func TestMTLSStrictPrecedence(t *testing.T) {
 	pods := []mesh.Pod{
-		{Namespace: "shop", Name: "cart-1", Labels: map[string]string{"app": "cart"}},
-		{Namespace: "shop", Name: "web-1", Labels: map[string]string{"app": "web"}},
+		{Namespace: "shop", Name: "cart-1", Phase: "Running", Labels: map[string]string{"app": "cart"}},
+		{Namespace: "shop", Name: "web-1", Phase: "Running", Labels: map[string]string{"app": "web"}},
+		{Namespace: "shop", Name: "batch-1", Phase: "Succeeded", Labels: map[string]string{"app": "batch"}},
 	}
 	tests := []struct {
 		name  string
@@ -125,6 +126,38 @@ func TestMTLSStrictPrecedence(t *testing.T) {
 			}, count: 2,
 		},
 		{
+			name: "workload policy matching only a finished pod applies to nothing",
+			pas: []istiostate.PeerAuthentication{
+				{Namespace: "shop", Name: "ns", Mode: "STRICT"},
+				{Namespace: "shop", Name: "batch-off", Selector: map[string]string{"app": "batch"}, Mode: "DISABLE"},
+			},
+			want: map[string]policy.Status{"Namespace/shop": policy.StatusCompliant}, count: 1,
+		},
+		{
+			name: "only the oldest matching workload policy applies to a pod",
+			pas: []istiostate.PeerAuthentication{
+				{Namespace: "shop", Name: "ns", Mode: "STRICT"},
+				{Namespace: "shop", Name: "web-strict", Selector: map[string]string{"app": "web"}, Mode: "STRICT", CreatedAt: "2026-01-01T00:00:00Z"},
+				{Namespace: "shop", Name: "web-loose", Selector: map[string]string{"app": "web"}, Mode: "PERMISSIVE", CreatedAt: "2026-02-01T00:00:00Z"},
+			},
+			want: map[string]policy.Status{
+				"Namespace/shop":                policy.StatusCompliant,
+				"PeerAuthentication/web-strict": policy.StatusCompliant,
+			}, count: 2,
+		},
+		{
+			name: "an older loose workload policy shadows a newer strict one",
+			pas: []istiostate.PeerAuthentication{
+				{Namespace: "shop", Name: "ns", Mode: "STRICT"},
+				{Namespace: "shop", Name: "web-strict", Selector: map[string]string{"app": "web"}, Mode: "STRICT", CreatedAt: "2026-02-01T00:00:00Z"},
+				{Namespace: "shop", Name: "web-loose", Selector: map[string]string{"app": "web"}, Mode: "PERMISSIVE", CreatedAt: "2026-01-01T00:00:00Z"},
+			},
+			want: map[string]policy.Status{
+				"Namespace/shop":               policy.StatusCompliant,
+				"PeerAuthentication/web-loose": policy.StatusNonCompliant,
+			}, count: 2,
+		},
+		{
 			name: "two namespace-wide policies: the oldest wins",
 			pas: []istiostate.PeerAuthentication{
 				{Namespace: "shop", Name: "b-newer", Mode: "STRICT", CreatedAt: "2026-02-01T00:00:00Z"},
@@ -148,6 +181,21 @@ func TestMTLSStrictPrecedence(t *testing.T) {
 				expect(t, got, k, s)
 			}
 		})
+	}
+}
+
+func TestMTLSStrictIgnoresSelectorPoliciesInRootNamespace(t *testing.T) {
+	st := &istiostate.State{PeerAuthentications: []istiostate.PeerAuthentication{
+		{Namespace: "istio-system", Name: "default", Mode: "STRICT"},
+		{Namespace: "istio-system", Name: "gateway-loose", Selector: map[string]string{"app": "ingress"}, Mode: "PERMISSIVE"},
+	}}
+	pods := []mesh.Pod{{Namespace: "istio-system", Name: "ingress-1", Phase: "Running", Labels: map[string]string{"app": "ingress"}}}
+	results, err := MTLSStrict{}.Evaluate(context.Background(), snapshot(st, nil, pods), scopeOf("istio-system"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Status != policy.StatusCompliant {
+		t.Fatalf("Istio ignores selector policies in the root namespace; got %+v", results)
 	}
 }
 
@@ -216,6 +264,8 @@ func TestAuthzDefaultDeny(t *testing.T) {
 		{"targeted policy covers one workload only", []istiostate.AuthorizationPolicy{{Namespace: "shop", Name: "web", Targeted: true}}, policy.StatusNonCompliant},
 		{"policy with rules allows something", []istiostate.AuthorizationPolicy{{Namespace: "shop", Name: "allow-web", RuleCount: 1}}, policy.StatusNonCompliant},
 		{"DENY with no rules denies nothing", []istiostate.AuthorizationPolicy{{Namespace: "shop", Name: "deny", Action: "DENY"}}, policy.StatusNonCompliant},
+		{"dry-run allow-nothing is not enforced", []istiostate.AuthorizationPolicy{{Namespace: "shop", Name: "deny-all", DryRun: true}}, policy.StatusNonCompliant},
+		{"dry-run mesh-wide allow-nothing is not enforced", []istiostate.AuthorizationPolicy{{Namespace: "istio-system", Name: "deny-all", DryRun: true}}, policy.StatusNonCompliant},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

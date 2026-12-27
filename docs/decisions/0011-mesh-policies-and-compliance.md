@@ -99,6 +99,14 @@ The agent sends a report when its version changes, and every 5 minutes regardles
 
 If the agent can't fetch its policy set, it keeps evaluating the last set it received, so posture is still checked during an outage. An agent that has never received a set reports nothing: it doesn't claim compliance with policies it hasn't seen.
 
+### Only an evaluation that looked can close an incident
+
+A clean result closes a policy incident, so every way of producing a result without looking is closed off:
+
+- **The server doesn't know its policies yet.** Until talam-server has read `TalamPolicy` objects once, it answers `GET /v1/policysets/{cluster}` with 503, never an empty set. Otherwise every server restart would hand agents an empty set, their empty reports would close every policy incident, and the next scan would reopen them all and run the LLM again. A missing CRD counts as read: there can't be any policies. A list error before the first successful read (for example, the server's RBAC not yet applied) leaves it unloaded and visible in `GET /v1/policies` and the console.
+- **The report evaluated a different set.** Incidents are opened and resolved only from a report whose `policySetVersion` is the set the server holds now. Any other report is stored and shown as stale, but changes no incident: it may not have evaluated a policy the server would resolve, or may have seen different exemptions.
+- **The agent couldn't read an input.** Namespaces, PeerAuthentications and AuthorizationPolicies are listed only for policies. If listing one fails, the scan continues for the analyzers, and every check that needs the missing resource reports `Error` (each check declares what it reads). Without namespaces nothing can be scoped, so every policy errors.
+
 ### Transport
 
 **Now (v0.1 REST, implemented):**
@@ -139,7 +147,7 @@ The rules mirror ADR-0010's report rules in the other direction. The agent ACKs 
 
 **Gains**
 - Admins declare required controls once and get a per-cluster, per-namespace answer to whether each holds, with the reason for every failure and every accepted exception.
-- Checks use Istio's own precedence rules, so compliant means actually enforced, not just configured somewhere.
+- Checks use Istio's own resolution rules (precedence, one workload policy per pod, dry-run policies not enforced), so a Compliant result means the configuration Istio applies enforces the control, not just that a matching object exists somewhere. Enforcement still happens in the proxy: STRICT mTLS doesn't protect a pod with no proxy, so `istio.mtls.strict` should be paired with `istio.workload.in-mesh`.
 - Violations can feed the existing explain, propose and approve flow with no new remediation path.
 - The server sends configuration to agents for the first time, which validates ADR-0010's Phase 3 idea on a small, well-bounded payload.
 

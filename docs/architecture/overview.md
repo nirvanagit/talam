@@ -149,7 +149,7 @@ Component-level detail: [operator](../components/operator/README.md) · [agent](
 
 ## Policies and compliance
 
-Analyzers find what's broken; policies state what admins require. A mesh admin declares a `TalamPolicy` on the server, for example "mTLS is STRICT everywhere". The server sends each agent the policies that select its cluster; the agent evaluates them against the same snapshot its analyzers read and sends back a compliance report. Checks resolve configuration the way Istio does, so "compliant" means enforced, and talam never enforces anything itself. A policy can also open incidents for its violations, which then follow the normal explain, propose and approve path. See [ADR-0011](../decisions/0011-mesh-policies-and-compliance.md) and [`../concepts/policy-and-compliance.md`](../concepts/policy-and-compliance.md).
+Analyzers find what's broken; policies state what admins require. A mesh admin declares a `TalamPolicy` on the server, for example "mTLS is STRICT everywhere". The server sends each agent the policies that select its cluster; the agent evaluates them against the same snapshot its analyzers read and sends back a compliance report. Checks resolve configuration the way Istio does, so a Compliant result reflects what Istio actually applies rather than what objects exist, and talam never enforces anything itself. A policy can also open incidents for its violations, which then follow the normal explain, propose and approve path. See [ADR-0011](../decisions/0011-mesh-policies-and-compliance.md) and [`../concepts/policy-and-compliance.md`](../concepts/policy-and-compliance.md).
 
 ## Console and investigation trace
 

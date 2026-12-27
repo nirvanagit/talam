@@ -32,6 +32,11 @@ type PolicyRegistry struct {
 	mu       sync.RWMutex
 	policies []policy.Policy
 	invalid  map[string]string // policy name -> why it was rejected
+	// loaded is false until the first successful read of TalamPolicy
+	// objects. Until then the registry doesn't know the policies, which is
+	// different from knowing there are none: it serves no policy set, and
+	// compliance reports can't resolve incidents.
+	loaded bool
 }
 
 func NewPolicyRegistry(dyn dynamic.Interface, namespace string, log *slog.Logger) *PolicyRegistry {
@@ -45,6 +50,14 @@ func (r *PolicyRegistry) Set(policies []policy.Policy) {
 	defer r.mu.Unlock()
 	r.policies = append([]policy.Policy(nil), policies...)
 	r.invalid = map[string]string{}
+	r.loaded = true
+}
+
+// Loaded reports whether the registry has read the policies at least once.
+func (r *PolicyRegistry) Loaded() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.loaded
 }
 
 // SetFor returns the policy set that applies to cluster.
@@ -62,6 +75,8 @@ func (r *PolicyRegistry) SetFor(cluster string) policy.PolicySet {
 
 // PolicyList is the admin view of every policy the server knows about.
 type PolicyList struct {
+	// Loaded is false until the server has read TalamPolicy objects once.
+	Loaded   bool              `json:"loaded"`
 	Policies []policy.Policy   `json:"policies"`
 	Invalid  map[string]string `json:"invalid"`
 }
@@ -70,7 +85,7 @@ type PolicyList struct {
 func (r *PolicyRegistry) List() PolicyList {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	out := PolicyList{Policies: append([]policy.Policy{}, r.policies...), Invalid: map[string]string{}}
+	out := PolicyList{Loaded: r.loaded, Policies: append([]policy.Policy{}, r.policies...), Invalid: map[string]string{}}
 	for k, v := range r.invalid {
 		out.Invalid[k] = v
 	}
@@ -96,12 +111,18 @@ func (r *PolicyRegistry) refresh(ctx context.Context) {
 		return
 	}
 	list, err := r.Dynamic.Resource(gvrTalamPolicy).Namespace(r.Namespace).List(ctx, metav1.ListOptions{})
+	if apierrors.IsNotFound(err) {
+		// The CRD isn't installed, so there can't be any policies.
+		r.mu.Lock()
+		r.policies, r.invalid, r.loaded = nil, map[string]string{}, true
+		r.mu.Unlock()
+		return
+	}
 	if err != nil {
-		if !apierrors.IsNotFound(err) {
-			// Keep serving the last good set: an API-server blip must not
-			// look to agents like every policy was deleted.
-			r.Log.Warn("TalamPolicy list failed; keeping last known policies", "err", err)
-		}
+		// Keep serving the last good set: an API-server blip must not look
+		// to agents like every policy was deleted. Before the first
+		// successful read there is no set to serve (see loaded).
+		r.Log.Warn("TalamPolicy list failed; keeping last known policies", "err", err, "loaded", r.Loaded())
 		return
 	}
 	var policies []policy.Policy
@@ -121,7 +142,7 @@ func (r *PolicyRegistry) refresh(ctx context.Context) {
 	}
 	sort.Slice(policies, func(i, j int) bool { return policies[i].Name < policies[j].Name })
 	r.mu.Lock()
-	r.policies, r.invalid = policies, invalid
+	r.policies, r.invalid, r.loaded = policies, invalid, true
 	r.mu.Unlock()
 }
 

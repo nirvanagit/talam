@@ -2,6 +2,7 @@ package istio
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
@@ -9,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/nirvanagit/talam/internal/istiostate"
 )
@@ -49,6 +51,11 @@ func TestSnapshotCollectsPolicyInputs(t *testing.T) {
 			},
 		}),
 		obj("security.istio.io/v1", "AuthorizationPolicy", "shop", "deny-all", map[string]any{"spec": map[string]any{}}),
+		obj("security.istio.io/v1", "AuthorizationPolicy", "shop", "empty-selector", map[string]any{"spec": map[string]any{
+			"selector": map[string]any{},
+		}}),
+		withAnnotations(obj("security.istio.io/v1", "AuthorizationPolicy", "shop", "shadow", map[string]any{"spec": map[string]any{}}),
+			map[string]string{"istio.io/dry-run": "true"}),
 		obj("security.istio.io/v1", "AuthorizationPolicy", "shop", "allow-web", map[string]any{"spec": map[string]any{
 			"targetRefs": []any{map[string]any{"kind": "Service", "name": "web"}},
 			"action":     "ALLOW",
@@ -83,5 +90,52 @@ func TestSnapshotCollectsPolicyInputs(t *testing.T) {
 	}
 	if ap := aps["allow-web"]; !ap.Targeted || ap.RuleCount != 1 || ap.Action != "ALLOW" {
 		t.Errorf("allow-web = %+v", ap)
+	}
+	if ap := aps["empty-selector"]; ap.Targeted {
+		t.Errorf("selector: {} covers the whole namespace in Istio, got %+v", ap)
+	}
+	if ap := aps["shadow"]; !ap.DryRun {
+		t.Errorf("istio.io/dry-run annotation not read: %+v", ap)
+	}
+	if len(snap.Unavailable) != 0 {
+		t.Errorf("unexpected unavailable resources: %v", snap.Unavailable)
+	}
+}
+
+func withAnnotations(u *unstructured.Unstructured, a map[string]string) *unstructured.Unstructured {
+	u.SetAnnotations(a)
+	return u
+}
+
+// Policy-only inputs failing to list must not stop the analyzers.
+func TestSnapshotSurvivesPolicyOnlyListFailures(t *testing.T) {
+	listKinds := map[schema.GroupVersionResource]string{
+		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList",
+		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
+		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
+		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
+	}
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds)
+	for _, res := range []string{"namespaces", "peerauthentications", "authorizationpolicies"} {
+		client.PrependReactor("list", res, func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, errors.New("forbidden")
+		})
+	}
+	snap, err := NewCollector(client, "c1").Snapshot(context.Background())
+	if err != nil {
+		t.Fatalf("snapshot failed on a policy-only input: %v", err)
+	}
+	for _, res := range []string{"namespaces", "peerauthentications", "authorizationpolicies"} {
+		if _, ok := snap.Unavailable[res]; !ok {
+			t.Errorf("%s failure not recorded: %v", res, snap.Unavailable)
+		}
+	}
+
+	// Inputs the analyzers need still fail the scan.
+	client.PrependReactor("list", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("forbidden")
+	})
+	if _, err := NewCollector(client, "c1").Snapshot(context.Background()); err == nil {
+		t.Error("a pods list failure must still fail the snapshot")
 	}
 }

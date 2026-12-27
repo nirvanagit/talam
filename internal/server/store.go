@@ -4,6 +4,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,6 +49,11 @@ type Store struct {
 	// Traces is each incident's investigation trace (ADR-0012).
 	Traces map[string][]api.TraceEvent `json:"traces"`
 	seq    int
+	// dirty is set by Record, which doesn't write the file itself: trace
+	// events arrive several per LLM round, and rewriting the whole store for
+	// each would block ingest. Flush (periodic, and at shutdown) or the next
+	// mutation writes them.
+	dirty bool
 	// proposing tracks incident IDs with a Propose call currently in flight —
 	// not persisted, just an in-process lock closing the gap between checking
 	// "does this incident have a proposal yet" and the LLM round-trip that
@@ -109,6 +115,31 @@ func (s *Store) persistLocked() {
 	tmp := s.path + ".tmp"
 	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
 		_ = os.Rename(tmp, s.path)
+	}
+	s.dirty = false
+}
+
+// Flush writes the store if trace events are waiting to be persisted.
+func (s *Store) Flush() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dirty {
+		s.persistLocked()
+	}
+}
+
+// StartFlusher calls Flush every interval until ctx is done, then once more.
+func (s *Store) StartFlusher(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			s.Flush()
+			return
+		case <-ticker.C:
+			s.Flush()
+		}
 	}
 }
 
@@ -508,7 +539,7 @@ func (s *Store) Record(incidentID string, ev api.TraceEvent) {
 		return
 	}
 	s.traceLocked(incidentID, ev)
-	s.persistLocked()
+	s.dirty = true
 }
 
 func (s *Store) traceLocked(incidentID string, ev api.TraceEvent) {
@@ -518,10 +549,34 @@ func (s *Store) traceLocked(incidentID string, ev api.TraceEvent) {
 	ev.Detail = truncateDetail(ev.Detail)
 	ev.Error = truncateString(ev.Error)
 	events := append(s.Traces[incidentID], ev)
-	if len(events) > maxTraceEventsPerIncident {
-		events = events[len(events)-maxTraceEventsPerIncident:]
+	for len(events) > maxTraceEventsPerIncident {
+		events = evictOne(events)
 	}
 	s.Traces[incidentID] = events
+}
+
+// auditKinds are the trace events that make up the audit trail: who
+// reported it first, what was proposed, who decided, what was applied.
+// Eviction drops everything else first, so a flapping incident's repeated
+// MCP and LLM rounds can't push them out.
+var auditKinds = map[api.TraceEventKind]bool{
+	api.TraceIncidentOpened:  true,
+	api.TraceProposalCreated: true,
+	api.TraceProposalDecided: true,
+	api.TraceProposalOutcome: true,
+}
+
+// evictOne removes the oldest non-audit event, or the oldest event if all
+// are audit events.
+func evictOne(events []api.TraceEvent) []api.TraceEvent {
+	drop := 0
+	for i, ev := range events {
+		if !auditKinds[ev.Kind] {
+			drop = i
+			break
+		}
+	}
+	return append(events[:drop:drop], events[drop+1:]...)
 }
 
 // Trace returns an incident's trace, oldest first.
@@ -568,13 +623,19 @@ type ComplianceEntry struct {
 }
 
 // IngestCompliance stores a cluster's compliance report, replacing its last
-// one, and runs incidents for policies in set with RaiseIncident: each
-// NonCompliant result becomes a finding. Those incidents resolve only here,
-// and only for policies this report evaluated without error.
-func (s *Store) IngestCompliance(report policy.ComplianceReport, set policy.PolicySet, findings []mesh.Finding) (newIncidents []api.Incident) {
+// one. If the report is authoritative (it evaluated the policy set the server
+// holds now), findings, the NonCompliant results of policies with
+// RaiseIncident, open incidents. Those incidents resolve only here, and only
+// for policies this report evaluated without error. A non-authoritative
+// report is stored but opens and resolves nothing.
+func (s *Store) IngestCompliance(report policy.ComplianceReport, authoritative bool, findings []mesh.Finding) (newIncidents []api.Incident) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.Compliance[report.Cluster] = &ComplianceEntry{ReceivedAt: time.Now().UTC(), Report: report}
+	if !authoritative {
+		s.persistLocked()
+		return nil
+	}
 
 	errored := map[string]bool{}
 	for _, sum := range report.Summaries {
