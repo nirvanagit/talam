@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nirvanagit/talam/pkg/api"
 	"github.com/nirvanagit/talam/pkg/mesh"
@@ -27,6 +28,37 @@ type Provider interface {
 // change takes effect on the next incident without restarting the server.
 type Gateway struct {
 	ProviderFunc func() Provider
+	// Recorder, if set, receives every prompt sent and every response
+	// received, for the incident's investigation trace (ADR-0012).
+	Recorder Recorder
+}
+
+// Recorder records investigation-trace events. Satisfied by server.Store.
+type Recorder interface {
+	Record(incidentID string, ev api.TraceEvent)
+}
+
+// record logs one LLM exchange. err is whatever the step finally returned,
+// including a schema rejection after a successful call, so the trace shows
+// both what the model said and why talam didn't use it.
+func (g *Gateway) record(kind api.TraceEventKind, incidentID, provider, system, user, response string, started time.Time, err error) {
+	if g.Recorder == nil {
+		return
+	}
+	ev := api.TraceEvent{
+		Kind: kind, Actor: "llm:" + provider,
+		Detail:     map[string]any{"system": system, "prompt": user, "response": response},
+		DurationMS: time.Since(started).Milliseconds(),
+	}
+	switch {
+	case err == nil:
+		ev.Summary = string(kind) + " succeeded"
+	case response == "":
+		ev.Summary, ev.Error = string(kind)+" call failed", err.Error()
+	default:
+		ev.Summary, ev.Error = string(kind)+" response not used", err.Error()
+	}
+	g.Recorder.Record(incidentID, ev)
 }
 
 const explainSystem = `You are talam, a service-mesh diagnostics assistant. You receive structured
@@ -53,20 +85,26 @@ evidence. If no safe single-resource patch exists, respond with
 {"noPatch": true, "reason": "<why>"}.`
 
 // Explain produces the plain-language root cause for an incident.
-func (g *Gateway) Explain(ctx context.Context, inc api.Incident) (string, error) {
+func (g *Gateway) Explain(ctx context.Context, inc api.Incident) (explanation string, err error) {
 	evidence, err := json.MarshalIndent(incidentEvidence(inc), "", "  ")
 	if err != nil {
 		return "", err
 	}
-	out, err := g.ProviderFunc().Complete(ctx, explainSystem, string(evidence))
+	provider := g.ProviderFunc()
+	started := time.Now()
+	var out string
+	defer func() {
+		g.record(api.TraceLLMExplain, inc.ID, provider.Name(), explainSystem, string(evidence), out, started, err)
+	}()
+	out, err = provider.Complete(ctx, explainSystem, string(evidence))
 	if err != nil {
 		return "", fmt.Errorf("explain call: %w", err)
 	}
-	out = strings.TrimSpace(out)
-	if out == "" {
+	explanation = strings.TrimSpace(out)
+	if explanation == "" {
 		return "", fmt.Errorf("explain call returned empty response")
 	}
-	return out, nil
+	return explanation, nil
 }
 
 // proposalWire is the shape the model must return for a proposal.
@@ -86,7 +124,7 @@ type ErrNoPatch struct{ Reason string }
 func (e ErrNoPatch) Error() string { return "no safe patch proposed: " + e.Reason }
 
 // Propose asks for a structured fix and validates it before returning.
-func (g *Gateway) Propose(ctx context.Context, inc api.Incident, explanation string) (*api.RemediationProposal, error) {
+func (g *Gateway) Propose(ctx context.Context, inc api.Incident, explanation string) (_ *api.RemediationProposal, err error) {
 	input := map[string]any{
 		"evidence":    incidentEvidence(inc),
 		"explanation": explanation,
@@ -95,7 +133,13 @@ func (g *Gateway) Propose(ctx context.Context, inc api.Incident, explanation str
 	if err != nil {
 		return nil, err
 	}
-	out, err := g.ProviderFunc().Complete(ctx, proposeSystem, string(body))
+	provider := g.ProviderFunc()
+	started := time.Now()
+	var out string
+	defer func() {
+		g.record(api.TraceLLMPropose, inc.ID, provider.Name(), proposeSystem, string(body), out, started, err)
+	}()
+	out, err = provider.Complete(ctx, proposeSystem, string(body))
 	if err != nil {
 		return nil, fmt.Errorf("propose call: %w", err)
 	}

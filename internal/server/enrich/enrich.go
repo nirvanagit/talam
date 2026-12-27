@@ -9,6 +9,7 @@ package enrich
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/nirvanagit/talam/pkg/api"
 	"github.com/nirvanagit/talam/pkg/mesh"
@@ -53,6 +54,14 @@ var table = map[string][]call{
 type Enricher struct {
 	Tools ToolCaller
 	Log   *slog.Logger
+	// Recorder, if set, receives every tool call with its arguments and
+	// result, for the incident's investigation trace (ADR-0012).
+	Recorder Recorder
+}
+
+// Recorder records investigation-trace events. Satisfied by server.Store.
+type Recorder interface {
+	Record(incidentID string, ev api.TraceEvent)
 }
 
 // Enrich returns a copy of inc whose findings carry an extra
@@ -68,12 +77,12 @@ func (e *Enricher) Enrich(ctx context.Context, inc api.Incident) api.Incident {
 	out := inc
 	out.Findings = make([]mesh.Finding, len(inc.Findings))
 	for i, f := range inc.Findings {
-		out.Findings[i] = e.enrichOne(ctx, f)
+		out.Findings[i] = e.enrichOne(ctx, inc.ID, f)
 	}
 	return out
 }
 
-func (e *Enricher) enrichOne(ctx context.Context, f mesh.Finding) mesh.Finding {
+func (e *Enricher) enrichOne(ctx context.Context, incidentID string, f mesh.Finding) mesh.Finding {
 	calls := table[f.AnalyzerID]
 	if len(calls) == 0 {
 		return f
@@ -81,7 +90,21 @@ func (e *Enricher) enrichOne(ctx context.Context, f mesh.Finding) mesh.Finding {
 
 	var results []map[string]any
 	for _, c := range calls {
-		text, err := e.Tools.CallTool(ctx, c.toolset, c.tool, c.args(f))
+		args := c.args(f)
+		started := time.Now()
+		text, err := e.Tools.CallTool(ctx, c.toolset, c.tool, args)
+		if e.Recorder != nil {
+			ev := api.TraceEvent{
+				Kind: api.TraceMCPCall, Actor: "mcp:" + c.toolset,
+				Summary:    c.tool + " for " + f.Resource.String(),
+				Detail:     map[string]any{"tool": c.tool, "arguments": args, "result": text, "resultBytes": len(text)},
+				DurationMS: time.Since(started).Milliseconds(),
+			}
+			if err != nil {
+				ev.Error = err.Error()
+			}
+			e.Recorder.Record(incidentID, ev)
+		}
 		if err != nil {
 			e.Log.Warn("MCP enrichment call failed", "analyzer", f.AnalyzerID, "toolset", c.toolset, "tool", c.tool, "err", err)
 			continue

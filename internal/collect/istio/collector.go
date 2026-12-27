@@ -23,12 +23,15 @@ import (
 )
 
 var (
+	gvrNamespaces       = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
 	gvrServices         = schema.GroupVersionResource{Version: "v1", Resource: "services"}
 	gvrPods             = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
 	gvrDestinationRules = schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "destinationrules"}
 	gvrVirtualServices  = schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "virtualservices"}
 	gvrGateways         = schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "gateways"}
 	gvrServiceEntries   = schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "serviceentries"}
+	gvrPeerAuths        = schema.GroupVersionResource{Group: "security.istio.io", Version: "v1", Resource: "peerauthentications"}
+	gvrAuthzPolicies    = schema.GroupVersionResource{Group: "security.istio.io", Version: "v1", Resource: "authorizationpolicies"}
 )
 
 // Collector builds MeshSnapshots from a live cluster.
@@ -51,6 +54,14 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 	st := &istiostate.State{}
 	snap.BackendState = st
 
+	// Namespaces, PeerAuthentications and AuthorizationPolicies feed only
+	// the policy checks. A failure to list them (typically RBAC lagging an
+	// upgrade) is recorded on the snapshot, where the affected checks report
+	// Error, instead of stopping the analyzers too.
+	c.optional(ctx, snap, gvrNamespaces, func(u *unstructured.Unstructured) {
+		snap.Core.Namespaces = append(snap.Core.Namespaces, mesh.Namespace{Name: u.GetName(), Labels: u.GetLabels()})
+	})
+
 	if err := c.each(ctx, gvrServices, func(u *unstructured.Unstructured) {
 		selector, _, _ := unstructured.NestedStringMap(u.Object, "spec", "selector")
 		snap.Core.Services = append(snap.Core.Services, mesh.Service{
@@ -64,6 +75,8 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		snap.Core.Pods = append(snap.Core.Pods, mesh.Pod{
 			Namespace: u.GetNamespace(), Name: u.GetName(),
 			Labels: u.GetLabels(), Ready: podReady(u),
+			Phase:      podPhase(u),
+			Containers: containerNames(u),
 		})
 	}); err != nil {
 		return nil, err
@@ -133,6 +146,51 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		return nil, err
 	}
 
+	c.optional(ctx, snap, gvrPeerAuths, func(u *unstructured.Unstructured) {
+		pa := istiostate.PeerAuthentication{
+			Namespace: u.GetNamespace(), Name: u.GetName(),
+			CreatedAt:       u.GetCreationTimestamp().UTC().Format(time.RFC3339),
+			ResourceVersion: u.GetResourceVersion(),
+		}
+		pa.Selector, _, _ = unstructured.NestedStringMap(u.Object, "spec", "selector", "matchLabels")
+		pa.Mode, _, _ = unstructured.NestedString(u.Object, "spec", "mtls", "mode")
+		ports, _, _ := unstructured.NestedMap(u.Object, "spec", "portLevelMtls")
+		for port, v := range ports {
+			vm, ok := v.(map[string]any)
+			if !ok {
+				continue
+			}
+			mode, _, _ := unstructured.NestedString(vm, "mode")
+			if pa.PortModes == nil {
+				pa.PortModes = map[string]string{}
+			}
+			pa.PortModes[port] = mode
+		}
+		st.PeerAuthentications = append(st.PeerAuthentications, pa)
+	})
+
+	c.optional(ctx, snap, gvrAuthzPolicies, func(u *unstructured.Unstructured) {
+		ap := istiostate.AuthorizationPolicy{
+			Namespace: u.GetNamespace(), Name: u.GetName(), ResourceVersion: u.GetResourceVersion(),
+			DryRun: u.GetAnnotations()["istio.io/dry-run"] == "true",
+		}
+		// Istio selects workloads by selector.matchLabels: an empty or
+		// absent matchLabels (e.g. selector: {}) still covers the whole
+		// namespace. Any targetRef narrows it.
+		if labels, _, _ := unstructured.NestedStringMap(u.Object, "spec", "selector", "matchLabels"); len(labels) > 0 {
+			ap.Targeted = true
+		}
+		for _, field := range []string{"targetRef", "targetRefs"} {
+			if _, found, _ := unstructured.NestedFieldNoCopy(u.Object, "spec", field); found {
+				ap.Targeted = true
+			}
+		}
+		ap.Action, _, _ = unstructured.NestedString(u.Object, "spec", "action")
+		rules, _, _ := unstructured.NestedSlice(u.Object, "spec", "rules")
+		ap.RuleCount = len(rules)
+		st.AuthorizationPolicies = append(st.AuthorizationPolicies, ap)
+	})
+
 	return snap, nil
 }
 
@@ -145,6 +203,39 @@ func (c *Collector) each(ctx context.Context, gvr schema.GroupVersionResource, f
 		fn(&list.Items[i])
 	}
 	return nil
+}
+
+// optional lists a resource that only the policy checks need; a failure is
+// recorded in snap.Unavailable rather than returned.
+func (c *Collector) optional(ctx context.Context, snap *mesh.MeshSnapshot, gvr schema.GroupVersionResource, fn func(*unstructured.Unstructured)) {
+	if err := c.each(ctx, gvr, fn); err != nil {
+		if snap.Unavailable == nil {
+			snap.Unavailable = map[string]string{}
+		}
+		snap.Unavailable[gvr.Resource] = err.Error()
+	}
+}
+
+func podPhase(u *unstructured.Unstructured) string {
+	phase, _, _ := unstructured.NestedString(u.Object, "status", "phase")
+	return phase
+}
+
+// containerNames returns container and init-container names only — never
+// images, env or args, per the security model.
+func containerNames(u *unstructured.Unstructured) []string {
+	var names []string
+	for _, field := range []string{"initContainers", "containers"} {
+		list, _, _ := unstructured.NestedSlice(u.Object, "spec", field)
+		for _, c := range list {
+			if cm, ok := c.(map[string]any); ok {
+				if name, _, _ := unstructured.NestedString(cm, "name"); name != "" {
+					names = append(names, name)
+				}
+			}
+		}
+	}
+	return names
 }
 
 func podReady(u *unstructured.Unstructured) bool {

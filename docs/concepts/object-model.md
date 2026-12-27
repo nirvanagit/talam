@@ -22,6 +22,7 @@ The one place this genuinely widens is [ADR-0004](../decisions/0004-mesh-agnosti
 | [`MeshResolution`](#meshresolution) | Namespace | Agent | Agent's CRDSync, from talam-server | Agent's ResolutionReconciler; `kubectl` |
 | [`ModelBinding`](#modelbinding) | Namespace | Human (or GitOps) | — | talam-server's LLM gateway |
 | [`MCPServer`](#mcpserver) | Namespace | Human (or GitOps) | — | talam-server's evidence-enrichment step |
+| [`TalamPolicy`](#talampolicy) | Namespace (server's cluster) | Human (or GitOps) | — | talam-server's policy registry, which sends each agent its policy set |
 
 Everything below "Namespace" scope lives in the same namespace an agent's Deployment does (`talam-system` by default) — there's exactly one tenant per cluster in v0.1, so namespacing these mainly buys clean `kubectl` ergonomics and RBAC scoping, not multi-tenancy.
 
@@ -101,6 +102,10 @@ Namespaced. Full schema: [`../api/crds.md#modelbinding`](../api/crds.md#modelbin
 ### MCPServer
 
 Namespaced, server-owned like `ModelBinding`. Full schema: [`../api/crds.md#mcpserver`](../api/crds.md#mcpserver). Registers one MCP endpoint — `spec.toolset` tags what kind (`metrics`, `kubernetes`, `mesh`, `custom`) so [`internal/server/enrich`](../components/server/README.md)'s deterministic table can reference "the mesh server" generically. Per [ADR-0006](../decisions/0006-mcp-evidence-enrichment.md), this is the one place talam-server calls *into* a cluster rather than the reverse — see [`../components/mesh-mcp/README.md`](../components/mesh-mcp/README.md) for the purpose-built server this repo runs to be called.
+
+### TalamPolicy
+
+Namespaced, server-owned like `ModelBinding`, and lives on the server's cluster, not the spokes. Full schema: [`../api/crds.md#talampolicy`](../api/crds.md#talampolicy). Declares one control admins require. talam-server computes each cluster's policy set from these objects; agents fetch it, evaluate it, and report compliance. Agents never read a `TalamPolicy` object, only the set the server derives from them, so a spoke cluster needs no access to the server's cluster. See [`policy-and-compliance.md`](policy-and-compliance.md) and [ADR-0011](../decisions/0011-mesh-policies-and-compliance.md).
 
 ## Walking one incident end to end
 

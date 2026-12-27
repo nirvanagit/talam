@@ -69,10 +69,18 @@ func (f Finding) Fingerprint() string {
 }
 
 // CoreState is the mesh-agnostic slice of cluster state every backend collector
-// populates: services, pods, and which pods back which service.
+// populates: namespaces, services, and pods.
 type CoreState struct {
-	Services []Service `json:"services"`
-	Pods     []Pod     `json:"pods"`
+	Namespaces []Namespace `json:"namespaces"`
+	Services   []Service   `json:"services"`
+	Pods       []Pod       `json:"pods"`
+}
+
+// Namespace is a minimal view of a Kubernetes Namespace. Labels are what mesh
+// enrollment (e.g. sidecar injection) and policy scoping key off.
+type Namespace struct {
+	Name   string            `json:"name"`
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 // Service is a minimal view of a Kubernetes Service.
@@ -83,12 +91,18 @@ type Service struct {
 	Ports     []int32           `json:"ports,omitempty"`
 }
 
-// Pod is a minimal view of a running Pod.
+// Pod is a minimal view of a Pod.
 type Pod struct {
 	Namespace string            `json:"namespace"`
 	Name      string            `json:"name"`
 	Labels    map[string]string `json:"labels,omitempty"`
 	Ready     bool              `json:"ready"`
+	// Phase is status.phase: Pending, Running, Succeeded, Failed or Unknown.
+	Phase string `json:"phase,omitempty"`
+	// Containers lists the names of the pod's containers and init containers
+	// (including native sidecars), never their images, env or args. Mesh
+	// enrollment checks look for a proxy container by name.
+	Containers []string `json:"containers,omitempty"`
 }
 
 // MeshSnapshot is a point-in-time view of collected mesh state, built once per
@@ -101,6 +115,11 @@ type MeshSnapshot struct {
 	CollectedAt  time.Time   `json:"collectedAt"`
 	Core         CoreState   `json:"core"`
 	BackendState any         `json:"-"`
+	// Unavailable lists resources (by plural name, e.g. "namespaces") the
+	// collector couldn't list this tick, with the error. Only resources the
+	// analyzers don't depend on may be missing; whatever reads them must
+	// report that it couldn't look rather than treat them as empty.
+	Unavailable map[string]string `json:"unavailable,omitempty"`
 }
 
 // Analyzer is the unit of detection. Every check in talam implements this.

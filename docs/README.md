@@ -65,7 +65,10 @@ The documentation graph below organizes all technical details:
 - [`concepts/remediation-flow.md`](concepts/remediation-flow.md)
 - [`concepts/security-model.md`](concepts/security-model.md)
 - [`concepts/object-model.md`](concepts/object-model.md) — every CRD, what owns it, how they reference each other
+- [`concepts/policy-and-compliance.md`](concepts/policy-and-compliance.md) — policies, checks, compliance reports, exemptions
+- [`concepts/investigation-trace.md`](concepts/investigation-trace.md) — the per-incident record of agent, MCP, LLM and human steps
 - [`decisions/README.md`](decisions/README.md) — ADR index
 - [`api/crds.md`](api/crds.md)
 - [`api/analyzer-catalog.md`](api/analyzer-catalog.md)
+- [`api/policy-catalog.md`](api/policy-catalog.md) — built-in policy checks
 - [`glossary/README.md`](glossary/README.md)

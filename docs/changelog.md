@@ -32,6 +32,23 @@ All notable changes to talam are documented here. This project follows [semantic
 - **`spec.approved` now reflects the human decision, not the proposal's state.** A proposal applied without approval reaches Applied or Failed but keeps `spec.approved: false`, and `spec.unapprovedApply: true` mirrors the server's audit flag into the cluster. A rejection's reason is kept in its own `rejectReason` field, so a later unapproved apply doesn't overwrite it.
 - **The agent Deployment uses the `Recreate` strategy.** A rolling update briefly ran two agents for one cluster, each reporting the full state.
 
+### Added
+
+- **Mesh policies and compliance reports** ([ADR-0011](decisions/0011-mesh-policies-and-compliance.md)). Admins declare required controls as `TalamPolicy` objects on the server's cluster (CRD in `deploy/crds/talampolicy.yaml`, baseline set in `deploy/policies/baseline.yaml`, applied by `make deploy`). Each agent fetches the policies that select its cluster, evaluates them against its scan snapshot, and sends a compliance report. Three built-in checks: `istio.mtls.strict`, `istio.workload.in-mesh`, `istio.authz.default-deny` ([catalog](api/policy-catalog.md)). Exemptions require a reason, an approver and an expiry. With `raiseIncident`, violations become incidents. New endpoints: `GET /v1/policies`, `GET /v1/policysets/{cluster}`, `POST /v1/compliance`, `GET /v1/compliance`.
+- **Investigation trace** ([ADR-0012](decisions/0012-fleet-console-and-investigation-trace.md)). Every incident records what the agent reported, each MCP call with its arguments and result, each LLM prompt and response (including responses talam rejected), and every decision and outcome. `GET /v1/incidents/{id}/trace`.
+- **Console.** The dashboard is now a three-view console: incidents with their trace, proposals, and per-cluster compliance. Fixes applied without approval are flagged instead of shown as a plain "Applied".
+- **Agent RBAC:** `get`/`list`/`watch` on `namespaces`, for policy namespace scoping. The collector now also reads PeerAuthentication and AuthorizationPolicy (already permitted) and pod container names (never images, env or args).
+- **Server RBAC:** read access to `talampolicies`, and to `mcpservers`, which the server already polled but the manifest didn't grant.
+- **Upgrading:** apply `deploy/operator/rbac.yaml` and `deploy/server/rbac.yaml` before rolling out the new images. The operator can only grant the agent `namespaces` access once it holds that access itself. If the RBAC lags, nothing breaks: the analyzers keep scanning, policy checks report `Error` ("could not list namespaces") until the agent can read namespaces, and the server serves no policy set (503) until it can read `TalamPolicy` objects.
+
+### Security
+
+- **The dashboard could run markup from cluster or LLM content.** It inserted resource names, explanations and patches into the page as HTML. The console now never parses displayed data as HTML, a test forbids HTML-parsing APIs in its code, and it's served with a strict Content-Security-Policy (no inline script or style, no third-party loads, no framing).
+
+### Fixed
+
+- The agent's outcome-relay retry state no longer keeps entries for deleted `MeshResolution` objects.
+
 ### Proposed, not implemented
 
 - [ADR-0010](decisions/0010-telltale-agent-server-protocol.md) (**Telltale**): the agent and server would talk over one agent-initiated gRPC connection with TLS and per-cluster tokens. `MeshIncident` and `MeshResolution` are removed (incident state lives only on the server), `MeshDiagnostics` is renamed `TalamAgent`, and `talam-mesh-mcp`'s tools move into the agent, which the server calls over the stream. Replaces ADR-0008, which is withdrawn.

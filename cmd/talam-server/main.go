@@ -43,14 +43,17 @@ func main() {
 	fallback := defaultFallbackProvider(log)
 	resolver := llm.NewBindingResolver(nil, nil, *bindingNamespace, *bindingName, fallback, log)
 	mcpRegistry := mcp.NewRegistry(nil, nil, *bindingNamespace, log)
+	policies := server.NewPolicyRegistry(nil, *bindingNamespace, log)
 
 	if cfg, err := loadKubeConfig(*kubeconfig); err != nil {
-		log.Warn("no Kubernetes config available; ModelBinding/MCPServer CRDs disabled, using env/CLI provider only", "err", err)
+		log.Warn("no Kubernetes config available; ModelBinding/MCPServer/TalamPolicy CRDs disabled, using env/CLI provider only", "err", err)
+		policies.Set(nil) // no Kubernetes, so no TalamPolicy objects: known to be empty
 	} else {
 		dyn, derr := dynamic.NewForConfig(cfg)
 		core, cerr := kubernetes.NewForConfig(cfg)
 		if derr != nil || cerr != nil {
-			log.Warn("failed to build Kubernetes clients; ModelBinding/MCPServer CRDs disabled", "err", firstErr(derr, cerr))
+			log.Warn("failed to build Kubernetes clients; ModelBinding/MCPServer/TalamPolicy CRDs disabled", "err", firstErr(derr, cerr))
+			policies.Set(nil)
 		} else {
 			resolver.Dynamic = dyn
 			resolver.Core = core
@@ -61,18 +64,27 @@ func main() {
 			mcpRegistry.Core = core
 			go mcpRegistry.Start(context.Background(), 30*time.Second)
 			log.Info("watching MCPServer objects for evidence enrichment (ADR-0006)", "namespace", *bindingNamespace)
+
+			policies.Dynamic = dyn
+			go policies.Start(context.Background(), 30*time.Second)
+			log.Info("watching TalamPolicy objects (ADR-0011)", "namespace", *bindingNamespace)
 		}
 	}
 
-	gateway := &llm.Gateway{ProviderFunc: resolver.Current}
-	enricher := &enrich.Enricher{Tools: mcpRegistry, Log: log}
+	gateway := &llm.Gateway{ProviderFunc: resolver.Current, Recorder: store}
+	enricher := &enrich.Enricher{Tools: mcpRegistry, Log: log, Recorder: store}
 	orchestrator := &server.Orchestrator{Store: store, Gateway: gateway, Enricher: enricher, Log: log}
-	srv := &server.Server{Store: store, Orchestrator: orchestrator, Resolver: resolver, Log: log}
+	srv := &server.Server{Store: store, Orchestrator: orchestrator, Resolver: resolver, Policies: policies, Log: log}
 
 	httpServer := &http.Server{Addr: *addr, Handler: srv.Routes()}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	flushed := make(chan struct{})
+	go func() {
+		store.StartFlusher(ctx, 5*time.Second)
+		close(flushed)
+	}()
 
 	go func() {
 		log.Info("talam-server listening", "addr", *addr, "provider", resolver.Current().Name())
@@ -88,6 +100,7 @@ func main() {
 	defer cancel()
 	_ = httpServer.Shutdown(shutdownCtx)
 	mcpRegistry.Close()
+	<-flushed
 }
 
 // defaultFallbackProvider picks claude-cli when there's no API key but a

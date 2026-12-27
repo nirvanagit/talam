@@ -77,6 +77,11 @@ func (r *ResolutionReconciler) reconcileOnce(ctx context.Context) {
 		r.Log.Error("listing MeshResolutions failed", "err", err)
 		return
 	}
+	live := make(map[string]bool, len(list.Items))
+	for i := range list.Items {
+		live[list.Items[i].GetName()] = true
+	}
+	r.pruneBackoff(live)
 	for i := range list.Items {
 		obj := &list.Items[i]
 		outcome, _, _ := unstructured.NestedString(obj.Object, "status", "outcome")
@@ -182,6 +187,18 @@ func (r *ResolutionReconciler) recordFailure(name, outcome string) time.Duration
 	b.next = r.now().Add(delay)
 	r.backoff[name] = b
 	return delay
+}
+
+// pruneBackoff forgets backoff state for MeshResolutions that no longer
+// exist, so deleted objects don't accumulate in memory.
+func (r *ResolutionReconciler) pruneBackoff(live map[string]bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for name := range r.backoff {
+		if !live[name] {
+			delete(r.backoff, name)
+		}
+	}
 }
 
 func (r *ResolutionReconciler) clearBackoff(name string) {

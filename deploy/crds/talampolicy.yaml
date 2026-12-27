@@ -1,0 +1,114 @@
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: talampolicies.talam.dev
+spec:
+  group: talam.dev
+  scope: Namespaced
+  names:
+    kind: TalamPolicy
+    listKind: TalamPolicyList
+    plural: talampolicies
+    singular: talampolicy
+    shortNames: ["tp"]
+  versions:
+    - name: v1alpha1
+      served: true
+      storage: true
+      additionalPrinterColumns:
+        - name: Check
+          type: string
+          jsonPath: .spec.check.id
+        - name: Severity
+          type: string
+          jsonPath: .spec.severity
+        - name: Raise-Incident
+          type: boolean
+          jsonPath: .spec.raiseIncident
+      schema:
+        openAPIV3Schema:
+          type: object
+          description: >-
+            A control a mesh or cluster admin expects to already be enforced
+            (ADR-0011). Lives in talam-server's namespace on the server's
+            cluster. talam-server sends each agent the policies that select
+            its cluster; the agent checks whether the cluster's configuration
+            enforces them and reports a compliance report back. talam audits
+            policies; it never enforces or changes anything.
+          properties:
+            spec:
+              type: object
+              required: ["check"]
+              properties:
+                title:
+                  type: string
+                description:
+                  type: string
+                severity:
+                  type: string
+                  enum: ["Critical", "Warning", "Info"]
+                  default: Warning
+                check:
+                  type: object
+                  required: ["id"]
+                  description: The built-in check that evaluates this policy. See docs/api/policy-catalog.md.
+                  properties:
+                    id:
+                      type: string
+                      description: e.g. istio.mtls.strict, istio.workload.in-mesh, istio.authz.default-deny
+                    params:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                      description: Check-specific parameters, validated by the agent.
+                clusters:
+                  type: object
+                  description: Which clusters the policy applies to. Omit for every cluster.
+                  properties:
+                    names:
+                      type: array
+                      items:
+                        type: string
+                namespaces:
+                  type: object
+                  description: Which namespaces are in scope within a selected cluster.
+                  properties:
+                    matchLabels:
+                      type: object
+                      additionalProperties:
+                        type: string
+                    exclude:
+                      type: array
+                      description: >-
+                        Namespace names never in scope. When omitted, kube-system,
+                        kube-public and kube-node-lease are excluded; set [] to
+                        include them.
+                      items:
+                        type: string
+                exemptions:
+                  type: array
+                  description: Accepted, time-boxed exceptions. Matching results are reported as Exempt.
+                  items:
+                    type: object
+                    required: ["namespace", "reason", "approvedBy", "expires"]
+                    properties:
+                      namespace:
+                        type: string
+                      kind:
+                        type: string
+                        description: With name, narrows the exemption to one resource.
+                      name:
+                        type: string
+                      reason:
+                        type: string
+                      approvedBy:
+                        type: string
+                      expires:
+                        type: string
+                        format: date-time
+                raiseIncident:
+                  type: boolean
+                  default: false
+                  description: >-
+                    Also open an incident for each non-compliant result, so the
+                    LLM explains it and may propose a fix through the normal
+                    approval flow.

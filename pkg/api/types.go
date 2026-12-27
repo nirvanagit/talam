@@ -1,12 +1,14 @@
 // Package api defines the wire types shared by talam-server, talam-agent,
-// and talamctl. v0.1 transport is JSON over HTTP; mTLS gRPC is roadmap
-// (see docs/components/server/README.md).
+// and talamctl. v0.1 transport is JSON over HTTP; ADR-0010 (Telltale)
+// proposes replacing the agent's half of it with an authenticated gRPC
+// stream.
 package api
 
 import (
 	"time"
 
 	"github.com/nirvanagit/talam/pkg/mesh"
+	"github.com/nirvanagit/talam/pkg/policy"
 )
 
 // ReportRequest is one batch of findings pushed by an agent.
@@ -148,4 +150,49 @@ type OutcomeRequest struct {
 	// outcome — mirrors MeshResolutionStatus.AppliedBy. Optional.
 	AppliedBy string `json:"appliedBy,omitempty"`
 	Detail    string `json:"detail,omitempty"`
+}
+
+// TraceEventKind names one step in an incident's investigation trace
+// (ADR-0012).
+type TraceEventKind string
+
+const (
+	TraceIncidentOpened   TraceEventKind = "incident.opened"
+	TraceIncidentReopened TraceEventKind = "incident.reopened"
+	TraceIncidentResolved TraceEventKind = "incident.resolved"
+	TraceMCPCall          TraceEventKind = "mcp.call"
+	TraceLLMExplain       TraceEventKind = "llm.explain"
+	TraceLLMPropose       TraceEventKind = "llm.propose"
+	TraceProposalCreated  TraceEventKind = "proposal.created"
+	TraceProposalDecided  TraceEventKind = "proposal.decided"
+	TraceProposalOutcome  TraceEventKind = "proposal.outcome"
+)
+
+// TraceEvent is one recorded step of how talam reached what it shows for an
+// incident: what an agent reported, which MCP tools were called with which
+// arguments and what they returned, what the LLM was sent and what it
+// answered, and what people decided. Everything in Detail is data that came
+// from a cluster, a tool or a model: display it as text, never as markup.
+type TraceEvent struct {
+	At   time.Time      `json:"at"`
+	Kind TraceEventKind `json:"kind"`
+	// Actor is who or what acted: "agent:<cluster>", "mcp:<toolset>",
+	// "llm:<provider>", or a person's name for decisions.
+	Actor      string         `json:"actor"`
+	Summary    string         `json:"summary"`
+	Detail     map[string]any `json:"detail,omitempty"`
+	DurationMS int64          `json:"durationMs,omitempty"`
+	Error      string         `json:"error,omitempty"`
+}
+
+// ComplianceStatus is the server's view of one cluster's latest compliance
+// report.
+type ComplianceStatus struct {
+	Cluster string `json:"cluster"`
+	// CurrentPolicySetVersion is the set the server would send this cluster
+	// now. Stale is true when the report evaluated a different version.
+	CurrentPolicySetVersion string                  `json:"currentPolicySetVersion"`
+	Stale                   bool                    `json:"stale"`
+	ReceivedAt              time.Time               `json:"receivedAt"`
+	Report                  policy.ComplianceReport `json:"report"`
 }

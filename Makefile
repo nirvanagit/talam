@@ -79,6 +79,7 @@ deploy: kind-load ## Install CRDs and deploy operator + server + mesh-mcp (agent
 	kubectl -n $(NAMESPACE) rollout status deployment/talam-operator --timeout=120s
 	kubectl -n $(NAMESPACE) rollout status deployment/talam-mesh-mcp --timeout=120s
 	kubectl apply -f deploy/mesh-mcp/mcpserver-sample.yaml
+	kubectl apply -f deploy/policies/baseline.yaml
 	kubectl apply -f deploy/operator/meshdiagnostics-sample.yaml
 
 demo: ## Deploy the intentionally-broken demo mesh (docs: orphaned subset + dangling host)

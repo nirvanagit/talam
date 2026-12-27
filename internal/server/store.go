@@ -4,20 +4,36 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/nirvanagit/talam/pkg/api"
 	"github.com/nirvanagit/talam/pkg/mesh"
+	"github.com/nirvanagit/talam/pkg/policy"
 )
 
 // maxFindingsPerIncident bounds how much finding history one incident keeps.
 const maxFindingsPerIncident = 20
+
+// Trace bounds (ADR-0012): events kept per incident, and the longest string
+// kept in an event's Detail. Older events and longer strings are dropped or
+// cut with a marker, so one chatty incident can't grow the store unbounded.
+const (
+	maxTraceEventsPerIncident = 100
+	maxTraceStringBytes       = 16 << 10
+)
+
+// policyAnalyzerPrefix marks findings raised from policy violations
+// (internal/policy.FindingAnalyzerID). Only compliance reports create or
+// resolve those incidents; a findings report never touches them.
+const policyAnalyzerPrefix = "policy/"
 
 // Store is the v0.1 history store: in-memory, protected by a mutex, and
 // persisted as a JSON file on every mutation. Postgres is the roadmap
@@ -28,7 +44,16 @@ type Store struct {
 	path      string
 	Incidents map[string]*api.Incident            `json:"incidents"` // by incident ID
 	Proposals map[string]*api.RemediationProposal `json:"proposals"` // by proposal ID
-	seq       int
+	// Compliance is each cluster's latest compliance report (ADR-0011).
+	Compliance map[string]*ComplianceEntry `json:"compliance"`
+	// Traces is each incident's investigation trace (ADR-0012).
+	Traces map[string][]api.TraceEvent `json:"traces"`
+	seq    int
+	// dirty is set by Record, which doesn't write the file itself: trace
+	// events arrive several per LLM round, and rewriting the whole store for
+	// each would block ingest. Flush (periodic, and at shutdown) or the next
+	// mutation writes them.
+	dirty bool
 	// proposing tracks incident IDs with a Propose call currently in flight —
 	// not persisted, just an in-process lock closing the gap between checking
 	// "does this incident have a proposal yet" and the LLM round-trip that
@@ -43,6 +68,7 @@ func NewStore(path string) (*Store, error) {
 		Proposals: map[string]*api.RemediationProposal{},
 		proposing: map[string]bool{},
 	}
+	s.initMaps()
 	if path == "" {
 		return s, nil
 	}
@@ -56,10 +82,26 @@ func NewStore(path string) (*Store, error) {
 	if err := json.Unmarshal(raw, s); err != nil {
 		return nil, fmt.Errorf("corrupt store file %s: %w", path, err)
 	}
+	s.initMaps() // a store file written before a map existed leaves it nil
 	// Resume the ID sequence past whatever was already persisted, so reload
 	// doesn't risk re-minting an ID collision.
 	s.seq = len(s.Incidents) + len(s.Proposals)
 	return s, nil
+}
+
+func (s *Store) initMaps() {
+	if s.Incidents == nil {
+		s.Incidents = map[string]*api.Incident{}
+	}
+	if s.Proposals == nil {
+		s.Proposals = map[string]*api.RemediationProposal{}
+	}
+	if s.Compliance == nil {
+		s.Compliance = map[string]*ComplianceEntry{}
+	}
+	if s.Traces == nil {
+		s.Traces = map[string][]api.TraceEvent{}
+	}
 }
 
 func (s *Store) persistLocked() {
@@ -73,6 +115,31 @@ func (s *Store) persistLocked() {
 	tmp := s.path + ".tmp"
 	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
 		_ = os.Rename(tmp, s.path)
+	}
+	s.dirty = false
+}
+
+// Flush writes the store if trace events are waiting to be persisted.
+func (s *Store) Flush() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dirty {
+		s.persistLocked()
+	}
+}
+
+// StartFlusher calls Flush every interval until ctx is done, then once more.
+func (s *Store) StartFlusher(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			s.Flush()
+			return
+		case <-ticker.C:
+			s.Flush()
+		}
 	}
 }
 
@@ -90,10 +157,34 @@ func (s *Store) Ingest(req api.ReportRequest) (newIncidents []api.Incident) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	seen := map[string]bool{}
+	failed := map[string]bool{}
+	for _, id := range req.FailedAnalyzers {
+		failed[id] = true
+	}
+	// Policy incidents belong to compliance reports; an agent can't create
+	// or resolve them through a findings report.
+	findings := make([]mesh.Finding, 0, len(req.Findings))
 	for _, f := range req.Findings {
+		if !strings.HasPrefix(f.AnalyzerID, policyAnalyzerPrefix) {
+			findings = append(findings, f)
+		}
+	}
+	newIncidents = s.ingestLocked(req.Cluster, findings, func(analyzerID string) bool {
+		return !failed[analyzerID] && !strings.HasPrefix(analyzerID, policyAnalyzerPrefix)
+	})
+	s.persistLocked()
+	return newIncidents
+}
+
+// ingestLocked merges findings for one cluster into incidents, then resolves
+// that cluster's open incidents that are absent from findings and whose
+// latest finding's analyzer the caller says this report is authoritative for
+// (resolvable). Caller must hold s.mu.
+func (s *Store) ingestLocked(cluster string, findings []mesh.Finding, resolvable func(analyzerID string) bool) (newIncidents []api.Incident) {
+	seen := map[string]bool{}
+	for _, f := range findings {
 		if f.Cluster == "" {
-			f.Cluster = req.Cluster
+			f.Cluster = cluster
 		}
 		fp := f.Fingerprint()
 		seen[fp] = true
@@ -109,11 +200,21 @@ func (s *Store) Ingest(req api.ReportRequest) (newIncidents []api.Incident) {
 			inc.Findings = append(inc.Findings, f)
 			inc.LastSeen = f.DetectedAt
 			newIncidents = append(newIncidents, *inc)
+			s.traceLocked(inc.ID, api.TraceEvent{
+				Kind: api.TraceIncidentOpened, Actor: "agent:" + f.Cluster,
+				Summary: fmt.Sprintf("%s reported %s on %s", f.Cluster, f.AnalyzerID, f.Resource),
+				Detail:  map[string]any{"finding": f},
+			})
 			continue
 		}
 		if inc.State == api.IncidentResolved {
 			inc.State = api.IncidentOpen
 			newIncidents = append(newIncidents, *inc)
+			s.traceLocked(inc.ID, api.TraceEvent{
+				Kind: api.TraceIncidentReopened, Actor: "agent:" + f.Cluster,
+				Summary: fmt.Sprintf("%s reported %s on %s again", f.Cluster, f.AnalyzerID, f.Resource),
+				Detail:  map[string]any{"finding": f},
+			})
 		}
 		inc.Findings = append(inc.Findings, f)
 		if len(inc.Findings) > maxFindingsPerIncident {
@@ -123,22 +224,22 @@ func (s *Store) Ingest(req api.ReportRequest) (newIncidents []api.Incident) {
 	}
 
 	// Auto-resolve open incidents this report no longer contains, except
-	// those raised by an analyzer that failed this scan: its findings are
-	// missing because it didn't run, not because the problem went away.
-	failed := map[string]bool{}
-	for _, id := range req.FailedAnalyzers {
-		failed[id] = true
-	}
+	// those the report isn't authoritative for: e.g. an analyzer that failed
+	// this scan didn't look, so its findings are missing for that reason,
+	// not because the problem went away.
 	for _, inc := range s.Incidents {
 		if inc.State != api.IncidentOpen || len(inc.Findings) == 0 {
 			continue
 		}
 		latest := inc.Findings[len(inc.Findings)-1]
-		if latest.Cluster == req.Cluster && !seen[inc.Fingerprint] && !failed[latest.AnalyzerID] {
+		if latest.Cluster == cluster && !seen[inc.Fingerprint] && resolvable(latest.AnalyzerID) {
 			inc.State = api.IncidentResolved
+			s.traceLocked(inc.ID, api.TraceEvent{
+				Kind: api.TraceIncidentResolved, Actor: "agent:" + cluster,
+				Summary: fmt.Sprintf("%s no longer reports %s on %s", cluster, latest.AnalyzerID, latest.Resource),
+			})
 		}
 	}
-	s.persistLocked()
 	return newIncidents
 }
 
@@ -170,6 +271,11 @@ func (s *Store) AddProposal(p *api.RemediationProposal) {
 	p.State = api.ProposalPending
 	p.CreatedAt = time.Now().UTC()
 	s.Proposals[p.ID] = p
+	s.traceLocked(p.IncidentID, api.TraceEvent{
+		Kind: api.TraceProposalCreated, Actor: "talam-server",
+		Summary: fmt.Sprintf("proposal %s: %s (risk %s)", p.ID, p.Summary, p.RiskTier),
+		Detail:  map[string]any{"proposalId": p.ID, "target": p.Target, "patch": p.Patch},
+	})
 	s.persistLocked()
 }
 
@@ -236,6 +342,11 @@ func (s *Store) Decide(id string, d api.DecisionRequest) (*api.RemediationPropos
 		p.State = api.ProposalRejected
 		p.RejectReason = d.Reason
 	}
+	s.traceLocked(p.IncidentID, api.TraceEvent{
+		Kind: api.TraceProposalDecided, Actor: d.DecidedBy,
+		Summary: fmt.Sprintf("%s %s proposal %s", d.DecidedBy, strings.ToLower(string(p.State)), p.ID),
+		Detail:  map[string]any{"proposalId": p.ID, "reason": d.Reason},
+	})
 	s.persistLocked()
 	return p, nil
 }
@@ -277,6 +388,15 @@ func (s *Store) RecordOutcome(id string, o api.OutcomeRequest) error {
 	p.AppliedBy = o.AppliedBy
 	p.Outcome = o.Detail
 	p.State = wantState
+	summary := fmt.Sprintf("outcome reported for proposal %s: %s", p.ID, wantState)
+	if p.UnapprovedApply {
+		summary += " (never approved)"
+	}
+	s.traceLocked(p.IncidentID, api.TraceEvent{
+		Kind: api.TraceProposalOutcome, Actor: firstNonEmpty(o.AppliedBy, "unknown"),
+		Summary: summary,
+		Detail:  map[string]any{"proposalId": p.ID, "detail": o.Detail, "unapprovedApply": p.UnapprovedApply},
+	})
 	s.persistLocked()
 	return nil
 }
@@ -396,4 +516,157 @@ func (s *Store) Stats() Stats {
 
 func latestSeverity(inc *api.Incident) mesh.Severity {
 	return inc.Findings[len(inc.Findings)-1].Severity
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+// ---------------------------------------------------------------------------
+// Investigation trace (ADR-0012)
+
+// Record appends an event to an incident's trace. It satisfies the recorder
+// interfaces of the LLM gateway and the MCP enricher.
+func (s *Store) Record(incidentID string, ev api.TraceEvent) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.Incidents[incidentID]; !ok {
+		return
+	}
+	s.traceLocked(incidentID, ev)
+	s.dirty = true
+}
+
+func (s *Store) traceLocked(incidentID string, ev api.TraceEvent) {
+	if ev.At.IsZero() {
+		ev.At = time.Now().UTC()
+	}
+	ev.Detail = truncateDetail(ev.Detail)
+	ev.Error = truncateString(ev.Error)
+	events := append(s.Traces[incidentID], ev)
+	for len(events) > maxTraceEventsPerIncident {
+		events = evictOne(events)
+	}
+	s.Traces[incidentID] = events
+}
+
+// auditKinds are the trace events that make up the audit trail: who
+// reported it first, what was proposed, who decided, what was applied.
+// Eviction drops everything else first, so a flapping incident's repeated
+// MCP and LLM rounds can't push them out.
+var auditKinds = map[api.TraceEventKind]bool{
+	api.TraceIncidentOpened:  true,
+	api.TraceProposalCreated: true,
+	api.TraceProposalDecided: true,
+	api.TraceProposalOutcome: true,
+}
+
+// evictOne removes the oldest non-audit event, or the oldest event if all
+// are audit events.
+func evictOne(events []api.TraceEvent) []api.TraceEvent {
+	drop := 0
+	for i, ev := range events {
+		if !auditKinds[ev.Kind] {
+			drop = i
+			break
+		}
+	}
+	return append(events[:drop:drop], events[drop+1:]...)
+}
+
+// Trace returns an incident's trace, oldest first.
+func (s *Store) Trace(incidentID string) ([]api.TraceEvent, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.Incidents[incidentID]; !ok {
+		return nil, false
+	}
+	return append([]api.TraceEvent{}, s.Traces[incidentID]...), true
+}
+
+// truncateDetail cuts long strings anywhere in a detail map. Non-string
+// values are kept as they are; they come from talam's own bounded types.
+func truncateDetail(d map[string]any) map[string]any {
+	if d == nil {
+		return nil
+	}
+	out := make(map[string]any, len(d))
+	for k, v := range d {
+		if str, ok := v.(string); ok {
+			out[k] = truncateString(str)
+		} else {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func truncateString(s string) string {
+	if len(s) <= maxTraceStringBytes {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxTraceStringBytes], "") + fmt.Sprintf("\n[truncated by talam: %d more bytes]", len(s)-maxTraceStringBytes)
+}
+
+// ---------------------------------------------------------------------------
+// Compliance (ADR-0011)
+
+// ComplianceEntry is the latest compliance report from one cluster.
+type ComplianceEntry struct {
+	ReceivedAt time.Time               `json:"receivedAt"`
+	Report     policy.ComplianceReport `json:"report"`
+}
+
+// IngestCompliance stores a cluster's compliance report, replacing its last
+// one. If the report is authoritative (it evaluated the policy set the server
+// holds now), findings, the NonCompliant results of policies with
+// RaiseIncident, open incidents. Those incidents resolve only here, and only
+// for policies this report evaluated without error. A non-authoritative
+// report is stored but opens and resolves nothing.
+func (s *Store) IngestCompliance(report policy.ComplianceReport, authoritative bool, findings []mesh.Finding) (newIncidents []api.Incident) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Compliance[report.Cluster] = &ComplianceEntry{ReceivedAt: time.Now().UTC(), Report: report}
+	if !authoritative {
+		s.persistLocked()
+		return nil
+	}
+
+	errored := map[string]bool{}
+	for _, sum := range report.Summaries {
+		if sum.Status == policy.StatusError {
+			errored[policyAnalyzerPrefix+sum.Policy] = true
+		}
+	}
+	newIncidents = s.ingestLocked(report.Cluster, findings, func(analyzerID string) bool {
+		return strings.HasPrefix(analyzerID, policyAnalyzerPrefix) && !errored[analyzerID]
+	})
+	s.persistLocked()
+	return newIncidents
+}
+
+// ComplianceStatuses returns every cluster's latest report, with Stale set
+// where it evaluated a policy set other than the one currentVersion returns
+// for that cluster.
+func (s *Store) ComplianceStatuses(currentVersion func(cluster string) string) []api.ComplianceStatus {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]api.ComplianceStatus, 0, len(s.Compliance))
+	for cluster, e := range s.Compliance {
+		cur := currentVersion(cluster)
+		out = append(out, api.ComplianceStatus{
+			Cluster:                 cluster,
+			CurrentPolicySetVersion: cur,
+			Stale:                   e.Report.PolicySetVersion != cur,
+			ReceivedAt:              e.ReceivedAt,
+			Report:                  e.Report,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Cluster < out[j].Cluster })
+	return out
 }

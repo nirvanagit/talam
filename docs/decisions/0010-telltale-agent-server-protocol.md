@@ -2,6 +2,7 @@
 
 **Status:** Proposed. Not implemented; one open question below.
 **Would supersede, once implemented:** [ADR-0008](0008-kubernetes-native-fleet-transport.md) in full; the incident CRDs from [ADR-0005](0005-crd-native-incidents-and-resolutions.md); the REST agent↔server transport from [ADR-0001](0001-server-agent-operator-split.md); the evidence-gathering mechanism in [ADR-0009](0009-agent-side-evidence-gathering-and-fleet-correlation.md) and the placement in [ADR-0006](0006-mcp-evidence-enrichment.md); the `MeshResolution` hand-off in [ADR-0007](0007-agent-never-applies-remediation.md). Until Phase 1 lands, the ADR-0007 code is the v0.1 mechanism and stays in use.
+**Extended by:** [ADR-0011](0011-mesh-policies-and-compliance.md), which adds a server-to-agent `PolicySet` message and an agent-to-server `ComplianceReport` to the `Report` stream.
 **Unchanged:** the agent/server/operator split and its trust direction (ADR-0001), deterministic detection (ADR-0002), and talam never applying a fix itself (ADR-0007).
 **Related:** affects [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`../components/operator/README.md`](../components/operator/README.md), [`../components/mesh-mcp/README.md`](../components/mesh-mcp/README.md), [`../api/crds.md`](../api/crds.md), [`../concepts/security-model.md`](../concepts/security-model.md)
 

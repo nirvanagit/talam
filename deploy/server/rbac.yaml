@@ -1,5 +1,6 @@
-# talam-server only needs to read ModelBindings and the Secrets they
-# reference, in its own namespace — it never touches mesh CRDs
+# talam-server only needs to read its own configuration objects
+# (ModelBinding, MCPServer, TalamPolicy) and the Secrets they reference, in
+# its own namespace. It never touches mesh CRDs
 # (docs/concepts/security-model.md).
 apiVersion: v1
 kind: ServiceAccount
@@ -14,7 +15,7 @@ metadata:
   namespace: talam-system
 rules:
   - apiGroups: ["talam.dev"]
-    resources: ["modelbindings"]
+    resources: ["modelbindings", "mcpservers", "talampolicies"]
     verbs: ["get", "list", "watch"]
   - apiGroups: [""]
     resources: ["secrets"]

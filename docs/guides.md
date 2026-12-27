@@ -57,6 +57,35 @@ kubectl get meshincidents -n talam-system -w
 
 Deleting a `MeshIncident` by hand doesn't help: the agent recreates it from talam-server on the next sync.
 
+### Declare a policy and read compliance
+
+```bash
+# On the cluster running talam-server:
+kubectl apply -f deploy/policies/baseline.yaml
+kubectl get talampolicies -n talam-system
+
+# Per-cluster results (also in the console's Compliance view):
+curl -s localhost:8443/v1/compliance | jq '.[] | {cluster, stale, summaries: .report.summaries}'
+
+# Why is a policy failing?
+curl -s localhost:8443/v1/compliance | jq '.[].report.results[] | select(.status == "NonCompliant") | {policy, target, message}'
+
+# Policies the server rejected as invalid, and why:
+curl -s localhost:8443/v1/policies | jq .invalid
+```
+
+To accept a known gap, add an exemption to the policy with a `reason`, `approvedBy` and `expires`; it shows as `Exempt` until it expires. See [Policies and compliance](concepts/policy-and-compliance.md).
+
+### See how talam reached a conclusion
+
+Open the incident in the console, or:
+
+```bash
+curl -s localhost:8443/v1/incidents/<incident-id>/trace | jq '.[] | {at, kind, actor, summary, error}'
+```
+
+The `llm.explain` and `llm.propose` events hold the exact evidence sent to the model and its raw answer, including answers talam rejected. See [Investigation trace](concepts/investigation-trace.md).
+
 ## Coming Soon
 
 More detailed how-to guides:
