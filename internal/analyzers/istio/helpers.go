@@ -129,5 +129,7 @@ func All() []mesh.Analyzer {
 		InjectionSkew{},
 		DanglingHost{},
 		UnboundGateway{},
+		HTTPRuleOnTCP{},
+		NoReadyEndpoints{},
 	}
 }

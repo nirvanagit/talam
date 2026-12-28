@@ -3,6 +3,7 @@ package istio
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/nirvanagit/talam/internal/istiostate"
 	"github.com/nirvanagit/talam/pkg/mesh"
@@ -14,10 +15,19 @@ import (
 // the NC ("cluster_not_found") response flag, while the Service and its pods
 // look healthy.
 //
-// The rule in effect is chosen the way istiod does for a client in the
-// VirtualService's namespace: rules there first, then in the Service's
-// namespace, then in the root namespace. So a subset-less rule in the
-// client namespace that shadows the real one is caught.
+// The rule in effect is chosen the way istiod does for each sidecar client
+// in the VirtualService's namespace (see drselect.go): rules in the
+// client's namespace first, then rules exported to it from the Service's
+// namespace, then from the root namespace, honoring exportTo, the most
+// specific host (exact, then the longest wildcard), istiod's merging of
+// rules within a namespace, and workloadSelector, which makes a rule apply
+// only to the clients it selects. So a subset-less rule in the client
+// namespace that shadows the real one is caught, and so is one that only
+// some clients get. With no sidecar clients in the namespace, it evaluates
+// a client that no workloadSelector selects. For a VirtualService bound to
+// gateways, the gateway pods its Gateways select are the clients, each in
+// its own namespace (usually the root namespace, where istiod looks at the
+// root's private rules first); sidecars count only when "mesh" is listed.
 // It's the most common cause of Istio 503s after a rollout, typically from
 // adding a subset to a route before (or without) adding it to the rule.
 type MissingSubset struct{}
@@ -33,28 +43,45 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 	}
 	var findings []mesh.Finding
 	ignored := ignoredForMesh(st)
+	idx := buildDRIndexes(st)
 	for i := range st.VirtualServices {
 		vs := &st.VirtualServices[i]
 		if ignored[vs] {
 			continue // Istio doesn't apply it; host-conflict reports that
 		}
+		clients := vsClients(st, &snap.Core, vs)
 		seen := map[string]bool{}
 		for _, d := range vs.Destinations {
 			if d.Subset == "" || seen[d.Host+"/"+d.Subset] {
 				continue
 			}
 			seen[d.Host+"/"+d.Subset] = true
-			rules, defined := subsetDefined(st, d.Host, vs.Namespace, d.Subset)
-			if defined {
+			_, svcNS, _ := parseHost(d.Host, vs.Namespace)
+			host := resolvedHost(d.Host, vs.Namespace)
+			var affected []string
+			var rules []istiostate.DestinationRule
+			seenRule := map[*consolidatedRule]bool{}
+			for _, c := range clients {
+				rule := ruleFor(idx.rulesFor(c.namespace, svcNS, host), c.namespace, c.labels)
+				if rule != nil && rule.subsets[d.Subset] {
+					continue
+				}
+				affected = append(affected, c.name)
+				if rule != nil && !seenRule[rule] {
+					seenRule[rule] = true
+					rules = append(rules, rule.rules...)
+				}
+			}
+			if len(affected) == 0 {
 				continue
 			}
 			related := make([]mesh.ResourceRef, 0, len(rules))
 			for _, r := range rules {
 				related = append(related, mesh.ResourceRef{Kind: "DestinationRule", Namespace: r.Namespace, Name: r.Name})
 			}
-			why := fmt.Sprintf("no DestinationRule for host %q exists", d.Host)
+			why := fmt.Sprintf("no DestinationRule for host %q is in effect for these clients", d.Host)
 			if len(rules) > 0 {
-				why = fmt.Sprintf("the DestinationRule(s) for host %q don't define subset %q", d.Host, d.Subset)
+				why = fmt.Sprintf("the DestinationRule(s) in effect for host %q don't define subset %q", d.Host, d.Subset)
 			}
 			findings = append(findings, mesh.Finding{
 				AnalyzerID:  a.ID(),
@@ -63,7 +90,8 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 				RelatedRefs: related,
 				RawEvidence: map[string]any{
 					"host": d.Host, "subset": d.Subset, "reason": why,
-					"destinationRules": len(rules), "resourceVersion": vs.ResourceVersion,
+					"destinationRules": len(rules), "affectedClients": capped(affected), "affectedClientCount": len(affected),
+					"resourceVersion": vs.ResourceVersion,
 				},
 				DetectedAt: snap.CollectedAt,
 				Cluster:    snap.Cluster,
@@ -73,35 +101,74 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 	return findings, nil
 }
 
-// subsetDefined returns the DestinationRules in effect for host (resolved
-// relative to the VirtualService's namespace) and whether they define
-// subset. Rules for one host in one namespace are merged by istiod, so any
-// of them may define it.
-func subsetDefined(st *istiostate.State, host, vsNamespace, subset string) ([]istiostate.DestinationRule, bool) {
-	svc, ns, inCluster := parseHost(host, vsNamespace)
-	byNS := map[string][]istiostate.DestinationRule{}
-	for _, dr := range st.DestinationRules {
-		same := dr.Host == host
-		if inCluster {
-			s, n, ok := parseHost(dr.Host, dr.Namespace)
-			same = ok && s == svc && n == ns
+type client struct {
+	name      string
+	namespace string
+	labels    map[string]string
+}
+
+// vsClients returns the proxies that apply a VirtualService's routes: the
+// sidecars in its namespace when it's bound to the mesh (no gateways, or
+// "mesh" listed), and the pods selected by each Gateway it names.
+func vsClients(st *istiostate.State, core *mesh.CoreState, vs *istiostate.VirtualService) []client {
+	var out []client
+	sidecars := len(vs.Gateways) == 0
+	for _, g := range vs.Gateways {
+		if g == "mesh" {
+			sidecars = true
+			continue
 		}
-		if same {
-			byNS[dr.Namespace] = append(byNS[dr.Namespace], dr)
+		ns, name, ok := strings.Cut(g, "/")
+		if !ok {
+			ns, name = vs.Namespace, g
 		}
-	}
-	var rules []istiostate.DestinationRule
-	for _, tier := range []string{vsNamespace, ns, istiostate.DefaultRootNamespace} {
-		if rules = byNS[tier]; len(rules) > 0 {
-			break
-		}
-	}
-	for _, dr := range rules {
-		for _, s := range dr.Subsets {
-			if s.Name == subset {
-				return rules, true
+		for _, gw := range st.Gateways {
+			if gw.Namespace != ns || gw.Name != name {
+				continue
+			}
+			for _, p := range core.Pods {
+				if p.Phase == "Running" && !p.Terminating && labelsMatch(gw.Selector, p.Labels) {
+					out = append(out, client{name: p.Namespace + "/" + p.Name, namespace: p.Namespace, labels: p.Labels})
+				}
 			}
 		}
 	}
-	return rules, false
+	if sidecars {
+		out = append(out, sidecarClients(core, vs.Namespace)...)
+	}
+	return out
+}
+
+// sidecarClients returns the running pods with a sidecar in ns, or, when
+// there are none, a stand-in for any client that no workloadSelector
+// selects.
+func sidecarClients(core *mesh.CoreState, ns string) []client {
+	var out []client
+	for _, p := range sidecarPods(core, ns) {
+		out = append(out, client{name: p.Namespace + "/" + p.Name, namespace: ns, labels: p.Labels})
+	}
+	if len(out) == 0 {
+		out = append(out, client{name: "any sidecar in namespace " + ns, namespace: ns})
+	}
+	return out
+}
+
+// sidecarPods returns the running, non-gateway pods with a sidecar in ns:
+// the clients whose outbound config istiod builds for that namespace.
+func sidecarPods(core *mesh.CoreState, ns string) []mesh.Pod {
+	var out []mesh.Pod
+	for _, p := range core.Pods {
+		if p.Namespace == ns && p.Phase == "Running" && !p.Terminating && hasProxy(p) && !isGateway(p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// capped keeps evidence lists short: the first ten entries.
+func capped(list []string) []string {
+	if len(list) > 10 {
+		return list[:10]
+	}
+	return list
 }

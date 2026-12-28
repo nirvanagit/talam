@@ -1,0 +1,60 @@
+# Scenario: ratings defines subset v1 in its own namespace, and shop routes
+# to it. Later someone tunes connection limits for a batch job in shop with
+# a DestinationRule that has a workloadSelector (app: report) and no
+# subsets. istiod now takes shop's rules for ratings, and every shop
+# workload the selector doesn't match gets no rule at all, so the subset's
+# cluster disappears for them, the client included.
+# Real symptom: shop -> ratings fails with 503 (Envoy flag NC,
+# cluster_not_found).
+# Expect: istio.virtualservice.missing-subset on VirtualService shop/ratings.
+# Fix: delete the selector rule, or give it the subsets too.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ratings
+  labels: { istio-injection: enabled }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: ratings-v1, namespace: ratings }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: ratings, version: v1 } }
+  template:
+    metadata: { labels: { app: ratings, version: v1 } }
+    spec:
+      containers:
+        - { name: ratings, image: docker.io/kong/httpbin:0.1.0, ports: [{ containerPort: 80 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: ratings, namespace: ratings }
+spec:
+  selector: { app: ratings }
+  ports: [{ name: http, port: 8000, targetPort: 80 }]
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: { name: ratings, namespace: ratings }
+spec:
+  host: ratings
+  subsets:
+    - { name: v1, labels: { version: v1 } }
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: { name: ratings, namespace: shop }
+spec:
+  hosts: [ratings.ratings.svc.cluster.local]
+  http:
+    - route:
+        - destination: { host: ratings.ratings.svc.cluster.local, subset: v1 }
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: { name: ratings-report-pool, namespace: shop }
+spec:
+  host: ratings.ratings.svc.cluster.local
+  workloadSelector: { matchLabels: { app: report } }
+  trafficPolicy:
+    connectionPool: { tcp: { maxConnections: 10 } }
