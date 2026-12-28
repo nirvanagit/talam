@@ -12,8 +12,10 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: go.mod
       - name: gofmt
@@ -32,9 +34,9 @@ jobs:
           make build-arch ARCH=arm64
       - name: render install bundle
         run: ./scripts/render-install.sh v0.0.0-ci dist
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: images build
         run: |
-          docker buildx create --use
           for b in talam-agent talam-server talam-operator talam-mesh-mcp; do
             docker buildx build --platform linux/amd64,linux/arm64 \
               -f docker/Dockerfile --build-arg BINARY=$b .

@@ -87,10 +87,11 @@ func (r *Reconciler) reconcileOne(ctx context.Context, md *unstructured.Unstruct
 		clusterName = name
 	}
 
-	if err := r.ensureRBAC(ctx, name); err != nil {
+	owner := ownerRef(md)
+	if err := r.ensureRBAC(ctx, name, owner); err != nil {
 		return fmt.Errorf("rbac: %w", err)
 	}
-	dep, err := r.ensureDeployment(ctx, name, clusterName, serverEndpoint, agentImage)
+	dep, err := r.ensureDeployment(ctx, name, clusterName, serverEndpoint, agentImage, owner)
 	if err != nil {
 		return fmt.Errorf("deployment: %w", err)
 	}
@@ -109,10 +110,29 @@ func resourceNames(mdName string) (sa, role, binding, deployment string) {
 	return base, base, base, base
 }
 
-func (r *Reconciler) ensureRBAC(ctx context.Context, mdName string) error {
-	saName, roleName, bindingName, _ := resourceNames(mdName)
+// ownerRef makes the MeshDiagnostics the owner of everything the operator
+// creates for it. MeshDiagnostics is cluster-scoped, so it can own both the
+// cluster-scoped ClusterRole/ClusterRoleBinding and the namespaced objects,
+// and deleting it (or its CRD) lets the garbage collector remove them all:
+// no cluster-wide grant outlives the agent it was made for.
+func ownerRef(md *unstructured.Unstructured) []metav1.OwnerReference {
+	controller := true
+	return []metav1.OwnerReference{{
+		APIVersion: md.GetAPIVersion(),
+		Kind:       md.GetKind(),
+		Name:       md.GetName(),
+		UID:        md.GetUID(),
+		Controller: &controller,
+	}}
+}
 
-	sa := &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: saName, Namespace: r.Namespace}}
+func (r *Reconciler) ensureRBAC(ctx context.Context, mdName string, owner []metav1.OwnerReference) error {
+	saName, roleName, bindingName, _ := resourceNames(mdName)
+	meta := func(name, ns string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{Name: name, Namespace: ns, Labels: map[string]string{managedByLabel: managedByValue}, OwnerReferences: owner}
+	}
+
+	sa := &corev1.ServiceAccount{ObjectMeta: meta(saName, r.Namespace)}
 	if _, err := r.Core.CoreV1().ServiceAccounts(r.Namespace).Create(ctx, sa, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 		return err
 	}
@@ -122,7 +142,7 @@ func (r *Reconciler) ensureRBAC(ctx context.Context, mdName string) error {
 	// applied by whatever external system subscribes to MeshResolution, not
 	// by talam. See docs/concepts/security-model.md.
 	role := &rbacv1.ClusterRole{
-		ObjectMeta: metav1.ObjectMeta{Name: roleName, Labels: map[string]string{managedByLabel: managedByValue}},
+		ObjectMeta: meta(roleName, ""),
 		Rules: []rbacv1.PolicyRule{
 			{APIGroups: []string{""}, Resources: []string{"namespaces", "services", "pods", "endpoints"}, Verbs: []string{"get", "list", "watch"}},
 			{APIGroups: []string{"networking.istio.io"}, Resources: []string{"*"}, Verbs: []string{"get", "list", "watch"}},
@@ -137,7 +157,7 @@ func (r *Reconciler) ensureRBAC(ctx context.Context, mdName string) error {
 	// ClusterRoleBinding (see deploy/operator/rbac.yaml, which grants no
 	// "update" verb on clusterrolebindings — only what this code path uses).
 	binding := &rbacv1.ClusterRoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: bindingName, Labels: map[string]string{managedByLabel: managedByValue}},
+		ObjectMeta: meta(bindingName, ""),
 		RoleRef:    rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: roleName},
 		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: saName, Namespace: r.Namespace}},
 	}
@@ -150,7 +170,7 @@ func (r *Reconciler) ensureRBAC(ctx context.Context, mdName string) error {
 	// access above, which is genuinely cluster-wide — this is a namespaced
 	// Role, not a ClusterRole.
 	crdRole := &rbacv1.Role{
-		ObjectMeta: metav1.ObjectMeta{Name: roleName, Namespace: r.Namespace, Labels: map[string]string{managedByLabel: managedByValue}},
+		ObjectMeta: meta(roleName, r.Namespace),
 		Rules: []rbacv1.PolicyRule{
 			{APIGroups: []string{"talam.dev"}, Resources: []string{"meshincidents", "meshresolutions"}, Verbs: []string{"get", "list", "watch", "create", "update", "patch"}},
 			{APIGroups: []string{"talam.dev"}, Resources: []string{"meshincidents/status", "meshresolutions/status"}, Verbs: []string{"get", "update", "patch"}},
@@ -160,7 +180,7 @@ func (r *Reconciler) ensureRBAC(ctx context.Context, mdName string) error {
 		return err
 	}
 	crdBinding := &rbacv1.RoleBinding{
-		ObjectMeta: metav1.ObjectMeta{Name: bindingName, Namespace: r.Namespace, Labels: map[string]string{managedByLabel: managedByValue}},
+		ObjectMeta: meta(bindingName, r.Namespace),
 		RoleRef:    rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "Role", Name: roleName},
 		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: saName, Namespace: r.Namespace}},
 	}
@@ -183,6 +203,7 @@ func (r *Reconciler) applyRole(ctx context.Context, role *rbacv1.Role) error {
 		return fmt.Errorf("Role %q in %q exists but isn't labeled %s=%s — refusing to overwrite an object this operator didn't create", role.Name, role.Namespace, managedByLabel, managedByValue)
 	}
 	existing.Rules = role.Rules
+	existing.OwnerReferences = role.OwnerReferences
 	_, err = r.Core.RbacV1().Roles(role.Namespace).Update(ctx, existing, metav1.UpdateOptions{})
 	return err
 }
@@ -212,17 +233,18 @@ func (r *Reconciler) applyClusterRole(ctx context.Context, role *rbacv1.ClusterR
 		return fmt.Errorf("ClusterRole %q exists but isn't labeled %s=%s — refusing to overwrite an object this operator didn't create", role.Name, managedByLabel, managedByValue)
 	}
 	existing.Rules = role.Rules
+	existing.OwnerReferences = role.OwnerReferences
 	_, err = r.Core.RbacV1().ClusterRoles().Update(ctx, existing, metav1.UpdateOptions{})
 	return err
 }
 
-func (r *Reconciler) ensureDeployment(ctx context.Context, mdName, clusterName, serverEndpoint, image string) (*appsv1.Deployment, error) {
+func (r *Reconciler) ensureDeployment(ctx context.Context, mdName, clusterName, serverEndpoint, image string, owner []metav1.OwnerReference) (*appsv1.Deployment, error) {
 	saName, _, _, depName := resourceNames(mdName)
 	replicas := int32(1)
 	labels := map[string]string{"app": depName, "talam.dev/component": "agent"}
 
 	dep := &appsv1.Deployment{
-		ObjectMeta: metav1.ObjectMeta{Name: depName, Namespace: r.Namespace, Labels: labels},
+		ObjectMeta: metav1.ObjectMeta{Name: depName, Namespace: r.Namespace, Labels: labels, OwnerReferences: owner},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &replicas,
 			// Recreate, not the default rolling update: a rollout must never
@@ -254,6 +276,7 @@ func (r *Reconciler) ensureDeployment(ctx context.Context, mdName, clusterName, 
 	if err != nil {
 		return nil, err
 	}
+	existing.OwnerReferences = owner
 	existing.Spec.Replicas = &replicas
 	existing.Spec.Strategy = dep.Spec.Strategy
 	existing.Spec.Template = dep.Spec.Template

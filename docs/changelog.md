@@ -14,7 +14,7 @@ All notable changes to talam are documented here. This project follows [semantic
 
 - **License:** Apache-2.0.
 - **Images:** `ghcr.io/nirvanagit/talam-{agent,server,operator,mesh-mcp}:v0.1.0`, for linux/amd64 and linux/arm64.
-- **Install bundle:** `talam-install.yaml` (CRDs, namespace, operator, server, mesh-mcp) and `baseline-policies.yaml` on the GitHub release, plus `talamctl` for Linux and macOS, with SHA256 checksums. See [install.md](install.md).
+- **Install bundle:** `talam-crds.yaml`, then `talam-install.yaml` (namespace, operator, server, mesh-mcp, with images pinned by digest), and `baseline-policies.yaml` on the GitHub release, plus `talamctl` for Linux and macOS, with SHA256 checksums. Images carry build provenance and an SBOM. See [install.md](install.md).
 - **Versioned binaries:** every component logs its version at startup, and `talamctl version` prints it. A release operator deploys the agent image from the same release when `MeshDiagnostics` leaves `agentImage` unset.
 - **CI:** pull requests and `main` run gofmt, vet, race-enabled tests, both architecture builds, the bundle render and image builds. Pushing a `v*` tag publishes the release.
 
@@ -63,6 +63,7 @@ All notable changes to talam are documented here. This project follows [semantic
 ### Fixed
 
 - The agent's outcome-relay retry state no longer keeps entries for deleted `MeshResolution` objects.
+- **Agent RBAC outlived its agent.** The ClusterRole and ClusterRoleBinding the operator creates for each `MeshDiagnostics` were never deleted, so a cluster-wide read grant survived uninstall. Every object the operator creates is now owned by its `MeshDiagnostics`, and Kubernetes garbage-collects them when it's deleted. Objects created by older operators gain an owner only where the operator updates them (the Deployment and Role, ClusterRole); [install.md](install.md#uninstall) shows how to remove the rest.
 - `make deploy`, `make demo` and `make verify` now always target the kind cluster's context. Before, they applied to whatever cluster the current kubectl context pointed at.
 - The server component doc described the store as Postgres. In v0.1 it's a JSON file.
 

@@ -14,11 +14,20 @@ Install a published talam release on an existing Kubernetes cluster that runs Is
 
 ```bash
 VERSION=v0.1.0
-kubectl apply -f https://github.com/nirvanagit/talam/releases/download/$VERSION/talam-install.yaml
-kubectl -n talam-system rollout status deploy/talam-server deploy/talam-operator deploy/talam-mesh-mcp
+BASE=https://github.com/nirvanagit/talam/releases/download/$VERSION
+
+kubectl apply -f $BASE/talam-crds.yaml
+kubectl wait --for=condition=Established --timeout=60s -f $BASE/talam-crds.yaml
+
+kubectl apply -f $BASE/talam-install.yaml
+kubectl -n talam-system wait --for=condition=Available --timeout=300s deploy --all
 ```
 
-This installs the CRDs, the `talam-system` namespace, talam-operator, talam-server and talam-mesh-mcp, and registers mesh-mcp with the server. Verify the download against `SHA256SUMS` on the [release page](https://github.com/nirvanagit/talam/releases) if you fetch it first.
+The first file holds the CRDs. They have to be established before the second file, because it contains an `MCPServer` object. The second installs the `talam-system` namespace, talam-operator, talam-server and talam-mesh-mcp, and registers mesh-mcp with the server. Its images are pinned by digest.
+
+If talam-server stays unavailable, check its volume claim: `kubectl -n talam-system get pvc talam-server-data`. It stays `Pending` without a default StorageClass.
+
+To check the files before applying them, download them and compare against `SHA256SUMS` on the [release page](https://github.com/nirvanagit/talam/releases).
 
 ## 2. Give talam-server an LLM credential
 
@@ -63,7 +72,7 @@ The operator deploys talam-agent from the same release. Rename `clusterName` to 
 ## 4. Optional: the baseline policies
 
 ```bash
-kubectl apply -f https://github.com/nirvanagit/talam/releases/download/$VERSION/baseline-policies.yaml
+kubectl apply -f $BASE/baseline-policies.yaml
 ```
 
 These check strict mTLS, that workloads are in the mesh, and deny-by-default authorization. Only `mtls-strict` opens incidents. Read [policy and compliance](concepts/policy-and-compliance.md) before applying them to a production mesh.
@@ -82,16 +91,19 @@ talamctl -server http://localhost:8443 incidents
 
 ## Upgrade
 
-Apply the newer release's `talam-install.yaml` the same way. Read its [changelog](changelog.md) entry first: some releases need RBAC applied before the new images roll out. talam-server's state is on its PersistentVolumeClaim and survives the upgrade.
+Apply the newer release's `talam-crds.yaml` and `talam-install.yaml` the same way. Read its [changelog](changelog.md) entry first: some releases need RBAC applied before the new images roll out. talam-server's state is on its PersistentVolumeClaim and survives the upgrade.
 
 ## Uninstall
 
 ```bash
-kubectl delete meshdiagnostics --all
-kubectl delete -f https://github.com/nirvanagit/talam/releases/download/$VERSION/talam-install.yaml
+kubectl delete meshdiagnostics --all --wait
+kubectl delete -f $BASE/talam-install.yaml
+kubectl delete -f $BASE/talam-crds.yaml
+# Agent RBAC created by an operator older than v0.1.0, which didn't set owners:
+kubectl delete clusterrole,clusterrolebinding -l talam.dev/managed-by=talam-operator
 ```
 
-Deleting the bundle deletes the CRDs, which deletes every talam object, and the `talam-system` namespace with talam-server's volume and all its history.
+Each `MeshDiagnostics` owns the agent objects the operator created for it: the Deployment, ServiceAccount, Role and RoleBinding, and the cluster-wide ClusterRole and ClusterRoleBinding. Deleting it lets Kubernetes garbage-collect them. Deleting `talam-install.yaml` removes the `talam-system` namespace, and with it talam-server's volume and all its history. Deleting `talam-crds.yaml` removes every remaining talam object. The last command finds nothing on a cluster that only ever ran v0.1.0 or later.
 
 ## Related
 

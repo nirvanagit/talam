@@ -9,7 +9,7 @@ The operator is deliberately dumb. It's a standard Kubernetes controller-runtime
 | Reconciles | Responsibility |
 |---|---|
 | [`MeshDiagnostics`](../../api/crds.md#meshdiagnostics) | Top-level CR: which server to report to, scan interval, which analyzers are enabled, resource limits for the agent. |
-| Agent Deployment | Creates/updates the [talam-agent](../agent/README.md) Deployment, ServiceAccount, and RBAC (ClusterRole scoped to read-only on core + Istio API groups — see [`../../concepts/security-model.md`](../../concepts/security-model.md)). |
+| Agent Deployment | Creates/updates the [talam-agent](../agent/README.md) Deployment, ServiceAccount, and RBAC (ClusterRole scoped to read-only on core + Istio API groups — see [`../../concepts/security-model.md`](../../concepts/security-model.md)). Every object it creates is owned by its `MeshDiagnostics`, so deleting that object garbage-collects them, including the cluster-wide grant. |
 | Agent health | Watches agent readiness; flips `MeshDiagnostics.status.agentHealthy`; restarts on crash-loop beyond a backoff threshold. |
 | Upgrade rollout | Bumps the agent image on a new talam release per the CR's `upgradePolicy` (`manual` / `auto-patch` / `auto-minor`). |
 

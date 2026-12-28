@@ -155,9 +155,18 @@ git push
 # 6. Maintainer merges when ready
 ```
 
+## Releasing
+
+Maintainers only.
+
+1. Move the changelog's `[Unreleased]` entries under a new `## [vX.Y.Z] — <date>` heading. The release notes are taken from that section, and the release fails without it.
+2. Merge it, then tag `main` and push the tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. The `release` workflow builds everything, pushes the images and creates a **draft** release. The `publish` job then checks that the images can be pulled without credentials and publishes the draft.
+4. **First release only:** GHCR creates new packages as private, so `publish` fails. Make each `talam-*` package public (the package's settings page on GitHub), then use **Re-run failed jobs** on the workflow run.
+
 ## Asking for Help
 
-- **Architecture questions?** Open a [discussion](https://github.com/nirvanagit/talam/discussions)
+- **Architecture questions?** Open an [issue](https://github.com/nirvanagit/talam/issues)
 - **Stuck on a bug?** Comment on the issue
 - **Want to pair on something?** Reach out in the issue
 

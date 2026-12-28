@@ -13,11 +13,7 @@ This repository is organized as a **documentation graph**, not a flat wiki. Ever
 
 ## Install a release
 
-```bash
-kubectl apply -f https://github.com/nirvanagit/talam/releases/download/v0.1.0/talam-install.yaml
-```
-
-Then add an LLM credential and a `MeshDiagnostics` for the cluster: [`docs/install.md`](docs/install.md) has the full steps. v0.1.0 is a preview without authentication, so keep talam on a trusted network ([SECURITY.md](SECURITY.md)).
+Apply `talam-crds.yaml`, then `talam-install.yaml`, from the [release](https://github.com/nirvanagit/talam/releases), add an LLM credential, and create a `MeshDiagnostics` for the cluster. [`docs/install.md`](docs/install.md) has the commands. v0.1.0 is a preview without authentication, so keep talam on a trusted network ([SECURITY.md](SECURITY.md)).
 
 ## Run it locally
 

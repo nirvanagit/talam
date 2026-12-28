@@ -13,7 +13,7 @@ talam is in active development. Here's what's planned.
 - ✅ Human-in-the-loop approval workflow
 - ✅ talam-agent never applies remediation — proposals are exposed via `MeshResolution` for an external system (GitOps controller, config pipeline, `kubectl`) to subscribe to and act on ([ADR-0007](decisions/0007-agent-never-applies-remediation.md))
 - ✅ MCP-backed evidence enrichment
-- ✅ Full audit trail (all state in CRDs)
+- ✅ Audit trail: the investigation trace, decisions and outcomes in talam-server's store (a JSON file on a PersistentVolumeClaim in v0.1); `MeshIncident`/`MeshResolution` mirror state into each cluster
 - ✅ Kubernetes-native configuration (MeshDiagnostics, MCPServer, ModelBinding)
 - ✅ Policies and compliance reports, and the console with the investigation trace (listed under v0.2 below, shipped early in v0.1.0)
 - ✅ Published multi-arch images, an install bundle, CI, and an Apache-2.0 license
