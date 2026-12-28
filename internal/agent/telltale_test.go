@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"path/filepath"
 	"slices"
@@ -310,16 +311,101 @@ func TestClientDoesNotResendANackedReport(t *testing.T) {
 	if !strings.Contains(c.State().LastNack, "bad") {
 		t.Errorf("NACK reason not kept: %q", c.State().LastNack)
 	}
-	// Nor on a new stream: the same server would refuse it again.
-	fs.end <- status.Error(codes.Unavailable, "bye")
-	fs2 := e.nextStream(t)
-	fs2.handshake(t, nil)
-	fs2.quiet(t, 150*time.Millisecond)
-	// A changed report is sent.
+	// A changed report is sent on the same stream.
 	f2 := report(t, "b")
 	c.SubmitFindings(f2)
-	if got := fs2.next(t).GetReport(); got.GetVersion() != f2.Version {
+	if got := fs.next(t).GetReport(); got.GetVersion() != f2.Version {
 		t.Fatalf("changed report not sent: %v", got)
+	}
+}
+
+// A refused version is retried once on the next stream: the server may
+// have been upgraded or rolled back since, and on a quiet cluster the
+// content may not change for days.
+func TestClientRetriesANackedReportOnTheNextStream(t *testing.T) {
+	e := newFakeEnv(t)
+	c := e.client(t)
+	f1 := report(t, "a")
+	c.SubmitFindings(f1)
+	run(t, c)
+	fs := e.nextStream(t)
+	fs.handshake(t, &pb.Welcome{KeepaliveReportInterval: durationpb.New(100 * time.Millisecond)})
+	sent := fs.next(t).GetReport()
+	fs.send(t, &pb.ServerMessage{Msg: &pb.ServerMessage_Nack{Nack: &pb.Nack{Nonce: sent.Nonce, Version: sent.Version, Reason: "bad"}}})
+	fs.quiet(t, 300*time.Millisecond)
+	fs.end <- status.Error(codes.Unavailable, "upgrading")
+
+	fs2 := e.nextStream(t)
+	fs2.handshake(t, nil)
+	again := fs2.next(t).GetReport()
+	if again.GetVersion() != f1.Version {
+		t.Fatalf("NACKed version not retried on the new stream: %v", again)
+	}
+	fs2.send(t, &pb.ServerMessage{Msg: &pb.ServerMessage_Nack{Nack: &pb.Nack{Nonce: again.Nonce, Version: again.Version, Reason: "still bad"}}})
+	fs2.quiet(t, 300*time.Millisecond) // once per stream, not in a loop
+}
+
+// stallServer welcomes the agent and then never reads again, like a server
+// stuck applying a report whose transport still answers keepalives.
+type stallServer struct {
+	pb.UnimplementedTelltaleServer
+	streams chan time.Time
+}
+
+func (f *stallServer) Report(s pb.Telltale_ReportServer) error {
+	if _, err := s.Recv(); err != nil {
+		return err
+	}
+	f.streams <- time.Now()
+	_ = s.Send(&pb.ServerMessage{Msg: &pb.ServerMessage_Welcome{Welcome: &pb.Welcome{
+		Cluster: "c1", AckTimeout: durationpb.New(300 * time.Millisecond), MaxReportBytes: 64 << 20}}})
+	<-s.Context().Done()
+	return nil
+}
+
+// The ack timeout must fire even while a Send is blocked on flow control:
+// that is the stuck-server case it exists for.
+func TestClientAckTimeoutFiresWhileASendIsBlocked(t *testing.T) {
+	e := newFakeEnv(t)
+	lis := bufconn.Listen(1 << 20)
+	stall := &stallServer{streams: make(chan time.Time, 8)}
+	// Fixed 64 KiB windows: no BDP-driven growth that would let the whole
+	// report through without the server reading it.
+	srv := grpc.NewServer(grpc.Creds(credentials.NewTLS(telltale.ServerTLSConfig(e.pki.CertRld))),
+		grpc.InitialWindowSize(64<<10), grpc.InitialConnWindowSize(64<<10))
+	pb.RegisterTelltaleServer(srv, stall)
+	go func() { _ = srv.Serve(lis) }()
+	t.Cleanup(srv.Stop)
+	c := e.client(t)
+	c.Dialer = func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }
+
+	// Far larger than the HTTP/2 stream window, so Send blocks.
+	var fs []mesh.Finding
+	for i := range 20 {
+		fs = append(fs, mesh.Finding{AnalyzerID: "a", Severity: mesh.SeverityWarning,
+			Resource:    mesh.ResourceRef{Kind: "Pod", Namespace: "n", Name: fmt.Sprintf("p%d", i)},
+			RawEvidence: map[string]any{"blob": strings.Repeat(fmt.Sprint(i), 20000)}, DetectedAt: time.Now()})
+	}
+	r, err := telltale.NewFindingsReport(time.Now(), fs, []*pb.AnalyzerStatus{{Id: "a", State: pb.AnalyzerStatus_STATE_RAN}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SubmitFindings(r)
+	// gRPC queues one message past the window without blocking; the second
+	// Send is the one that blocks.
+	c.SubmitCompliance(&pb.ComplianceReport{Version: "cv1", PolicySetVersion: "ps1"})
+	run(t, c)
+	first := <-stall.streams
+	select {
+	case second := <-stall.streams:
+		if gap := second.Sub(first); gap < 250*time.Millisecond {
+			t.Fatalf("reconnected after %s, before the ack timeout", gap)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("blocked Send: the ack timeout never fired")
+	}
+	if !strings.Contains(c.State().LastError, "acknowledgement") {
+		t.Errorf("last error = %q", c.State().LastError)
 	}
 }
 

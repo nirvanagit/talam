@@ -93,7 +93,7 @@ type slot struct {
 	latest   proto.Message // *pb.FindingsReport or *pb.ComplianceReport
 	version  string
 	acked    string // last version the server ACKed (on any stream)
-	nacked   string // last version the server NACKed: never resent
+	nacked   string // last version the server NACKed: not resent on this stream
 	inflight *inflight
 	lastSent time.Time
 	// resend forces the latest report out once even if already ACKed: on
@@ -377,14 +377,18 @@ func (c *TelltaleClient) session(ctx context.Context) (o outcome) {
 	c.mu.Lock()
 	c.state.Connected, c.state.Cluster, c.state.LastError = true, welcome.GetCluster(), ""
 	// A new stream: resend the latest reports regardless of earlier ACKs,
-	// so a server that lost state catches up at once.
+	// so a server that lost state catches up at once. A NACKed version is
+	// retried too, once per stream: the server may have been upgraded or
+	// rolled back, or its size limit raised, since it refused it. Streams
+	// are rate-limited by backoff and the maximum stream age, so this can't
+	// loop hot.
 	for _, s := range []*slot{&c.findings, &c.compliance} {
-		s.inflight, s.resend = nil, true
+		s.inflight, s.resend, s.nacked = nil, true, ""
 	}
 	c.mu.Unlock()
 
 	sess := &clientSession{
-		c: c, stream: stream,
+		c: c, stream: stream, cancel: cancel,
 		keepalive:  welcome.GetKeepaliveReportInterval().AsDuration(),
 		maxBytes:   int(welcome.GetMaxReportBytes()),
 		ackTimeout: welcome.GetAckTimeout().AsDuration(),
@@ -422,6 +426,7 @@ func (c *TelltaleClient) watchCredentials(ctx context.Context, cancel context.Ca
 type clientSession struct {
 	c          *TelltaleClient
 	stream     pb.Telltale_ReportClient
+	cancel     context.CancelCauseFunc // ends the stream, unblocking a Send
 	keepalive  time.Duration
 	maxBytes   int
 	ackTimeout time.Duration
@@ -445,11 +450,33 @@ func (s *clientSession) run(ctx context.Context, in <-chan agentRecv) error {
 	c := s.c
 	heartbeat := time.NewTicker(c.HeartbeatInterval)
 	defer heartbeat.Stop()
-	tick := time.NewTicker(min(max(s.ackTimeout/4, 100*time.Millisecond), time.Second))
+	every := min(max(s.ackTimeout/4, 100*time.Millisecond), time.Second)
+	tick := time.NewTicker(every)
 	defer tick.Stop()
+	// The ack timeout is enforced off this goroutine too: Send blocks when
+	// the server stops reading (HTTP/2 flow control), and then this loop
+	// can't check anything. Cancelling the stream unblocks the Send.
+	go func() {
+		t := time.NewTicker(every)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				if s.ackOverdue() {
+					s.cancel(errAckTimeout)
+					return
+				}
+			}
+		}
+	}()
 	// A failed Send usually means the server ended the stream; its status
 	// (e.g. superseded) arrives on the receive side.
 	sendFailed := func(err error) error {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
+		}
 		select {
 		case r := <-in:
 			if r.err != nil && !errors.Is(r.err, io.EOF) {
@@ -526,7 +553,7 @@ func (s *clientSession) flush() error {
 // next returns the message to send for kind, or nil if nothing is due: the
 // latest report is sent when none is in flight and it is new on this
 // stream, changed since the last ACK, or older than the keepalive interval.
-// A NACKed version is never resent; only a changed report is.
+// A version NACKed on this stream isn't resent on it; a changed report is.
 func (s *clientSession) next(kind string) (*pb.AgentMessage, error) {
 	c := s.c
 	c.mu.Lock()
@@ -606,7 +633,7 @@ func (c *TelltaleClient) settle(nonce, version, reason string) {
 		}
 		sl.nacked = version
 		c.state.LastNack = fmt.Sprintf("%s %s: %s", kind, version, reason)
-		c.Log.Warn("telltale: server refused a report; it won't be resent until it changes", "kind", kind, "version", version, "reason", reason)
+		c.Log.Warn("telltale: server refused a report; it is resent only if it changes or on the next stream", "kind", kind, "version", version, "reason", reason)
 		return
 	}
 }
