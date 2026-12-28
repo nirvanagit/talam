@@ -1,32 +1,44 @@
-// Command talam-server runs the ingest API, LLM gateway, remediation broker,
-// and management dashboard described in docs/components/server/README.md.
+// Command talam-server runs the Telltale endpoint agents connect to
+// (ADR-0010), the LLM gateway, the remediation broker, and the REST API and
+// console described in docs/components/server/README.md.
 package main
 
 import (
 	"context"
 	"flag"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
+
+	"google.golang.org/grpc"
 
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	telltalev1 "github.com/nirvanagit/talam/api/telltale/v1"
 	"github.com/nirvanagit/talam/internal/server"
 	"github.com/nirvanagit/talam/internal/server/enrich"
 	"github.com/nirvanagit/talam/internal/server/llm"
 	"github.com/nirvanagit/talam/internal/server/mcp"
+	"github.com/nirvanagit/talam/internal/telltale"
 	"github.com/nirvanagit/talam/internal/version"
+	"github.com/nirvanagit/talam/pkg/api"
 )
 
 func main() {
-	addr := flag.String("addr", ":8443", "listen address")
+	addr := flag.String("addr", ":8443", "REST API and console listen address")
+	telltaleAddr := flag.String("telltale-addr", ":9443", "Telltale (agent gRPC over TLS) listen address; empty disables it")
+	telltaleTLS := flag.String("telltale-tls-dir", "/etc/talam/telltale-tls", "directory holding the Telltale server certificate (tls.crt, tls.key); re-read when it changes")
+	tokensDir := flag.String("agent-tokens-dir", "/etc/talam/agent-tokens", "directory with one file per cluster listing its accepted token hashes (sha256:<hex>); re-read when it changes")
+	maxStreamAge := flag.Duration("telltale-max-stream-age", 30*time.Minute, "end each agent stream after this long (±10%), so revoked tokens stop working within this bound")
 	storePath := flag.String("store", "talam-server-store.json", "path to the JSON history store (empty disables persistence)")
 	kubeconfig := flag.String("kubeconfig", "", "path to kubeconfig for ModelBinding/Secret lookups (defaults to in-cluster, falls back to $KUBECONFIG)")
 	bindingNamespace := flag.String("model-binding-namespace", "talam-system", "namespace to look up the ModelBinding in")
@@ -76,12 +88,51 @@ func main() {
 	gateway := &llm.Gateway{ProviderFunc: resolver.Current, Recorder: store}
 	enricher := &enrich.Enricher{Tools: mcpRegistry, Log: log, Recorder: store}
 	orchestrator := &server.Orchestrator{Store: store, Gateway: gateway, Enricher: enricher, Log: log}
-	srv := &server.Server{Store: store, Orchestrator: orchestrator, Resolver: resolver, Policies: policies, Log: log}
+	tt := &server.Telltale{
+		Store:          store,
+		Policies:       policies,
+		OnNewIncidents: func(incs []api.Incident) { orchestrator.Handle(context.Background(), incs) },
+		Log:            log,
+		Config:         server.TelltaleConfig{MaxStreamAge: *maxStreamAge},
+	}
+	tt.Tokens = &telltale.TokenWatcher{Dir: *tokensDir, Log: log, OnChange: tt.TokensChanged}
+	srv := &server.Server{Store: store, Orchestrator: orchestrator, Resolver: resolver, Policies: policies, Telltale: tt, Log: log}
 
 	httpServer := &http.Server{Addr: *addr, Handler: srv.Routes()}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	var grpcServer *grpc.Server
+	if *telltaleAddr != "" {
+		tt.Tokens.Load()
+		go tt.Tokens.Run(ctx, 10*time.Second)
+		certs := &telltale.CertReloader{
+			CertPath: filepath.Join(*telltaleTLS, telltale.TLSCertFile),
+			KeyPath:  filepath.Join(*telltaleTLS, telltale.TLSKeyFile),
+		}
+		if _, err := certs.GetCertificate(nil); err != nil {
+			// Not fatal: the Secret may be created after the server starts.
+			// Handshakes fail until it exists; there's no plaintext fallback.
+			log.Warn("telltale: no server certificate yet; agents can't connect until it exists", "err", err)
+		}
+		lis, err := net.Listen("tcp", *telltaleAddr)
+		if err != nil {
+			log.Error("telltale listen failed", "addr", *telltaleAddr, "err", err)
+			os.Exit(1)
+		}
+		grpcServer = grpc.NewServer(tt.ServerOptions(certs)...)
+		telltalev1.RegisterTelltaleServer(grpcServer, tt)
+		go func() {
+			log.Info("telltale listening (TLS only)", "addr", *telltaleAddr)
+			if err := grpcServer.Serve(lis); err != nil {
+				log.Error("telltale server failed", "err", err)
+				os.Exit(1)
+			}
+		}()
+	} else {
+		log.Warn("telltale disabled (-telltale-addr is empty): no agent can report")
+	}
 	flushed := make(chan struct{})
 	go func() {
 		store.StartFlusher(ctx, 5*time.Second)
@@ -98,6 +149,18 @@ func main() {
 
 	<-ctx.Done()
 	log.Info("shutting down")
+	if grpcServer != nil {
+		// Every stream says Goodbye, then GracefulStop sends HTTP/2 GOAWAY
+		// and waits for the handlers to return.
+		tt.Drain()
+		stopped := make(chan struct{})
+		go func() { grpcServer.GracefulStop(); close(stopped) }()
+		select {
+		case <-stopped:
+		case <-time.After(5 * time.Second):
+			grpcServer.Stop()
+		}
+	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpServer.Shutdown(shutdownCtx)

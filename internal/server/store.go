@@ -48,7 +48,10 @@ type Store struct {
 	Compliance map[string]*ComplianceEntry `json:"compliance"`
 	// Traces is each incident's investigation trace (ADR-0012).
 	Traces map[string][]api.TraceEvent `json:"traces"`
-	seq    int
+	// Clusters is what the server knows about each cluster's agent and its
+	// Telltale stream (ADR-0010), by authenticated cluster identity.
+	Clusters map[string]*ClusterRecord `json:"clusters"`
+	seq      int
 	// dirty is set by Record, which doesn't write the file itself: trace
 	// events arrive several per LLM round, and rewriting the whole store for
 	// each would block ingest. Flush (periodic, and at shutdown) or the next
@@ -102,6 +105,9 @@ func (s *Store) initMaps() {
 	if s.Traces == nil {
 		s.Traces = map[string][]api.TraceEvent{}
 	}
+	if s.Clusters == nil {
+		s.Clusters = map[string]*ClusterRecord{}
+	}
 }
 
 func (s *Store) persistLocked() {
@@ -148,32 +154,42 @@ func (s *Store) nextIDLocked(prefix string) string {
 	return fmt.Sprintf("%s-%d-%d", prefix, time.Now().Unix(), s.seq)
 }
 
-// Ingest merges one reported batch into incident state. It returns incidents
-// newly created by this batch (candidates for the LLM gateway). Because every
-// agent reports its full current finding set each scan, any open incident for
-// that cluster whose fingerprint is absent from the batch has cleared and is
-// marked Resolved.
-func (s *Store) Ingest(req api.ReportRequest) (newIncidents []api.Incident) {
+// IngestFindings applies one findings report from cluster, the identity
+// the server authenticated (ADR-0010). The report is state of the world:
+// every current finding of the analyzers that ran. It returns incidents this
+// report opened or reopened (candidates for the LLM gateway), and whether it
+// was applied at all.
+//
+// An open incident is resolved only when the analyzer that raised it ran
+// (ran returns true) and its finding is absent. An analyzer that was
+// skipped, errored or isn't listed didn't look, which is never "clean".
+// Policy incidents belong to compliance reports: findings for them are
+// ignored here and they are never resolved here.
+//
+// A report whose version equals the last one applied for the cluster is
+// not applied again: versions are content hashes, so nothing would change.
+func (s *Store) IngestFindings(cluster, version string, findings []mesh.Finding, ran func(analyzerID string) bool) (newIncidents []api.Incident, applied bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	failed := map[string]bool{}
-	for _, id := range req.FailedAnalyzers {
-		failed[id] = true
+	rec := s.clusterLocked(cluster)
+	rec.LastSeen = time.Now().UTC()
+	if version != "" && version == rec.FindingsVersion {
+		return nil, false
 	}
-	// Policy incidents belong to compliance reports; an agent can't create
-	// or resolve them through a findings report.
-	findings := make([]mesh.Finding, 0, len(req.Findings))
-	for _, f := range req.Findings {
+	kept := make([]mesh.Finding, 0, len(findings))
+	for _, f := range findings {
 		if !strings.HasPrefix(f.AnalyzerID, policyAnalyzerPrefix) {
-			findings = append(findings, f)
+			f.Cluster = cluster
+			kept = append(kept, f)
 		}
 	}
-	newIncidents = s.ingestLocked(req.Cluster, findings, func(analyzerID string) bool {
-		return !failed[analyzerID] && !strings.HasPrefix(analyzerID, policyAnalyzerPrefix)
+	newIncidents = s.ingestLocked(cluster, kept, func(analyzerID string) bool {
+		return ran(analyzerID) && !strings.HasPrefix(analyzerID, policyAnalyzerPrefix)
 	})
+	rec.FindingsVersion = version
+	rec.FindingsAppliedAt = rec.LastSeen
 	s.persistLocked()
-	return newIncidents
+	return newIncidents, true
 }
 
 // ingestLocked merges findings for one cluster into incidents, then resolves
@@ -631,6 +647,7 @@ type ComplianceEntry struct {
 func (s *Store) IngestCompliance(report policy.ComplianceReport, authoritative bool, findings []mesh.Finding) (newIncidents []api.Incident) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.clusterLocked(report.Cluster).LastSeen = time.Now().UTC()
 	s.Compliance[report.Cluster] = &ComplianceEntry{ReceivedAt: time.Now().UTC(), Report: report}
 	if !authoritative {
 		s.persistLocked()

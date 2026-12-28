@@ -1,0 +1,12 @@
+# Generates api/telltale/v1/*.pb.go. Run `make proto`, which installs the
+# pinned plugin versions into bin/tools first.
+version: v2
+plugins:
+  - local: bin/tools/protoc-gen-go
+    out: .
+    opt: module=github.com/nirvanagit/talam
+  - local: bin/tools/protoc-gen-go-grpc
+    out: .
+    opt: module=github.com/nirvanagit/talam
+inputs:
+  - directory: api

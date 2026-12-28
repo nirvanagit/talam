@@ -26,21 +26,57 @@ spec:
           image: talam-server:local
           imagePullPolicy: IfNotPresent
           ports:
-            - containerPort: 8443
+            - name: http
+              containerPort: 8443
+            - name: telltale
+              containerPort: 9443
           args:
             - "-addr=:8443"
+            - "-telltale-addr=:9443"
+            - "-telltale-tls-dir=/etc/talam/telltale-tls"
+            - "-agent-tokens-dir=/etc/talam/agent-tokens"
             - "-store=/data/talam-server-store.json"
             - "-model-binding-namespace=talam-system"
             - "-model-binding-name=default"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
           volumeMounts:
             - name: data
               mountPath: /data
+            # Telltale (ADR-0010). Both are re-read when the Secrets change,
+            # so rotating the certificate or a cluster's token needs no
+            # restart. Optional, so the server starts before they exist;
+            # agents can't connect until they do (there is no plaintext).
+            - name: telltale-tls
+              mountPath: /etc/talam/telltale-tls
+              readOnly: true
+            - name: agent-tokens
+              mountPath: /etc/talam/agent-tokens
+              readOnly: true
           readinessProbe:
             httpGet: { path: /healthz, port: 8443 }
       volumes:
         - name: data
           persistentVolumeClaim:
             claimName: talam-server-data
+        - name: telltale-tls
+          secret:
+            secretName: talam-server-tls
+            optional: true
+            defaultMode: 0440
+            items:
+              - { key: tls.crt, path: tls.crt }
+              - { key: tls.key, path: tls.key }
+        # One key per cluster, its value the sha256 hashes of the cluster's
+        # accepted tokens (one per line, at most two during a rotation).
+        # The server never holds a plaintext token.
+        - name: agent-tokens
+          secret:
+            secretName: talam-agent-tokens
+            optional: true
+            defaultMode: 0440
 ---
 # Incidents, proposals, decisions, outcomes, compliance reports and traces.
 # Uses the cluster's default StorageClass; set storageClassName if there is
@@ -64,5 +100,13 @@ metadata:
 spec:
   selector: { app: talam-server }
   ports:
-    - port: 8443
-      targetPort: 8443
+    # REST API and console.
+    - name: http
+      port: 8443
+      targetPort: http
+    # Telltale: agents' gRPC over TLS, terminated by talam-server itself. A
+    # load balancer in front must pass TLS through (or re-encrypt) and allow
+    # HTTP/2 streams that live up to 30 minutes.
+    - name: tls-telltale
+      port: 9443
+      targetPort: telltale

@@ -24,6 +24,8 @@ jobs:
           if [ -n "$unformatted" ]; then
             echo "gofmt needed on:"; echo "$unformatted"; exit 1
           fi
+      - name: generated protobuf code is current
+        run: make proto-check
       - name: vet
         run: go vet ./...
       - name: test

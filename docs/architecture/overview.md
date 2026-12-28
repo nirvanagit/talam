@@ -2,7 +2,7 @@
 
 **Related:** reads [`0001`](../decisions/0001-server-agent-operator-split.md), [`0002`](../decisions/0002-deterministic-analyzers-then-llm.md), [`0003`](../decisions/0003-human-in-the-loop-remediation.md), [`0004`](../decisions/0004-mesh-agnostic-analyzer-interface.md), [`0007`](../decisions/0007-agent-never-applies-remediation.md), [`0008`](../decisions/0008-kubernetes-native-fleet-transport.md), [`0009`](../decisions/0009-agent-side-evidence-gathering-and-fleet-correlation.md), [`0010`](../decisions/0010-telltale-agent-server-protocol.md), [`0011`](../decisions/0011-mesh-policies-and-compliance.md), [`0012`](../decisions/0012-fleet-console-and-investigation-trace.md); links out to every node under [`../components/`](../components/) and [`../concepts/`](../concepts/)
 
-> **Design vs. implementation.** The *Proposed design* section below is [ADR-0010](../decisions/0010-telltale-agent-server-protocol.md), **proposed and not implemented**. The *v0.1 as implemented* section is what the code does today: the agent posts findings to `POST /v1/findings`, polls `GET /v1/incidents` / `GET /v1/proposals`, and mirrors them into `MeshIncident`/`MeshResolution` objects in its own cluster, and talam-server calls `talam-mesh-mcp` directly. [ADR-0007](../decisions/0007-agent-never-applies-remediation.md) (talam never applies a fix) is implemented.
+> **Design vs. implementation.** The *Proposed design* section below is [ADR-0010](../decisions/0010-telltale-agent-server-protocol.md), **accepted and partly implemented**. Implemented: the Telltale `Report` stream (TLS, per-cluster tokens, ACK/NACK, policy sets and compliance), which carries every finding and compliance report. Not yet: the `Tools` RPC, REST authentication, and removing the incident CRDs. The *v0.1 as implemented* section describes the rest of what the code does today: the agent still polls `GET /v1/incidents` / `GET /v1/proposals` and mirrors them into `MeshIncident`/`MeshResolution` objects in its own cluster, and talam-server calls `talam-mesh-mcp` directly. [ADR-0007](../decisions/0007-agent-never-applies-remediation.md) (talam never applies a fix) is implemented.
 
 talam reads Kubernetes and Istio API objects, runs deterministic analyzers against them, and hands the results to an LLM to explain in plain English — the same loop k8sgpt runs one layer down the stack. talam's failures live one layer up: not "pod won't schedule" but "pod is healthy, mesh routing is not."
 
@@ -85,7 +85,7 @@ Every report is the agent's *complete* current set of findings from the analyzer
 
 ### Fleet-wide view (v0.1 as implemented)
 
-Agents from multiple clusters report findings to a central talam-server over HTTP, which coordinates with an LLM provider. This is what the code does today; ADR-0010 replaces the HTTP legs with the Telltale stream:
+Agents from multiple clusters report findings to a central talam-server, which coordinates with an LLM provider. Findings already travel over the Telltale stream. The other legs drawn here (incidents and proposals mirrored into each cluster, outcomes relayed back) are still REST, and ADR-0010 replaces them:
 
 ```mermaid
 flowchart TB

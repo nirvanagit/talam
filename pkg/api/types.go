@@ -1,7 +1,6 @@
-// Package api defines the wire types shared by talam-server, talam-agent,
-// and talamctl. v0.1 transport is JSON over HTTP; ADR-0010 (Telltale)
-// proposes replacing the agent's half of it with an authenticated gRPC
-// stream.
+// Package api defines the JSON types of talam-server's REST API, used by
+// talamctl, the console and external systems. Agents don't use it: they
+// talk to the server over Telltale (ADR-0010, api/telltale/v1).
 package api
 
 import (
@@ -10,22 +9,6 @@ import (
 	"github.com/nirvanagit/talam/pkg/mesh"
 	"github.com/nirvanagit/talam/pkg/policy"
 )
-
-// ReportRequest is one batch of findings pushed by an agent.
-type ReportRequest struct {
-	Cluster  string         `json:"cluster"`
-	Findings []mesh.Finding `json:"findings"`
-	// FailedAnalyzers lists analyzers that errored on this scan. Their
-	// findings are missing from Findings because the check didn't run, not
-	// because the problem went away, so the server must not auto-resolve
-	// incidents they raised.
-	FailedAnalyzers []string `json:"failedAnalyzers,omitempty"`
-}
-
-// ReportResponse acknowledges an ingested batch.
-type ReportResponse struct {
-	Accepted int `json:"accepted"`
-}
 
 // IncidentState tracks an incident through its lifecycle.
 type IncidentState string
@@ -195,4 +178,39 @@ type ComplianceStatus struct {
 	Stale                   bool                    `json:"stale"`
 	ReceivedAt              time.Time               `json:"receivedAt"`
 	Report                  policy.ComplianceReport `json:"report"`
+}
+
+// ClusterStatus is the server's view of one cluster's agent and its Telltale
+// stream (ADR-0010), served by GET /v1/clusters.
+type ClusterStatus struct {
+	// Cluster is the identity the agent's token authenticated.
+	Cluster string `json:"cluster"`
+	// Registered is true while the server holds a token for the cluster.
+	Registered bool `json:"registered"`
+	// Connected is true while the agent has a Report stream open.
+	Connected      bool       `json:"connected"`
+	ConnectedSince *time.Time `json:"connectedSince,omitempty"`
+	// StaleSince is set while no stream is open: the last time the server
+	// heard from the cluster. Its incidents are neither refreshed nor
+	// resolved until the agent reconnects.
+	StaleSince        *time.Time `json:"staleSince,omitempty"`
+	LastSeen          time.Time  `json:"lastSeen"`
+	AgentVersion      string     `json:"agentVersion,omitempty"`
+	MeshBackend       string     `json:"meshBackend,omitempty"`
+	Checks            []string   `json:"checks,omitempty"`
+	FindingsVersion   string     `json:"findingsVersion,omitempty"`
+	FindingsAppliedAt *time.Time `json:"findingsAppliedAt,omitempty"`
+	PolicySetSent     string     `json:"policySetSent,omitempty"`
+	PolicySetAcked    string     `json:"policySetAcked,omitempty"`
+	// LastNack is the latest report or policy set refused by either side.
+	LastNack *Nack `json:"lastNack,omitempty"`
+}
+
+// Nack records a rejected Telltale message: Kind is "findings",
+// "compliance" (refused by the server) or "policyset" (refused by the agent).
+type Nack struct {
+	Kind    string    `json:"kind"`
+	Version string    `json:"version"`
+	Reason  string    `json:"reason"`
+	At      time.Time `json:"at"`
 }

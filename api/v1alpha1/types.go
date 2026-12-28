@@ -34,12 +34,29 @@ func AddToScheme(scheme *runtime.Scheme) error {
 // MeshDiagnosticsSpec configures the operator-managed agent for one cluster.
 // See docs/api/crds.md#meshdiagnostics.
 type MeshDiagnosticsSpec struct {
-	ServerEndpoint string            `json:"serverEndpoint"`
-	MeshBackend    string            `json:"meshBackend"`
-	ScanInterval   metav1.Duration   `json:"scanInterval,omitempty"`
-	Analyzers      AnalyzerSelection `json:"analyzers,omitempty"`
-	UpgradePolicy  string            `json:"upgradePolicy,omitempty"` // manual | auto-patch | auto-minor
-	AgentImage     string            `json:"agentImage,omitempty"`
+	// ServerEndpoint is talam-server's REST base URL, used only to mirror
+	// MeshIncident/MeshResolution into the cluster (ADR-0005).
+	ServerEndpoint string `json:"serverEndpoint"`
+	// Telltale is how the agent reports to talam-server (ADR-0010).
+	Telltale      TelltaleSpec      `json:"telltale"`
+	MeshBackend   string            `json:"meshBackend"`
+	ScanInterval  metav1.Duration   `json:"scanInterval,omitempty"`
+	Analyzers     AnalyzerSelection `json:"analyzers,omitempty"`
+	UpgradePolicy string            `json:"upgradePolicy,omitempty"` // manual | auto-patch | auto-minor
+	AgentImage    string            `json:"agentImage,omitempty"`
+}
+
+// TelltaleSpec configures the agent's authenticated connection to the
+// server. See docs/api/crds.md#meshdiagnostics.
+type TelltaleSpec struct {
+	// Address is the server's Telltale host:port.
+	Address string `json:"address"`
+	// CredentialsSecret names a Secret in the agent's namespace with keys
+	// "token" (this cluster's bearer token) and "ca.crt" (the CA bundle
+	// that signs the server's certificate).
+	CredentialsSecret string `json:"credentialsSecret"`
+	// ServerName overrides the name verified on the server's certificate.
+	ServerName string `json:"serverName,omitempty"`
 }
 
 type AnalyzerSelection struct {

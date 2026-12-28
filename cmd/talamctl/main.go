@@ -28,6 +28,11 @@ func main() {
 	case "version":
 		fmt.Println(version.Version)
 		return
+	case "telltale":
+		telltaleCmd(args[1:])
+		return
+	case "clusters":
+		get(*server, "/v1/clusters")
 	case "incidents":
 		get(*server, "/v1/incidents")
 	case "proposals":
@@ -61,6 +66,8 @@ Commands:
   incidents                          list incidents, newest first
   proposals [state]                  list remediation proposals, optionally filtered (Pending|Approved|Rejected|Applied|Failed)
   stats                              fleet summary
+  clusters                           each cluster's agent: connected, or stale since when
+  telltale <command>                 agent connection credentials and checks (talamctl telltale for help)
   approve <id> <decided-by> [reason] approve a pending proposal
   reject  <id> <decided-by> [reason] reject a pending proposal
   version                            print talamctl's version`)

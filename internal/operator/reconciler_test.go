@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"strings"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -25,7 +26,10 @@ func newTestMeshDiagnostics(name string) *unstructured.Unstructured {
 		"apiVersion": "talam.dev/v1alpha1",
 		"kind":       "MeshDiagnostics",
 		"metadata":   map[string]any{"name": name, "uid": "uid-" + name},
-		"spec":       map[string]any{"serverEndpoint": "http://talam-server:8443", "clusterName": name},
+		"spec": map[string]any{
+			"serverEndpoint": "http://talam-server:8443", "clusterName": name,
+			"telltale": map[string]any{"address": "talam-server:9443", "credentialsSecret": "talam-agent-credentials"},
+		},
 	}}
 }
 
@@ -179,5 +183,60 @@ func TestCreatedObjectsAreOwnedByMeshDiagnostics(t *testing.T) {
 		if len(refs) != 1 || refs[0].Kind != "MeshDiagnostics" || refs[0].Name != "kind-local" || refs[0].UID != "uid-kind-local" {
 			t.Errorf("%s owner references = %+v", kind, refs)
 		}
+	}
+}
+
+// The agent gets its Telltale address and credentials from the
+// MeshDiagnostics, mounted read-only from the referenced Secret, and runs
+// as non-root with a read-only root filesystem.
+func TestAgentDeploymentMountsTelltaleCredentials(t *testing.T) {
+	rec, core := newTestReconciler(t)
+	md := newTestMeshDiagnostics("kind-local")
+	_ = unstructured.SetNestedField(md.Object, "talam-server.example", "spec", "telltale", "serverName")
+	if err := rec.reconcileOne(context.Background(), md); err != nil {
+		t.Fatal(err)
+	}
+	dep, err := core.AppsV1().Deployments("talam-system").Get(context.Background(), "talam-agent-kind-local", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := dep.Spec.Template.Spec
+	args := strings.Join(pod.Containers[0].Args, " ")
+	for _, want := range []string{"-telltale-address=talam-server:9443", "-telltale-credentials=/etc/talam/telltale", "-telltale-server-name=talam-server.example"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("args %q missing %q", args, want)
+		}
+	}
+	if len(pod.Volumes) != 1 || pod.Volumes[0].Secret == nil || pod.Volumes[0].Secret.SecretName != "talam-agent-credentials" || *pod.Volumes[0].Secret.DefaultMode != 0o440 {
+		t.Fatalf("credentials volume = %+v", pod.Volumes)
+	}
+	if m := pod.Containers[0].VolumeMounts; len(m) != 1 || !m[0].ReadOnly || m[0].MountPath != "/etc/talam/telltale" {
+		t.Fatalf("credentials mount = %+v", m)
+	}
+	sc := pod.Containers[0].SecurityContext
+	if pod.SecurityContext == nil || !*pod.SecurityContext.RunAsNonRoot || sc == nil || !*sc.ReadOnlyRootFilesystem || *sc.AllowPrivilegeEscalation {
+		t.Fatalf("agent must run non-root, read-only, without privilege escalation: pod=%+v container=%+v", pod.SecurityContext, sc)
+	}
+}
+
+// A MeshDiagnostics from v0.1, without spec.telltale, is refused with a
+// status message, and no agent that couldn't connect is deployed.
+func TestMeshDiagnosticsWithoutTelltaleIsRefused(t *testing.T) {
+	rec, core := newTestReconciler(t)
+	md := newTestMeshDiagnostics("old")
+	unstructured.RemoveNestedField(md.Object, "spec", "telltale")
+	if _, err := rec.Dynamic.Resource(gvrMeshDiagnostics).Create(context.Background(), md, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	err := rec.reconcileOne(context.Background(), md)
+	if err == nil || !strings.Contains(err.Error(), "spec.telltale") {
+		t.Fatalf("err = %v, want a spec.telltale error", err)
+	}
+	if _, err := core.AppsV1().Deployments("talam-system").Get(context.Background(), "talam-agent-old", metav1.GetOptions{}); err == nil {
+		t.Fatal("an agent Deployment was created without Telltale settings")
+	}
+	got, _ := rec.Dynamic.Resource(gvrMeshDiagnostics).Get(context.Background(), "old", metav1.GetOptions{})
+	if msg, _, _ := unstructured.NestedString(got.Object, "status", "message"); !strings.Contains(msg, "spec.telltale") {
+		t.Fatalf("status.message = %q", msg)
 	}
 }

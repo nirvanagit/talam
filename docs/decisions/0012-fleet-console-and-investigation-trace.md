@@ -1,6 +1,6 @@
 # ADR-0012: The server's console shows how each conclusion was reached, and treats everything it shows as untrusted
 
-**Status:** Accepted. Implemented for the v0.1 server; access control waits for the authentication in [ADR-0010](0010-telltale-agent-server-protocol.md) Phase 1.
+**Status:** Accepted. Implemented for the v0.1 server. Access control waits for REST authentication, which is part of [ADR-0010](0010-telltale-agent-server-protocol.md) Phase 1 and lands in its second pull request. The first one authenticates only agents, on the separate Telltale port.
 **Related:** reads [ADR-0002](0002-deterministic-analyzers-then-llm.md), [ADR-0006](0006-mcp-evidence-enrichment.md), [ADR-0011](0011-mesh-policies-and-compliance.md); affects [`../components/server/README.md`](../components/server/README.md), [`../concepts/security-model.md`](../concepts/security-model.md), [`../concepts/investigation-trace.md`](../concepts/investigation-trace.md)
 
 ## Context

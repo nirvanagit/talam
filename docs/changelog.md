@@ -4,6 +4,31 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ## [Unreleased]
 
+### Changed — Breaking
+
+Agents now talk to talam-server over **Telltale** ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md)): one gRPC stream that the agent opens, encrypted with TLS 1.3 and authenticated with a per-cluster token. To upgrade an existing v0.1.0 install, follow [Upgrade from v0.1.0](install.md#upgrade-from-v010). Agents from v0.1.0 can't report to this server, and agents from this release can't report to a v0.1.0 server.
+
+- **Removed REST endpoints:** `POST /v1/findings`, `GET /v1/policysets/{cluster}` and `POST /v1/compliance`. Findings, policy sets and compliance reports travel only over Telltale, on a new port, **9443** (`tls-telltale` on the `talam-server` Service). The REST API and console stay on 8443, still without authentication. Authentication for them comes in the next pull request.
+- **`MeshDiagnostics.spec.telltale` is required**: `address` (host:port of the server's Telltale port) and `credentialsSecret` (a Secret in `talam-system` holding `token` and `ca.crt`), plus an optional `serverName`. The operator refuses a `MeshDiagnostics` without them, sets `status.message`, and leaves the existing agent Deployment untouched. `serverEndpoint` stays: the agent still uses it to mirror incidents into `MeshIncident`/`MeshResolution`, which are removed in a later release.
+- **talam-server needs two Secrets:** `talam-server-tls` (its certificate) and `talam-agent-tokens` (one key per cluster, holding the SHA-256 hash of that cluster's token; never the token itself). Without them the server still serves REST and the console, but refuses every agent.
+- **The cluster's identity is its token.** The server ignores the cluster name the agent was configured with and logs a warning when they differ. A token can't report as another cluster.
+- **`pkg/api`:** `ReportRequest` and `ReportResponse` are removed. `ClusterStatus` and `Nack` are added.
+- **Agent flags:** `-telltale-address` (required), `-telltale-credentials`, `-telltale-server-name`. **Server flags:** `-telltale-addr`, `-telltale-tls-dir`, `-agent-tokens-dir`, `-telltale-max-stream-age`. The operator sets the agent flags from `spec.telltale`.
+- **Agent pods** run as a non-root user (65532), with a read-only root filesystem and every capability dropped. The talam-server container also has a read-only root filesystem and drops every capability.
+
+### Added
+
+- **Telltale** (`api/telltale/v1/telltale.proto`, generated code committed, `make proto` to regenerate, checked in CI by `make proto-check`):
+  - Every report is acknowledged (ACK) or refused with a reason (NACK).
+  - The server applies an unchanged report only once, including after a restart, and resolves an incident only when the analyzer that raised it ran.
+  - One agent per cluster: a newer stream supersedes an older one, and the superseded agent waits 5 minutes before trying again.
+  - Tokens can be rotated with no downtime (two per cluster), and a revoked token ends its stream within 10 seconds.
+  - Streams end after at most 30 minutes, and on shutdown the server says Goodbye.
+  - Agents reconnect with jittered exponential backoff.
+  - Policy sets are pushed to agents as soon as they change.
+- **`talamctl telltale`** `ca`, `server-cert`, `token`, `hash` and `ping` create credentials and check a cluster's connection from outside it. `talamctl clusters` and **`GET /v1/clusters`** show each cluster's agent: connected, or stale since when, agent version, checks, and the last refused report.
+- `make deploy` creates the Telltale credentials for the local kind cluster once (`scripts/telltale-credentials.sh`) and keeps them on later runs.
+
 ### Added
 
 - **Five analyzers for common production failures** ([catalog](api/analyzer-catalog.md)):

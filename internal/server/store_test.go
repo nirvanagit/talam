@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,23 +20,68 @@ func finding(cluster, id, resource string, t time.Time) mesh.Finding {
 	}
 }
 
+// ingest applies a findings report in which every analyzer ran, except
+// those listed in failed.
+func ingest(s *Store, cluster string, findings []mesh.Finding, failed ...string) []api.Incident {
+	news, _ := s.IngestFindings(cluster, "", findings, func(id string) bool { return !slices.Contains(failed, id) })
+	return news
+}
+
+// Only an analyzer that ran can resolve its incidents (ADR-0010): one that
+// was skipped, errored or isn't in the report didn't look.
+func TestIngestResolvesOnlyForAnalyzersThatRan(t *testing.T) {
+	s, _ := NewStore("")
+	ingest(s, "c1", []mesh.Finding{finding("c1", "a", "x", time.Now()), finding("c1", "b", "y", time.Now())})
+	ran := map[string]bool{"a": false, "b": true}
+	s.IngestFindings("c1", "", nil, func(id string) bool { return ran[id] })
+	for _, inc := range s.ListIncidents("c1") {
+		want := api.IncidentOpen
+		if inc.Findings[0].AnalyzerID == "b" {
+			want = api.IncidentResolved
+		}
+		if inc.State != want {
+			t.Errorf("incident from %s is %s, want %s", inc.Findings[0].AnalyzerID, inc.State, want)
+		}
+	}
+}
+
+// Versions are content hashes: a report identical to the last one applied
+// for the cluster changes nothing and isn't applied again.
+func TestIngestSkipsTheVersionAlreadyApplied(t *testing.T) {
+	s, _ := NewStore("")
+	all := func(string) bool { return true }
+	f := []mesh.Finding{finding("c1", "a", "x", time.Now())}
+	if news, applied := s.IngestFindings("c1", "v1", f, all); !applied || len(news) != 1 {
+		t.Fatalf("first report: applied=%v new=%d", applied, len(news))
+	}
+	if _, applied := s.IngestFindings("c1", "v1", f, all); applied {
+		t.Fatal("the same version was applied twice")
+	}
+	if got := s.ListIncidents("c1")[0].Findings; len(got) != 1 {
+		t.Fatalf("finding history grew to %d on an unchanged report", len(got))
+	}
+	if _, applied := s.IngestFindings("c2", "v1", f, all); !applied {
+		t.Fatal("versions are per cluster")
+	}
+}
+
 func TestIngestCreatesOneIncidentPerFingerprint(t *testing.T) {
 	s, err := NewStore("")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t0 := time.Now()
-	news := s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{
+	news := ingest(s, "c1", []mesh.Finding{
 		finding("c1", "a", "x", t0),
-	}})
+	})
 	if len(news) != 1 {
 		t.Fatalf("expected 1 new incident, got %d", len(news))
 	}
 
 	// Same fingerprint reported again on the next tick: no new incident.
-	news = s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{
+	news = ingest(s, "c1", []mesh.Finding{
 		finding("c1", "a", "x", t0.Add(time.Minute)),
-	}})
+	})
 	if len(news) != 0 {
 		t.Fatalf("expected 0 new incidents on repeat, got %d", len(news))
 	}
@@ -50,10 +96,10 @@ func TestIngestResolvesIncidentWhenFindingClears(t *testing.T) {
 		t.Fatal(err)
 	}
 	t0 := time.Now()
-	s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{finding("c1", "a", "x", t0)}})
+	ingest(s, "c1", []mesh.Finding{finding("c1", "a", "x", t0)})
 
 	// Next scan reports nothing for c1: the incident should resolve.
-	s.Ingest(api.ReportRequest{Cluster: "c1", Findings: nil})
+	ingest(s, "c1", nil)
 
 	incidents := s.ListIncidents("")
 	if len(incidents) != 1 || incidents[0].State != api.IncidentResolved {
@@ -67,10 +113,10 @@ func TestIngestReopensResolvedIncident(t *testing.T) {
 		t.Fatal(err)
 	}
 	t0 := time.Now()
-	s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{finding("c1", "a", "x", t0)}})
-	s.Ingest(api.ReportRequest{Cluster: "c1", Findings: nil}) // resolves
+	ingest(s, "c1", []mesh.Finding{finding("c1", "a", "x", t0)})
+	ingest(s, "c1", nil) // resolves
 
-	news := s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{finding("c1", "a", "x", t0.Add(time.Hour))}})
+	news := ingest(s, "c1", []mesh.Finding{finding("c1", "a", "x", t0.Add(time.Hour))})
 	if len(news) != 1 {
 		t.Fatalf("reopening a resolved incident should be treated as new for LLM purposes, got %d", len(news))
 	}
@@ -86,9 +132,9 @@ func TestIngestKeepsClustersIndependent(t *testing.T) {
 		t.Fatal(err)
 	}
 	t0 := time.Now()
-	s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{finding("c1", "a", "x", t0)}})
+	ingest(s, "c1", []mesh.Finding{finding("c1", "a", "x", t0)})
 	// c2 reporting empty must not resolve c1's incident.
-	s.Ingest(api.ReportRequest{Cluster: "c2", Findings: nil})
+	ingest(s, "c2", nil)
 
 	incidents := s.ListIncidents("")
 	if incidents[0].State != api.IncidentOpen {
@@ -171,7 +217,7 @@ func TestIngestTruncatesFindingHistory(t *testing.T) {
 	}
 	t0 := time.Now()
 	for i := 0; i < maxFindingsPerIncident+5; i++ {
-		s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{finding("c1", "a", "x", t0.Add(time.Duration(i)*time.Minute))}})
+		ingest(s, "c1", []mesh.Finding{finding("c1", "a", "x", t0.Add(time.Duration(i)*time.Minute))})
 	}
 	incidents := s.ListIncidents("")
 	if len(incidents) != 1 {
@@ -195,7 +241,7 @@ func TestStoreReloadsFromDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s1.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{finding("c1", "a", "x", time.Now())}})
+	ingest(s1, "c1", []mesh.Finding{finding("c1", "a", "x", time.Now())})
 	s1.AddProposal(&api.RemediationProposal{IncidentID: "inc-1"})
 
 	s2, err := NewStore(path)
@@ -245,8 +291,8 @@ func TestListIncidentsFiltersByCluster(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{finding("c1", "a", "x", time.Now())}})
-	s.Ingest(api.ReportRequest{Cluster: "c2", Findings: []mesh.Finding{finding("c2", "a", "y", time.Now())}})
+	ingest(s, "c1", []mesh.Finding{finding("c1", "a", "x", time.Now())})
+	ingest(s, "c2", []mesh.Finding{finding("c2", "a", "y", time.Now())})
 
 	c1 := s.ListIncidents("c1")
 	if len(c1) != 1 || c1[0].Findings[0].Cluster != "c1" {
@@ -315,13 +361,13 @@ func TestIngestDoesNotResolveIncidentsOfFailedAnalyzers(t *testing.T) {
 		t.Fatal(err)
 	}
 	t0 := time.Now()
-	s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{
+	ingest(s, "c1", []mesh.Finding{
 		finding("c1", "a", "x", t0),
 		finding("c1", "b", "y", t0),
-	}})
+	})
 	// Analyzer "a" errored this scan, so its finding is absent; "b" ran and
 	// its finding really cleared.
-	s.Ingest(api.ReportRequest{Cluster: "c1", FailedAnalyzers: []string{"a"}})
+	ingest(s, "c1", nil, "a")
 	states := map[string]api.IncidentState{}
 	for _, inc := range s.ListIncidents("") {
 		states[inc.Findings[0].AnalyzerID] = inc.State
@@ -339,7 +385,7 @@ func TestIncidentCompleteRequiresAtLeastOneProposal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{finding("c1", "a", "x", time.Now())}})
+	ingest(s, "c1", []mesh.Finding{finding("c1", "a", "x", time.Now())})
 	incidents := s.ListIncidents("")
 	if incidents[0].Complete {
 		t.Fatal("an incident with zero proposals must never be Complete")
@@ -351,7 +397,7 @@ func TestIncidentCompleteFalseWhilePending(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	news := s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{finding("c1", "a", "x", time.Now())}})
+	news := ingest(s, "c1", []mesh.Finding{finding("c1", "a", "x", time.Now())})
 	s.AddProposal(&api.RemediationProposal{IncidentID: news[0].ID})
 	inc, _ := s.GetIncident(news[0].ID)
 	if inc.Complete {
@@ -364,7 +410,7 @@ func TestIncidentCompleteFalseWhenRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	news := s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{finding("c1", "a", "x", time.Now())}})
+	news := ingest(s, "c1", []mesh.Finding{finding("c1", "a", "x", time.Now())})
 	s.AddProposal(&api.RemediationProposal{IncidentID: news[0].ID})
 	var propID string
 	for id := range s.Proposals {
@@ -384,7 +430,7 @@ func TestIncidentCompleteTrueOnceAllPerformed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	news := s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{finding("c1", "a", "x", time.Now())}})
+	news := ingest(s, "c1", []mesh.Finding{finding("c1", "a", "x", time.Now())})
 	s.AddProposal(&api.RemediationProposal{IncidentID: news[0].ID})
 	var propID string
 	for id := range s.Proposals {

@@ -1,7 +1,7 @@
 # ADR-0010: Telltale — agent and server talk over one agent-initiated gRPC connection; incident state lives only on the server
 
-**Status:** Proposed. Not implemented; one open question below.
-**Would supersede, once implemented:** [ADR-0008](0008-kubernetes-native-fleet-transport.md) in full; the incident CRDs from [ADR-0005](0005-crd-native-incidents-and-resolutions.md); the REST agent↔server transport from [ADR-0001](0001-server-agent-operator-split.md); the evidence-gathering mechanism in [ADR-0009](0009-agent-side-evidence-gathering-and-fleet-correlation.md) and the placement in [ADR-0006](0006-mcp-evidence-enrichment.md); the `MeshResolution` hand-off in [ADR-0007](0007-agent-never-applies-remediation.md). Until Phase 1 lands, the ADR-0007 code is the v0.1 mechanism and stays in use.
+**Status:** Accepted, with the amendments [below](#amendments-made-while-implementing). The open question is resolved [below](#open-question-who-chooses-the-servers-tool-calls). Being implemented in three pull requests (see [Implementation phases](#implementation-phases)). The first one, now landed, delivers the transport: the proto, TLS and per-cluster tokens with rotation and revocation, the `Report` RPC with every report rule, and ADR-0011's policy and compliance messages over the stream. It also removes the REST endpoints agents used.
+**Supersedes, as each phase lands:** [ADR-0008](0008-kubernetes-native-fleet-transport.md) in full; the incident CRDs from [ADR-0005](0005-crd-native-incidents-and-resolutions.md); the REST agent↔server transport from [ADR-0001](0001-server-agent-operator-split.md); the evidence-gathering mechanism in [ADR-0009](0009-agent-side-evidence-gathering-and-fleet-correlation.md) and the placement in [ADR-0006](0006-mcp-evidence-enrichment.md); the `MeshResolution` hand-off in [ADR-0007](0007-agent-never-applies-remediation.md). Until Phase 1 lands, the ADR-0007 code is the v0.1 mechanism and stays in use.
 **Extended by:** [ADR-0011](0011-mesh-policies-and-compliance.md), which adds a server-to-agent `PolicySet` message and an agent-to-server `ComplianceReport` to the `Report` stream.
 **Unchanged:** the agent/server/operator split and its trust direction (ADR-0001), deterministic detection (ADR-0002), and talam never applying a fix itself (ADR-0007).
 **Related:** affects [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`../components/operator/README.md`](../components/operator/README.md), [`../components/mesh-mcp/README.md`](../components/mesh-mcp/README.md), [`../api/crds.md`](../api/crds.md), [`../concepts/security-model.md`](../concepts/security-model.md)
@@ -89,7 +89,7 @@ message FindingsReport {
 
 message AnalyzerStatus {
   string id = 1;
-  enum State { RAN = 0; SKIPPED = 1; ERROR = 2; }
+  enum State { STATE_UNSPECIFIED = 0; STATE_RAN = 1; STATE_SKIPPED = 2; STATE_ERROR = 3; }  // amended, see A2
   State state = 2;
   string message = 3;
 }
@@ -100,6 +100,8 @@ message McpFrame { bytes jsonrpc = 1; } // one MCP JSON-RPC message, verbatim
 ```
 
 A server refuses an incompatible agent with gRPC `FAILED_PRECONDITION` and a reason, so either side can roll forward without upgrading in lockstep.
+
+The sketch above is the design. The canonical definition is [`api/telltale/v1/telltale.proto`](../../api/telltale/v1/telltale.proto), which includes the amendments below and ADR-0011's messages.
 
 ### Report rules
 
@@ -160,7 +162,17 @@ The patch's leading `test` op on the target's `resourceVersion` (in v0.1 already
 - **Code only** (ADR-0006 today): a fixed table maps each analyzer to the evidence to fetch. Predictable and cheap, but the LLM can't follow up.
 - **Code first, then LLM follow-ups within a cap:** the table fetches the first evidence bundle, then the LLM may make a capped number of further tool calls. More useful, but it reverses ADR-0006's "never agentic" rule.
 
-Recommendation: the second option, but only once the data-exposure rules above are in place, since with LLM-chosen calls they become the whole safety argument. To be settled before Phase 2.
+**Resolution: code first, then LLM follow-ups within a cap. Each cluster opts in, and the agent enforces the limits.**
+
+1. **Code always chooses the first bundle.** The ADR-0006 table runs for every incident, whatever happens next. Every incident costs at least that, and the explanation never depends on the LLM choosing to look.
+2. **The LLM may make follow-up calls**, at most 3 per incident and 30 seconds in total. The server enforces this cap. Each call and its arguments are recorded in the incident's investigation trace ([ADR-0012](0012-fleet-console-and-investigation-trace.md)) before it is sent, so a reviewer sees what the LLM asked, not only what it concluded.
+3. **The server routes a follow-up only to the cluster that raised the incident**, and only for the namespaces of the incident's resource and its related resources. A prompt-injected LLM working on cluster A can't query cluster B, or namespaces that have nothing to do with the incident.
+4. **The agent is the safety boundary.** It enforces the Tools limits and the data-exposure rules (redacted views, namespace scope, allowlisted proxied tools, its own audit log) whether code or the LLM chose the call. It doesn't trust the server to have applied any of them. So the worst a misbehaving or compromised server can do is bounded by what the cluster's own configuration allows.
+5. **Follow-ups are off unless the cluster turns them on**, with `TalamAgent.spec.tools.llmFollowUps: true`. The cluster's owner decides how far the server may look, which keeps the trust direction of this ADR: the cluster decides what leaves it. A cluster that doesn't opt in gets code-only evidence, exactly as with ADR-0006.
+
+Why not code only? The incidents talam is meant for cross resource boundaries (a DestinationRule subset, the Deployment that should carry its labels, the Sidecar that hides the host). A fixed table either fetches all of that for every incident, which is expensive and exposes more data, or misses the resource that holds the cause. A small capped number of directed follow-ups exposes less data than a table that fetches everything just in case.
+
+Why is this safe enough to reverse ADR-0006's "never agentic" rule? ADR-0006's reason was that the LLM's choices weren't bounded. Here they are, by limits the LLM can't negotiate: a call count, a deadline, one cluster, a namespace scope, redacted tools, and an agent-side audit log. None of this ships before the Tools RPC and the data-exposure rules, in the third pull request.
 
 ## Consequences
 
@@ -177,7 +189,27 @@ Recommendation: the second option, but only once the data-exposure rules above a
 - A single active server replica until a later ADR adds shared state and routing.
 - A protocol of our own to version and maintain, instead of a plain POST.
 
-**Implementation phases**
-1. The proto; TLS and token auth with rotation; the `Report` RPC with ACK/NACK, analyzer status and the report rules; leader election; the claim/lease hand-off and authentication on REST writes; the `TalamAgent` rename. Remove the incident CRDs and sync loops.
-2. The `Tools` RPC: move mesh-mcp's tools into the agent with redacted views, namespace scope and the audit log; proxy allowlisted `MCPServer` tools; replace the server's direct mesh-mcp calls. Settle the open question first.
+## Amendments made while implementing
+
+Phase 1 is too large for one reviewable change, so it is split. The amendments below were made in the first pull request. Each one changes or adds to the decision above, and the reason is given.
+
+- **A1. A separate TLS-only port for Telltale (9443).** REST stays on 8443. It is plaintext until the second pull request adds TLS and authentication to it. Serving both on one port would need a TLS-or-plaintext multiplexer in front of gRPC. That would put plaintext and TLS traffic on the same socket, so "plaintext isn't accepted" couldn't be checked with a simple probe.
+- **A2. `AnalyzerStatus.State` starts at `STATE_UNSPECIFIED = 0`.** In the sketch, `RAN = 0` is proto3's default. A status whose state was never set would then read as "ran and found nothing", which is the one value that resolves incidents. The server refuses `UNSPECIFIED`, so it fails closed.
+- **A3. `Welcome.cluster`.** The server tells the agent which cluster its token identifies. Messages still never carry a cluster name. The agent logs a warning when this differs from its configured name, so a credential mix-up is visible on the agent side and not only on the server.
+- **A4. `Hello` comes first, within 10 seconds, and must offer `report.v1`.** Anything else ends the stream (`INVALID_ARGUMENT`, `DEADLINE_EXCEEDED`, `FAILED_PRECONDITION`). The server caps concurrent unfinished handshakes at 16 and answers `RESOURCE_EXHAUSTED` beyond that. This bounds the cost of a reconnect storm and of idle authenticated streams.
+- **A5. A `probe.v1` capability.** A stream that offers it gets a `Welcome` and is then closed. It isn't registered, so it doesn't supersede the agent. `talamctl telltale ping` uses it to check a credential and the TLS chain from outside the cluster.
+- **A6. Revocation ends live streams at once.** The server rereads its token directory every 10 seconds. A stream whose token is no longer valid ends with `UNAUTHENTICATED`. It doesn't wait for the maximum stream age, which remains as a backstop.
+- **A7. Malformed token entries fail closed.** A cluster entry with more than two hashes is rejected as a whole, not truncated to two. The server can't tell which two the admin meant. A hash listed under two clusters is rejected for both, because it would otherwise give one identity to two clusters. The server logs these problems with the cluster name only, never with a token or a hash.
+- **A8. A NACKed version isn't resent on a new stream either.** "Resend the latest report on every new stream" applies only to versions that weren't NACKed. The server that refused a version would refuse it again.
+- **A9. Trimming after evidence.** If removing evidence isn't enough, the agent drops the findings of the analyzer with the most findings and reports that analyzer as `ERROR`. Its incidents stay open; they aren't resolved by omission. A compliance report is never sent partially: if it is still too large after removing evidence, the agent records it as NACKed locally and logs why.
+- **A10. ACK timeout.** If a report isn't acknowledged within `Welcome.ack_timeout` (30 seconds), the agent treats the stream as broken and reconnects. Without this, a server that stopped applying reports while keeping the stream open would block every later report.
+- **A11. The server persists, per cluster, the last applied report version.** After a restart, the agent's resend of an unchanged report is acknowledged without being applied again. A restart therefore neither reopens nor duplicates anything.
+- **A12. ACKs and NACKs from the agent; ADR-0011's messages.** `AgentMessage` carries `ack = 5` and `nack = 6`, so the agent can acknowledge a `PolicySet`. `compliance = 4` and `ServerMessage.policies = 6` are as in ADR-0011. A compliance report for a set other than the current one is stored and ACKed, but changes no incident. When a new `PolicySet` arrives, the agent re-evaluates its latest snapshot and resends at once. This replaces v0.1's "202 means resend on the next scan".
+- **A13. Deferred to the second pull request:** leader election; the `TalamAgent` rename and its `Superseded` and NACK status conditions; metrics; REST authentication and the claim/lease hand-off; removing the incident CRDs and sync loops. Until then a superseded agent and a NACK are visible in the agent's log and in the server's `GET /v1/clusters` (`lastNack`, connected or stale since). The server runs as one replica (`Recreate`), as in v0.1.
+
+## Implementation phases
+1. Phase 1, in two pull requests:
+   1. *(done)* The proto and its generated code (`make proto`, checked in CI); TLS 1.3 and per-cluster tokens with rotation and revocation; the `Report` RPC with ACK/NACK, analyzer status and every report rule; `PolicySet` and `ComplianceReport` over the stream (ADR-0011); the agent's Telltale client; `talamctl telltale` for credentials; `GET /v1/clusters`. The REST endpoints agents used (`POST /v1/findings`, `GET /v1/policysets/{cluster}`, `POST /v1/compliance`) are removed.
+   2. Leader election; the claim/lease hand-off and authentication on REST writes (and TLS on REST); the `TalamAgent` rename with its status conditions; metrics. Remove the incident CRDs and sync loops.
+2. The `Tools` RPC (third pull request): move mesh-mcp's tools into the agent with redacted views, namespace scope and the audit log; proxy allowlisted `MCPServer` tools; replace the server's direct mesh-mcp calls; capped LLM follow-ups as resolved above.
 3. Maybe later: the server pushing agent configuration down the `Report` stream. Until then, `TalamAgent` stays the only source of agent config.

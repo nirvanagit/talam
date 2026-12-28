@@ -3,3 +3,4 @@
 *.local
 talam-server-store.json*
 /dist/
+/.telltale/

@@ -1,6 +1,6 @@
 # ADR-0011: Mesh policies are declared on the server, checked by agents, and reported as compliance
 
-**Status:** Accepted. Phase 1 implemented over the v0.1 REST transport; the Telltale messages below are specified and land with [ADR-0010](0010-telltale-agent-server-protocol.md).
+**Status:** Accepted. Phase 1 implemented. Phase 2's transport implemented: policy sets and compliance reports travel over Telltale ([ADR-0010](0010-telltale-agent-server-protocol.md)), and the REST endpoints agents used are removed.
 **Extends:** [ADR-0010](0010-telltale-agent-server-protocol.md) with a server-to-agent message (the first configuration the server pushes) and an agent-to-server report.
 **Unchanged:** detection is deterministic ([ADR-0002](0002-deterministic-analyzers-then-llm.md)); talam never changes a cluster ([ADR-0007](0007-agent-never-applies-remediation.md)).
 **Related:** reads [`../concepts/analyzer-interface.md`](../concepts/analyzer-interface.md); affects [`../concepts/policy-and-compliance.md`](../concepts/policy-and-compliance.md), [`../api/policy-catalog.md`](../api/policy-catalog.md), [`../api/crds.md`](../api/crds.md), [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md)
@@ -97,29 +97,23 @@ A `ComplianceReport` holds every result for the cluster plus a summary per polic
 
 The agent sends a report when its version changes, and every 5 minutes regardless, so a server that lost state catches up.
 
-If the agent can't fetch its policy set, it keeps evaluating the last set it received, so posture is still checked during an outage. An agent that has never received a set reports nothing: it doesn't claim compliance with policies it hasn't seen.
+If the agent loses its connection to the server, it keeps evaluating the last set it received, so posture is still checked during an outage. An agent that has never received a set reports nothing: it doesn't claim compliance with policies it hasn't seen.
 
 ### Only an evaluation that looked can close an incident
 
 A clean result closes a policy incident, so every way of producing a result without looking is closed off:
 
-- **The server doesn't know its policies yet.** Until talam-server has read `TalamPolicy` objects once, it answers `GET /v1/policysets/{cluster}` with 503, never an empty set. Otherwise every server restart would hand agents an empty set, their empty reports would close every policy incident, and the next scan would reopen them all and run the LLM again. A missing CRD counts as read: there can't be any policies. A list error before the first successful read (for example, the server's RBAC not yet applied) leaves it unloaded and visible in `GET /v1/policies` and the console.
+- **The server doesn't know its policies yet.** Until talam-server has read `TalamPolicy` objects once, it sends no policy set at all, never an empty one. Otherwise every server restart would hand agents an empty set, their empty reports would close every policy incident, and the next scan would reopen them all and run the LLM again. A missing CRD counts as read: there can't be any policies. A list error before the first successful read (for example, the server's RBAC not yet applied) leaves it unloaded and visible in `GET /v1/policies` and the console.
 - **The report evaluated a different set.** Incidents are opened and resolved only from a report whose `policySetVersion` is the set the server holds now. Any other report is stored and shown as stale, but changes no incident: it may not have evaluated a policy the server would resolve, or may have seen different exemptions.
 - **The agent couldn't read an input.** Namespaces, PeerAuthentications and AuthorizationPolicies are listed only for policies. If listing one fails, the scan continues for the analyzers, and every check that needs the missing resource reports `Error` (each check declares what it reads). Without namespaces nothing can be scoped, so every policy errors.
 
-The server answers `200` to a report it acted on and `202` to one it only stored (policies not loaded, or a different set). The agent treats `202` like a failed send and resends on its next scan, so incidents catch up within one scan of the server being ready instead of after the 5-minute keepalive.
+The server ACKs a report it only stored (policies not loaded, or a different set) just as it ACKs one it acted on: the report was received and is shown. Incidents catch up because the agent re-evaluates and resends as soon as it receives a new set. A set is pushed once the policies are loaded and whenever they change, so incidents follow within one round trip, without waiting for the next scan or the 5-minute keepalive.
 
 ### Transport
 
-**Now (v0.1 REST, implemented):**
+**v0.1 (removed):** the agent fetched its set with `GET /v1/policysets/{cluster}` and sent `POST /v1/compliance`, both unauthenticated.
 
-- The agent fetches its policies before each evaluation with `GET /v1/policysets/{cluster}`.
-- It sends `POST /v1/compliance` with the report.
-- Admins read `GET /v1/policies` (including any `TalamPolicy` rejected as invalid, with the reason) and `GET /v1/compliance`.
-
-These endpoints are as unauthenticated as the rest of v0.1. That is acceptable only because v0.1 isn't deployed beyond a trusted network, and ADR-0010 Phase 1 fixes it.
-
-**With Telltale (ADR-0010):** the server pushes the policy set down the `Report` stream, xDS-style, and the agent sends compliance up it:
+**Now, over Telltale (ADR-0010, implemented):** the server pushes the policy set down the `Report` stream, xDS-style, and the agent sends compliance up it. Admins still read `GET /v1/policies` (including any `TalamPolicy` rejected as invalid, with the reason) and `GET /v1/compliance` over REST; authentication of those reads arrives with REST authentication (ADR-0010's second pull request).
 
 ```proto
 message ServerMessage {
@@ -157,9 +151,9 @@ The rules mirror ADR-0010's report rules in the other direction. The agent ACKs 
 - New checks require an agent release; there is no user-defined rule language until the CEL ADR.
 - Results describe configuration, not traffic. A STRICT policy that a proxy hasn't received yet reads as compliant. The `sidecar.xds-drift` analyzer covers that gap, but a policy result alone doesn't.
 - Large clusters produce large reports. Compliant pods are therefore counted on their namespace's result rather than listed one by one, and the 4 MiB report cap from ADR-0010 applies.
-- Until Telltale, anyone who can reach the server can read the fleet's compliance posture and post a fake report.
+- Until REST authentication lands, anyone who can reach the server's REST port can read the fleet's compliance posture. Reports can no longer be forged: they arrive only over an authenticated Telltale stream, and the cluster is taken from its token.
 
 **Implementation phases**
 1. *(done)* `TalamPolicy` CRD; `pkg/policy` types and the `Check` interface; the agent's policy engine with three Istio checks; the REST endpoints; policy incidents; the console's Compliance view ([ADR-0012](0012-fleet-console-and-investigation-trace.md)).
-2. With ADR-0010 Phase 1: `PolicySet` and `ComplianceReport` over the stream; label-based cluster selection from the server's cluster registry; authenticated access to compliance data.
+2. With ADR-0010 Phase 1: *(done)* `PolicySet` and `ComplianceReport` over the stream. Still to come: label-based cluster selection from the server's cluster registry; authenticated access to compliance data.
 3. Later: more checks (egress `REGISTRY_ONLY`, minimum proxy version, gateway TLS settings, no allow-all AuthorizationPolicy); compliance history and export; the CEL check.
