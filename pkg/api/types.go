@@ -147,7 +147,8 @@ type ClaimRequest struct {
 type OutcomeRequest struct {
 	Success bool   `json:"success"`
 	Detail  string `json:"detail,omitempty"`
-	// ClaimID, if set, must be the current claim's.
+	// ClaimID, if set, must be the current claim's, or for a correction the
+	// one the outcome was reported with.
 	ClaimID string `json:"claimId,omitempty"`
 }
 

@@ -32,7 +32,7 @@ Every step is recorded in the incident's [trace](investigation-trace.md). Reject
 The system needs its own API token with the `applier` role, limited to the clusters it manages ([install](../install.md#people-and-automation)). It then works in three steps:
 
 1. **List** approved fixes: `GET /v1/proposals?state=Approved` (add `&cluster=<name>` for one cluster).
-2. **Claim** one before touching the cluster: `POST /v1/proposals/{id}/claim`, with an optional `{"leaseSeconds": 900}`. The default is 15 minutes and the maximum an hour. Only one worker can hold a claim; everyone else gets `409`. The answer has a `claimId`. To extend the lease, claim again with it. You can also choose the ID yourself, such as a pipeline run's, and then repeat a request whose answer was lost.
+2. **Claim** one before touching the cluster: `POST /v1/proposals/{id}/claim`, with an optional `{"leaseSeconds": 900}`. The default is 15 minutes and the maximum an hour. Only one worker can hold a claim; everyone else gets `409`. The answer has a `claimId`. To extend the lease, claim again with it. Choose the ID yourself if you can, such as a pipeline run's: then you can repeat a request whose answer was lost. Repeating one without an ID gets `409` until the lease ends, because the server can't tell you from another worker with your token.
 3. **Report** the outcome: `POST /v1/proposals/{id}/outcome` with `{"success": true, "detail": "..."}`. Only the principal that holds the claim can. Send `claimId` too if several workers share its token: then only the worker with the claim can.
 
 ```bash
@@ -46,12 +46,12 @@ If the lease expires first, the proposal goes back to `Approved` for anyone to c
 
 Special cases:
 
-- **Retries are safe.** After a lost response, the same reporter can send the outcome again. Nobody else can replace it.
+- **Retries are safe.** After a lost response, the same reporter can send the outcome again. Nobody else can replace it, and neither can another worker with the same token if both send their `claimId`.
 - **An outcome without a claim** is accepted for an approved proposal, for a person who applies the patch by hand.
 - **An outcome for a proposal nobody approved** is recorded and marked `unapprovedApply`. The change already happened; refusing the report would only hide it.
 - **An outcome that is refused** because someone else holds the proposal now is still recorded in the trace: the cluster may have been changed. If your claim expired and you applied the fix anyway, report it.
 - **`approve` and `success` are required.** A request without them gets `400`; leaving one out never means "no".
-- **`503`** means the server couldn't save the change. Don't act on that claim; send the request again.
+- **`503`** means the server couldn't save the change. Don't act on that claim; send the request again, with the same `claimId`.
 
 A reported outcome doesn't resolve the incident. The incident resolves when the agent's next scan no longer finds the problem.
 

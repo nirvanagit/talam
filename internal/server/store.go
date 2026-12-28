@@ -558,7 +558,8 @@ func (s *Store) expireClaimsLocked() {
 //     prevented, only recorded. Kept as UnapprovedApply, the most
 //     audit-relevant event there is.
 //   - Applied or Failed: whoever reported it may replace it, e.g. a failed
-//     apply that a retry then fixed.
+//     apply that a retry then fixed. A claim ID, if sent, must match here
+//     too: another worker with the same token isn't the one who reported.
 //
 // Repeating the outcome a proposal already has succeeds without change, so
 // a caller can safely retry a report whose response it never saw.
@@ -582,7 +583,7 @@ func (s *Store) RecordOutcome(id, by string, o api.OutcomeRequest) error {
 			return err
 		}
 	case api.ProposalApplied, api.ProposalFailed:
-		if p.AppliedBy != by {
+		if p.AppliedBy != by || (o.ClaimID != "" && o.ClaimID != p.ClaimID) {
 			err := fmt.Errorf("%s already reported an outcome for proposal %q", firstNonEmpty(p.AppliedBy, "another caller"), id)
 			s.refusedOutcomeLocked(p, by, wantState, o.Detail, err)
 			return err
@@ -593,10 +594,13 @@ func (s *Store) RecordOutcome(id, by string, o api.OutcomeRequest) error {
 	case api.ProposalPending, api.ProposalRejected:
 		p.UnapprovedApply = true
 	}
+	if p.State != api.ProposalInProgress && o.ClaimID != "" {
+		p.ClaimID = o.ClaimID // reported after its claim expired
+	}
 	p.AppliedBy = by
 	p.Outcome = o.Detail
 	p.State = wantState
-	p.ClaimedBy, p.ClaimID, p.ClaimExpires = "", "", nil
+	p.ClaimedBy, p.ClaimExpires = "", nil // ClaimID stays: only that worker may correct this
 	summary := fmt.Sprintf("outcome reported for proposal %s: %s", p.ID, wantState)
 	if p.UnapprovedApply {
 		summary += " (never approved)"
