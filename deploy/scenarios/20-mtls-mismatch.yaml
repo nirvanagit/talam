@@ -1,0 +1,42 @@
+# Scenario: payments turned on STRICT mTLS, but an old DestinationRule in
+# shop still says "tls: DISABLE" for it. Real symptom: shop -> payments
+# requests are reset (503 "upstream connect error ... reset before headers").
+# Expect: istio.peerauth.mtls-mismatch on DestinationRule shop/payments-legacy.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: payments
+  labels: { istio-injection: enabled }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: payments, namespace: payments }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: payments } }
+  template:
+    metadata: { labels: { app: payments } }
+    spec:
+      containers:
+        - { name: payments, image: docker.io/kong/httpbin:0.1.0, ports: [{ containerPort: 80 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: payments, namespace: payments }
+spec:
+  selector: { app: payments }
+  ports: [{ name: http, port: 8000, targetPort: 80 }]
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata: { name: strict, namespace: payments }
+spec:
+  mtls: { mode: STRICT }
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: { name: payments-legacy, namespace: shop }
+spec:
+  host: payments.payments.svc.cluster.local
+  trafficPolicy:
+    tls: { mode: DISABLE }

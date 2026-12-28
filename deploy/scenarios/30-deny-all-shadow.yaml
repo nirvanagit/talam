@@ -1,0 +1,45 @@
+# Scenario: someone meant to deny only /admin on ledger, but left the DENY
+# rule empty. Real symptom: every request to ledger gets 403
+# "RBAC: access denied", although allow-shop permits shop's client.
+# Expect: istio.authz.deny-all-shadow on AuthorizationPolicy ledger/deny-admin.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ledger
+  labels: { istio-injection: enabled }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: ledger, namespace: ledger }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: ledger } }
+  template:
+    metadata: { labels: { app: ledger } }
+    spec:
+      containers:
+        - { name: ledger, image: docker.io/kong/httpbin:0.1.0, ports: [{ containerPort: 80 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: ledger, namespace: ledger }
+spec:
+  selector: { app: ledger }
+  ports: [{ name: http, port: 8000, targetPort: 80 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: allow-shop, namespace: ledger }
+spec:
+  selector: { matchLabels: { app: ledger } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { namespaces: [shop] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: deny-admin, namespace: ledger }
+spec:
+  action: DENY
+  rules:
+    - {}

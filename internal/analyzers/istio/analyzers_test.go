@@ -23,8 +23,8 @@ func fixture() *mesh.MeshSnapshot {
 				{Namespace: "demo", Name: "httpbin", Selector: map[string]string{"app": "httpbin"}},
 			},
 			Pods: []mesh.Pod{
-				{Namespace: "demo", Name: "httpbin-v1", Labels: map[string]string{"app": "httpbin", "version": "v1"}, Ready: true},
-				{Namespace: "istio-system", Name: "ingress", Labels: map[string]string{"istio": "ingressgateway"}, Ready: true},
+				{Namespace: "demo", Name: "httpbin-v1", Labels: map[string]string{"app": "httpbin", "version": "v1"}, Ready: true, Phase: "Running"},
+				{Namespace: "istio-system", Name: "ingress", Labels: map[string]string{"istio": "ingressgateway"}, Ready: true, Phase: "Running"},
 			},
 		},
 		BackendState: &istiostate.State{
@@ -94,12 +94,19 @@ func TestOrphanedSubsetHonorsFQDNHost(t *testing.T) {
 	}
 }
 
-func TestOrphanedSubsetIgnoresNotReadyPods(t *testing.T) {
+// A pod that matches but isn't ready yet is a rollout in progress, not a
+// misconfigured subset: flagging it opened (and then resolved) an incident
+// on every deploy in the scenario lab.
+func TestOrphanedSubsetIgnoresStartingPods(t *testing.T) {
 	snap := fixture()
 	snap.Core.Pods[0].Ready = false
-	findings := run(t, OrphanedSubset{}, snap)
-	if len(findings) != 1 {
-		t.Fatalf("subset backed only by a not-ready pod should be flagged, got %+v", findings)
+	snap.Core.Pods[0].Phase = "Pending"
+	if findings := run(t, OrphanedSubset{}, snap); len(findings) != 0 {
+		t.Fatalf("a starting pod still matches the subset, got %+v", findings)
+	}
+	snap.Core.Pods[0].Phase = "Succeeded"
+	if findings := run(t, OrphanedSubset{}, snap); len(findings) != 1 {
+		t.Fatalf("only a finished pod matches: the subset is orphaned, got %+v", findings)
 	}
 }
 

@@ -7,8 +7,10 @@ import (
 )
 
 // OrphanedSubset detects DestinationRule subsets whose label selector matches
-// zero ready pods backing the rule's host. Traffic routed to such a subset
-// gets "no healthy upstream" while every pod involved looks healthy.
+// no live pod backing the rule's host (typically a version label that no
+// deployment carries). Traffic routed to such a subset gets "no healthy
+// upstream" while every pod involved looks healthy. Pods that match but
+// aren't ready yet (a rollout in progress) don't count as orphaned.
 type OrphanedSubset struct{}
 
 func (OrphanedSubset) ID() string                { return "istio.destinationrule.orphaned-subset" }
@@ -38,7 +40,7 @@ func (a OrphanedSubset) Analyze(ctx context.Context, snap *mesh.MeshSnapshot) ([
 			if svc != nil {
 				selector = merged(svc.Selector, subset.Labels)
 			}
-			if n := readyPodsMatching(&snap.Core, svcNS, selector); n == 0 {
+			if n := livePodsMatching(&snap.Core, svcNS, selector); n == 0 {
 				related := []mesh.ResourceRef{{Kind: "Service", Namespace: svcNS, Name: svcName}}
 				findings = append(findings, mesh.Finding{
 					AnalyzerID:  a.ID(),

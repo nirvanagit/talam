@@ -84,12 +84,16 @@ func labelsMatch(selector, labels map[string]string) bool {
 	return true
 }
 
-// readyPodsMatching counts ready pods in a namespace matching a selector.
-// namespace "" means all namespaces (Gateway selectors are cluster-wide).
-func readyPodsMatching(core *mesh.CoreState, namespace string, selector map[string]string) int {
+// livePodsMatching counts pods in a namespace matching a selector that are
+// Running or Pending, ready or not. Analyzers
+// that report configuration errors use it, so a pod that is merely starting
+// during a rollout doesn't make a correct selector look orphaned; readiness
+// problems are Kubernetes' to report. namespace "" means all namespaces
+// (Gateway selectors are cluster-wide).
+func livePodsMatching(core *mesh.CoreState, namespace string, selector map[string]string) int {
 	n := 0
 	for _, p := range core.Pods {
-		if !p.Ready {
+		if p.Phase != "Running" && p.Phase != "Pending" {
 			continue
 		}
 		if namespace != "" && p.Namespace != namespace {
@@ -118,6 +122,11 @@ func merged(base, overlay map[string]string) map[string]string {
 func All() []mesh.Analyzer {
 	return []mesh.Analyzer{
 		OrphanedSubset{},
+		MissingSubset{},
+		HostConflict{},
+		MTLSMismatch{},
+		DenyAllShadow{},
+		InjectionSkew{},
 		DanglingHost{},
 		UnboundGateway{},
 	}

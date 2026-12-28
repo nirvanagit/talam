@@ -66,6 +66,7 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		selector, _, _ := unstructured.NestedStringMap(u.Object, "spec", "selector")
 		snap.Core.Services = append(snap.Core.Services, mesh.Service{
 			Namespace: u.GetNamespace(), Name: u.GetName(), Selector: selector,
+			Ports: servicePorts(u),
 		})
 	}); err != nil {
 		return nil, err
@@ -75,8 +76,10 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		snap.Core.Pods = append(snap.Core.Pods, mesh.Pod{
 			Namespace: u.GetNamespace(), Name: u.GetName(),
 			Labels: u.GetLabels(), Ready: podReady(u),
-			Phase:      podPhase(u),
-			Containers: containerNames(u),
+			Phase:            podPhase(u),
+			Containers:       containerNames(u),
+			InjectAnnotation: u.GetAnnotations()["sidecar.istio.io/inject"],
+			HostNetwork:      hostNetwork(u),
 		})
 	}); err != nil {
 		return nil, err
@@ -93,7 +96,25 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 			}
 			name, _, _ := unstructured.NestedString(sm, "name")
 			labels, _, _ := unstructured.NestedStringMap(sm, "labels")
-			dr.Subsets = append(dr.Subsets, istiostate.Subset{Name: name, Labels: labels})
+			tls, _, _ := unstructured.NestedString(sm, "trafficPolicy", "tls", "mode")
+			dr.Subsets = append(dr.Subsets, istiostate.Subset{Name: name, Labels: labels, TLSMode: tls})
+		}
+		dr.TLSMode, _, _ = unstructured.NestedString(u.Object, "spec", "trafficPolicy", "tls", "mode")
+		ports, _, _ := unstructured.NestedSlice(u.Object, "spec", "trafficPolicy", "portLevelSettings")
+		for _, p := range ports {
+			pm, ok := p.(map[string]any)
+			if !ok {
+				continue
+			}
+			number, found, _ := unstructured.NestedFieldNoCopy(pm, "port", "number")
+			mode, _, _ := unstructured.NestedString(pm, "tls", "mode")
+			if !found || mode == "" {
+				continue
+			}
+			if dr.PortTLSModes == nil {
+				dr.PortTLSModes = map[string]string{}
+			}
+			dr.PortTLSModes[fmt.Sprint(number)] = mode
 		}
 		st.DestinationRules = append(st.DestinationRules, dr)
 	}); err != nil {
@@ -101,9 +122,13 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 	}
 
 	if err := c.each(ctx, gvrVirtualServices, func(u *unstructured.Unstructured) {
-		vs := istiostate.VirtualService{Namespace: u.GetNamespace(), Name: u.GetName(), ResourceVersion: u.GetResourceVersion()}
+		vs := istiostate.VirtualService{
+			Namespace: u.GetNamespace(), Name: u.GetName(), ResourceVersion: u.GetResourceVersion(),
+			CreatedAt: u.GetCreationTimestamp().UTC().Format(time.RFC3339),
+		}
 		vs.Hosts, _, _ = unstructured.NestedStringSlice(u.Object, "spec", "hosts")
 		vs.Gateways, _, _ = unstructured.NestedStringSlice(u.Object, "spec", "gateways")
+		vs.ExportTo, _, _ = unstructured.NestedStringSlice(u.Object, "spec", "exportTo")
 		for _, proto := range []string{"http", "tcp", "tls"} {
 			routes, _, _ := unstructured.NestedSlice(u.Object, "spec", proto)
 			for _, r := range routes {
@@ -119,6 +144,10 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 					}
 					if host, _, _ := unstructured.NestedString(dm, "destination", "host"); host != "" {
 						vs.DestinationHosts = append(vs.DestinationHosts, host)
+						d := istiostate.Destination{Host: host}
+						d.Subset, _, _ = unstructured.NestedString(dm, "destination", "subset")
+						d.Port, _, _ = unstructured.NestedInt64(dm, "destination", "port", "number")
+						vs.Destinations = append(vs.Destinations, d)
 					}
 				}
 			}
@@ -179,6 +208,7 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		// namespace. Any targetRef narrows it.
 		if labels, _, _ := unstructured.NestedStringMap(u.Object, "spec", "selector", "matchLabels"); len(labels) > 0 {
 			ap.Targeted = true
+			ap.Selector = labels
 		}
 		for _, field := range []string{"targetRef", "targetRefs"} {
 			if _, found, _ := unstructured.NestedFieldNoCopy(u.Object, "spec", field); found {
@@ -188,6 +218,12 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		ap.Action, _, _ = unstructured.NestedString(u.Object, "spec", "action")
 		rules, _, _ := unstructured.NestedSlice(u.Object, "spec", "rules")
 		ap.RuleCount = len(rules)
+		for _, r := range rules {
+			rm, _ := r.(map[string]any)
+			if isEmptyList(rm["from"]) && isEmptyList(rm["to"]) && isEmptyList(rm["when"]) {
+				ap.MatchesAll = true // a rule with no conditions matches every request
+			}
+		}
 		st.AuthorizationPolicies = append(st.AuthorizationPolicies, ap)
 	})
 
@@ -216,6 +252,12 @@ func (c *Collector) optional(ctx context.Context, snap *mesh.MeshSnapshot, gvr s
 	}
 }
 
+// isEmptyList reports whether a decoded YAML field is absent or an empty list.
+func isEmptyList(v any) bool {
+	l, _ := v.([]any)
+	return len(l) == 0
+}
+
 func podPhase(u *unstructured.Unstructured) string {
 	phase, _, _ := unstructured.NestedString(u.Object, "status", "phase")
 	return phase
@@ -223,6 +265,36 @@ func podPhase(u *unstructured.Unstructured) string {
 
 // containerNames returns container and init-container names only — never
 // images, env or args, per the security model.
+func servicePorts(u *unstructured.Unstructured) []mesh.ServicePort {
+	list, _, _ := unstructured.NestedSlice(u.Object, "spec", "ports")
+	var out []mesh.ServicePort
+	for _, p := range list {
+		pm, ok := p.(map[string]any)
+		if !ok {
+			continue
+		}
+		port, _, _ := unstructured.NestedInt64(pm, "port")
+		sp := mesh.ServicePort{Port: int32(port), TargetPort: fmt.Sprint(port)}
+		switch t := pm["targetPort"].(type) {
+		case int64:
+			sp.TargetPort = fmt.Sprint(t)
+		case float64:
+			sp.TargetPort = fmt.Sprint(int64(t))
+		case string:
+			if t != "" {
+				sp.TargetPort = t
+			}
+		}
+		out = append(out, sp)
+	}
+	return out
+}
+
+func hostNetwork(u *unstructured.Unstructured) bool {
+	v, _, _ := unstructured.NestedBool(u.Object, "spec", "hostNetwork")
+	return v
+}
+
 func containerNames(u *unstructured.Unstructured) []string {
 	var names []string
 	for _, field := range []string{"initContainers", "containers"} {

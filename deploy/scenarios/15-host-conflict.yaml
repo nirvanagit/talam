@@ -1,0 +1,18 @@
+# Scenario: another team added its own VirtualService for api to inject a
+# fault for testing. Istio applies only one VirtualService per host for
+# in-mesh traffic, the older shop/api, so this one silently does nothing:
+# requests with x-chaos: true still get 200, not the 418 it configures.
+# Expect: istio.virtualservice.host-conflict on VirtualService shop/api-chaos.
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: { name: api-chaos, namespace: shop }
+spec:
+  hosts: [api.shop.svc.cluster.local]
+  http:
+    - match: [{ headers: { x-chaos: { exact: "true" } } }]
+      fault:
+        abort: { httpStatus: 418, percentage: { value: 100 } }
+      route:
+        - destination: { host: api }
+    - route:
+        - destination: { host: api }

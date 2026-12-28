@@ -12,7 +12,7 @@ KUBECTL := kubectl --context kind-$(KIND_CLUSTER)
 
 .PHONY: build build-arch release-manifests test vet lint \
 	kind-up kind-down istio-install \
-	deploy demo verify \
+	deploy demo scenarios verify \
 	up down logs-server logs-agent \
 	clean
 
@@ -97,6 +97,9 @@ demo: ## Deploy the intentionally-broken demo mesh (docs: orphaned subset + dang
 	$(KUBECTL) apply -f deploy/demo/httpbin.yaml
 	$(KUBECTL) -n demo rollout status deployment/httpbin-v1 --timeout=120s
 	$(KUBECTL) apply -f deploy/demo/broken-mesh.yaml
+
+scenarios: ## Apply the real-world misconfiguration lab (deploy/scenarios) and show each failure from a client
+	KIND_CLUSTER=$(KIND_CLUSTER) ./scripts/scenarios.sh
 
 verify: ## Poll talam-server until it reports incidents with a real LLM explanation
 	KIND_CLUSTER=$(KIND_CLUSTER) ./scripts/verify.sh

@@ -26,7 +26,7 @@ func (a UnboundGateway) Analyze(ctx context.Context, snap *mesh.MeshSnapshot) ([
 			continue
 		}
 		// Gateway selectors match workloads across all namespaces.
-		if n := readyPodsMatching(&snap.Core, "", gw.Selector); n == 0 {
+		if n := livePodsMatching(&snap.Core, "", gw.Selector); n == 0 {
 			findings = append(findings, mesh.Finding{
 				AnalyzerID: a.ID(),
 				Severity:   mesh.SeverityWarning,
