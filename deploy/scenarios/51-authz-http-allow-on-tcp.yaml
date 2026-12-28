@@ -2,7 +2,8 @@
 # names methods: [GET]. That rule can't apply to TCP, so istiod skips it on
 # the TCP port (9000, named tcp-), and with no other ALLOW rule there, shop's
 # TCP connections are refused.
-# Real symptom: http GET 200, but connections to port 9000 are reset.
+# Real symptom: http GET 200, but connections to port 9000 are closed at once
+# (curl "(52) Empty reply from server", or "(56) Connection reset by peer").
 # deny-admin is a trap: its path rule is limited to port 80, so it doesn't
 # touch TCP and isn't reported.
 # Expect: istio.authz.http-rule-on-tcp (Warning) on

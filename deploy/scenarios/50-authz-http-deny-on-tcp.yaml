@@ -3,7 +3,8 @@
 # /admin* with a path-only DENY rule. A TCP filter chain can't match paths,
 # so istiod drops them and the rule denies every TCP connection.
 # Real symptom: http /get 200, /admin 403 as intended, but every connection
-# to port 9000 is reset. `kubectl apply` printed a warning; nothing since.
+# to port 9000 is closed at once (curl "(52) Empty reply from server", or
+# "(56) Connection reset by peer"). `kubectl apply` printed a warning; nothing since.
 # Expect: istio.authz.http-rule-on-tcp (Critical) on
 # AuthorizationPolicy inventory/deny-admin.
 # Fix: limit the operation to the HTTP port (ports: ["80"]).
