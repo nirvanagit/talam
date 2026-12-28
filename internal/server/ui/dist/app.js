@@ -92,7 +92,9 @@ const traceLabels = {
   'incident.opened': 'Agent reported',
   'incident.reopened': 'Agent reported again',
   'incident.resolved': 'Agent no longer reports',
-  'mcp.call': 'MCP tool call',
+  'mcp.call': 'Tool call in the cluster',
+  'mcp.request': 'LLM asked for a tool call',
+  'llm.plan': 'LLM: look further?',
   'llm.explain': 'LLM: explain',
   'llm.propose': 'LLM: propose fix',
   'proposal.created': 'Proposal created',
@@ -110,6 +112,12 @@ function traceDetail(ev) {
         h('details', null, h('summary', null, 'arguments'), json(d.arguments)),
         h('details', null, h('summary', null, `result (${d.resultBytes || 0} bytes)`), h('pre', null, d.result || '')),
       ];
+    case 'mcp.request':
+      return [
+        d.why ? h('div', { class: 'muted' }, d.why) : null,
+        h('details', null, h('summary', null, 'arguments'), json(d.arguments)),
+      ];
+    case 'llm.plan':
     case 'llm.explain':
     case 'llm.propose':
       return [

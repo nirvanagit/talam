@@ -23,8 +23,8 @@ service Telltale {
   // opens it and sends Hello first; the server answers Welcome.
   rpc Report(stream AgentMessage) returns (stream ServerMessage);
   // Tools carries MCP traffic: the server sends requests, the agent
-  // answers. Reserved for ADR-0010 Phase 2; servers answer UNIMPLEMENTED
-  // until then.
+  // answers. The agent opens it, on the same connection as its Report
+  // stream, once Welcome has accepted "tools.v1".
   rpc Tools(stream McpFrame) returns (stream McpFrame);
 }
 
@@ -57,7 +57,9 @@ message Hello {
   // What the agent supports, e.g. "report.v1" (required), "policy.v1",
   // "check:istio.mtls.strict". "probe.v1" asks the server for a Welcome
   // and nothing else: the stream is not registered for the cluster, so a
-  // connectivity check never displaces the cluster's agent.
+  // connectivity check never displaces the cluster's agent. "tools.v1"
+  // says the agent will open a Tools stream, "tools.follow-ups.v1" that
+  // the cluster's owner lets the server's LLM choose tool calls.
   repeated string capabilities = 3;
 }
 
@@ -235,7 +237,7 @@ message PolicyResult {
   Exemption exemption = 7;
 }
 
-// --- Tools (ADR-0010 Phase 2) -----------------------------------------------
+// --- Tools ------------------------------------------------------------------
 
 // McpFrame is one MCP JSON-RPC message, verbatim.
 message McpFrame {

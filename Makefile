@@ -2,8 +2,8 @@ SHELL := /bin/bash
 GOARCH := $(shell go env GOARCH)
 KIND_CLUSTER := talam-demo
 NAMESPACE := talam-system
-BINARIES := talam-agent talam-server talam-operator talam-mesh-mcp talamctl
-IMAGES := talam-agent talam-server talam-operator talam-mesh-mcp
+BINARIES := talam-agent talam-server talam-operator talamctl
+IMAGES := talam-agent talam-server talam-operator
 VERSION ?= dev
 LDFLAGS := -s -w -X github.com/nirvanagit/talam/internal/version.Version=$(VERSION)
 # Every cluster command names the kind context explicitly, so `make deploy`
@@ -110,7 +110,7 @@ kind-load: build ## Build container images from bin/ and load them into kind
 	done
 	kind load docker-image $(foreach i,$(IMAGES),$(i):local) --name $(KIND_CLUSTER)
 
-deploy: kind-load talamctl-host ## Install CRDs and deploy operator + server + mesh-mcp (agent comes from the operator reconciling TalamAgent)
+deploy: kind-load talamctl-host ## Install CRDs and deploy operator + server (agent comes from the operator reconciling TalamAgent)
 	$(KUBECTL) apply -f deploy/crds/
 	$(KUBECTL) apply -f deploy/namespace.yaml
 	KIND_CLUSTER=$(KIND_CLUSTER) NAMESPACE=$(NAMESPACE) ./scripts/telltale-credentials.sh
@@ -118,8 +118,6 @@ deploy: kind-load talamctl-host ## Install CRDs and deploy operator + server + m
 	$(KUBECTL) apply -f deploy/operator/deployment.yaml
 	$(KUBECTL) apply -f deploy/server/rbac.yaml
 	$(KUBECTL) apply -f deploy/server/deployment.yaml
-	$(KUBECTL) apply -f deploy/mesh-mcp/rbac.yaml
-	$(KUBECTL) apply -f deploy/mesh-mcp/deployment.yaml
 	@if [ -n "$$ANTHROPIC_API_KEY" ]; then \
 		$(KUBECTL) -n $(NAMESPACE) create secret generic talam-llm-credentials \
 			--from-literal=apiKey=$$ANTHROPIC_API_KEY --dry-run=client -o yaml | $(KUBECTL) apply -f -; \
@@ -136,11 +134,9 @@ deploy: kind-load talamctl-host ## Install CRDs and deploy operator + server + m
 	fi
 	@# Images are always tagged :local, so an unchanged Deployment wouldn't
 	@# run the build just loaded: restart them.
-	$(KUBECTL) -n $(NAMESPACE) rollout restart deployment/talam-server deployment/talam-operator deployment/talam-mesh-mcp
+	$(KUBECTL) -n $(NAMESPACE) rollout restart deployment/talam-server deployment/talam-operator
 	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/talam-server --timeout=120s
 	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/talam-operator --timeout=120s
-	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/talam-mesh-mcp --timeout=120s
-	$(KUBECTL) apply -f deploy/mesh-mcp/mcpserver-sample.yaml
 	$(KUBECTL) apply -f deploy/policies/baseline.yaml
 	$(KUBECTL) apply -f deploy/operator/talamagent-sample.yaml
 	$(KUBECTL) -n $(NAMESPACE) delete pod -l talam.dev/component=agent --ignore-not-found

@@ -69,6 +69,29 @@ spec:
                     disabled:
                       type: array
                       items: { type: string }
+                tools:
+                  type: object
+                  description: >-
+                    What talam-server may look at in this cluster through the
+                    agent's read-only tools (ADR-0010). Enforced by the agent.
+                  properties:
+                    enabled:
+                      type: boolean
+                      default: true
+                    namespaces:
+                      type: array
+                      description: Namespaces the tools may look in. Empty means every namespace this cluster's own findings are about.
+                      items: { type: string, pattern: "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", maxLength: 63 }
+                    llmFollowUps:
+                      type: boolean
+                      default: false
+                      description: Let the server's LLM choose up to 3 tool calls per incident.
+                    callsPerMinute:
+                      type: integer
+                      minimum: 1
+                      maximum: 1000
+                      default: 60
+                      description: Budget for all tool calls together.
                 upgradePolicy:
                   type: string
                   enum: ["manual", "auto-patch", "auto-minor"]

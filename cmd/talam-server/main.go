@@ -32,7 +32,6 @@ import (
 	"github.com/nirvanagit/talam/internal/server"
 	"github.com/nirvanagit/talam/internal/server/enrich"
 	"github.com/nirvanagit/talam/internal/server/llm"
-	"github.com/nirvanagit/talam/internal/server/mcp"
 	"github.com/nirvanagit/talam/internal/telltale"
 	"github.com/nirvanagit/talam/internal/version"
 	"github.com/nirvanagit/talam/pkg/api"
@@ -111,28 +110,22 @@ func main() {
 
 	fallback := defaultFallbackProvider(log)
 	resolver := llm.NewBindingResolver(nil, nil, *bindingNamespace, *bindingName, fallback, log)
-	mcpRegistry := mcp.NewRegistry(nil, nil, *bindingNamespace, log)
 	policies := server.NewPolicyRegistry(nil, *bindingNamespace, log)
 
 	if kubeErr != nil {
-		log.Warn("no Kubernetes config available; ModelBinding/MCPServer/TalamPolicy CRDs disabled, using env/CLI provider only", "err", kubeErr)
+		log.Warn("no Kubernetes config available; ModelBinding/TalamPolicy CRDs disabled, using env/CLI provider only", "err", kubeErr)
 		policies.Set(nil) // no Kubernetes, so no TalamPolicy objects: known to be empty
 	} else {
 		dyn, derr := dynamic.NewForConfig(kubeCfg)
 		core, cerr := kubernetes.NewForConfig(kubeCfg)
 		if derr != nil || cerr != nil {
-			log.Warn("failed to build Kubernetes clients; ModelBinding/MCPServer/TalamPolicy CRDs disabled", "err", firstErr(derr, cerr))
+			log.Warn("failed to build Kubernetes clients; ModelBinding/TalamPolicy CRDs disabled", "err", firstErr(derr, cerr))
 			policies.Set(nil)
 		} else {
 			resolver.Dynamic = dyn
 			resolver.Core = core
 			go resolver.Start(context.Background(), 30*time.Second)
 			log.Info("watching ModelBinding for LLM provider selection", "namespace", *bindingNamespace, "name", *bindingName)
-
-			mcpRegistry.Dynamic = dyn
-			mcpRegistry.Core = core
-			go mcpRegistry.Start(context.Background(), 30*time.Second)
-			log.Info("watching MCPServer objects for evidence enrichment (ADR-0006)", "namespace", *bindingNamespace)
 
 			policies.Dynamic = dyn
 			go policies.Start(context.Background(), 30*time.Second)
@@ -141,7 +134,7 @@ func main() {
 	}
 
 	gateway := &llm.Gateway{ProviderFunc: resolver.Current, Recorder: store}
-	enricher := &enrich.Enricher{Tools: mcpRegistry, Log: log, Recorder: store}
+	enricher := &enrich.Enricher{Planner: gateway, Log: log, Recorder: store}
 	orchestrator := &server.Orchestrator{Store: store, Gateway: gateway, Enricher: enricher, Log: log}
 	tt := &server.Telltale{
 		Store:          store,
@@ -150,6 +143,7 @@ func main() {
 		Log:            log,
 		Config:         server.TelltaleConfig{MaxStreamAge: *maxStreamAge},
 	}
+	enricher.Tools = tt // the agents' tools, over their own streams
 	tt.Tokens = &telltale.TokenWatcher{Dir: *tokensDir, Log: log, OnChange: tt.TokensChanged}
 	principals := &apiauth.Watcher{Dir: *apiTokensDir, Log: log}
 	principals.Load()
@@ -240,7 +234,6 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = httpServer.Shutdown(shutdownCtx)
-	mcpRegistry.Close()
 	<-flushed
 	if elector != nil {
 		// Everything that writes has stopped and the last write is done, so a

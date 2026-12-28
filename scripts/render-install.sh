@@ -2,13 +2,12 @@
 # Renders the release install bundle from deploy/:
 #
 #   talam-crds.yaml     the CRDs, applied first and waited on
-#   talam-install.yaml  namespace, operator, server, mesh-mcp and its
-#                       MCPServer registration, pointing at release images
+#   talam-install.yaml  namespace, operator and server, pointing at release
+#                       images
 #   baseline-policies.yaml
 #
-# CRDs ship separately because talam-install.yaml contains an MCPServer
-# object: applied in one file with its CRD, it fails on a fresh cluster
-# before the CRD is established.
+# CRDs ship separately so that upgrading or removing the components never
+# touches them, and with them every talam object in the cluster.
 #
 #   scripts/render-install.sh v0.1.0 dist
 #
@@ -45,10 +44,7 @@ bundle "components. Apply after talam-crds.yaml." \
   deploy/operator/rbac.yaml \
   deploy/operator/deployment.yaml \
   deploy/server/rbac.yaml \
-  deploy/server/deployment.yaml \
-  deploy/mesh-mcp/rbac.yaml \
-  deploy/mesh-mcp/deployment.yaml \
-  deploy/mesh-mcp/mcpserver-sample.yaml |
+  deploy/server/deployment.yaml |
   sed -E "s#image: (talam-[a-z-]+):local#image: ${REGISTRY}/\1:${VERSION}#" \
   > "$OUT/talam-install.yaml"
 

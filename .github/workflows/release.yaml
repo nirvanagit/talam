@@ -18,7 +18,7 @@ permissions: {}
 env:
   VERSION: ${{ github.ref_name }}
   REGISTRY: ghcr.io/nirvanagit
-  IMAGES: talam-agent talam-server talam-operator talam-mesh-mcp
+  IMAGES: talam-agent talam-server talam-operator
 
 jobs:
   release:

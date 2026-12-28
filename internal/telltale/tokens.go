@@ -26,6 +26,10 @@ const (
 	CapReport = "report.v1" // required: the Report stream itself
 	CapPolicy = "policy.v1" // PolicySet down, ComplianceReport up (ADR-0011)
 	CapProbe  = "probe.v1"  // Welcome only; the stream isn't registered
+	CapTools  = "tools.v1"  // the agent opens a Tools stream and answers MCP calls on it
+	// CapFollowUps says the cluster's owner lets the LLM choose a capped
+	// number of tool calls (TalamAgent.spec.tools.llmFollowUps).
+	CapFollowUps = "tools.follow-ups.v1"
 	// CapCheckPrefix advertises one policy check the agent can evaluate,
 	// e.g. "check:istio.mtls.strict".
 	CapCheckPrefix = "check:"

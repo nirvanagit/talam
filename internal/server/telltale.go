@@ -91,7 +91,13 @@ type reportStream struct {
 	cluster   string
 	tokenHash string
 	since     time.Time
+	ctx       context.Context
 	cancel    context.CancelCauseFunc
+
+	peer        string       // the connection it runs on
+	servesTools bool         // negotiated tools.v1
+	followUps   bool         // the cluster allows calls the LLM chooses
+	tools       *toolSession // guarded by Telltale.mu; nil until its Tools stream is ready
 }
 
 // endStream ends a stream with a gRPC status the handler returns.
@@ -171,11 +177,6 @@ type identifiedStream struct {
 }
 
 func (s *identifiedStream) Context() context.Context { return s.ctx }
-
-// Tools is ADR-0010 Phase 2.
-func (t *Telltale) Tools(pb.Telltale_ToolsServer) error {
-	return status.Error(codes.Unimplemented, "the Tools RPC is not implemented by this server yet")
-}
 
 // TokensChanged ends every stream whose token is no longer accepted, so a
 // revoked token stops working at once instead of at the stream's maximum age.
@@ -336,7 +337,8 @@ func (t *Telltale) Report(stream pb.Telltale_ReportServer) error {
 		return stream.Send(&pb.ServerMessage{Msg: &pb.ServerMessage_Welcome{Welcome: welcome}})
 	}
 
-	rs := &reportStream{cluster: id.cluster, tokenHash: id.tokenHash, since: time.Now().UTC(), cancel: cancel}
+	rs := &reportStream{cluster: id.cluster, tokenHash: id.tokenHash, since: time.Now().UTC(), ctx: ctx, cancel: cancel,
+		peer: peerAddr(ctx), servesTools: slices.Contains(accepted, telltale.CapTools), followUps: slices.Contains(accepted, telltale.CapFollowUps)}
 	if err := t.register(rs); err != nil {
 		t.Log.Info("telltale: refusing stream: its token was revoked during the handshake", "cluster", id.cluster)
 		return err
@@ -389,7 +391,7 @@ func (t *Telltale) awaitHello(ctx context.Context, in <-chan recvResult) (*pb.He
 // server implements. Check IDs are recorded, not negotiated.
 func acceptedCapabilities(offered []string) []string {
 	var out []string
-	for _, c := range []string{telltale.CapReport, telltale.CapPolicy, telltale.CapProbe} {
+	for _, c := range []string{telltale.CapReport, telltale.CapPolicy, telltale.CapProbe, telltale.CapTools, telltale.CapFollowUps} {
 		if slices.Contains(offered, c) {
 			out = append(out, c)
 		}

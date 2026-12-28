@@ -153,6 +153,8 @@ const (
 	TraceIncidentReopened TraceEventKind = "incident.reopened"
 	TraceIncidentResolved TraceEventKind = "incident.resolved"
 	TraceMCPCall          TraceEventKind = "mcp.call"
+	TraceMCPRequest       TraceEventKind = "mcp.request" // the LLM asked for a call; recorded before it is sent
+	TraceLLMPlan          TraceEventKind = "llm.plan"
 	TraceLLMExplain       TraceEventKind = "llm.explain"
 	TraceLLMPropose       TraceEventKind = "llm.propose"
 	TraceProposalCreated  TraceEventKind = "proposal.created"
@@ -170,7 +172,7 @@ const (
 type TraceEvent struct {
 	At   time.Time      `json:"at"`
 	Kind TraceEventKind `json:"kind"`
-	// Actor is who or what acted: "agent:<cluster>", "mcp:<toolset>",
+	// Actor is who or what acted: "agent:<cluster>", "mcp:<cluster>",
 	// "llm:<provider>", or a person's name for decisions.
 	Actor      string         `json:"actor"`
 	Summary    string         `json:"summary"`
@@ -204,11 +206,15 @@ type ClusterStatus struct {
 	// StaleSince is set while no stream is open: the last time the server
 	// heard from the cluster. Its incidents are neither refreshed nor
 	// resolved until the agent reconnects.
-	StaleSince        *time.Time `json:"staleSince,omitempty"`
-	LastSeen          time.Time  `json:"lastSeen"`
-	AgentVersion      string     `json:"agentVersion,omitempty"`
-	MeshBackend       string     `json:"meshBackend,omitempty"`
-	Checks            []string   `json:"checks,omitempty"`
+	StaleSince   *time.Time `json:"staleSince,omitempty"`
+	LastSeen     time.Time  `json:"lastSeen"`
+	AgentVersion string     `json:"agentVersion,omitempty"`
+	MeshBackend  string     `json:"meshBackend,omitempty"`
+	Checks       []string   `json:"checks,omitempty"`
+	// Tools are the read-only tools the connected agent serves now, and
+	// LLMFollowUps is whether the LLM may choose calls to them.
+	Tools             []string   `json:"tools,omitempty"`
+	LLMFollowUps      bool       `json:"llmFollowUps,omitempty"`
 	FindingsVersion   string     `json:"findingsVersion,omitempty"`
 	FindingsAppliedAt *time.Time `json:"findingsAppliedAt,omitempty"`
 	PolicySetSent     string     `json:"policySetSent,omitempty"`

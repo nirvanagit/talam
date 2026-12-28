@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -52,7 +53,12 @@ type TelltaleClient struct {
 	Checks []string
 	// OnPolicySet installs a set the server pushed. An error NACKs it.
 	OnPolicySet func(policy.PolicySet) error
-	Log         *slog.Logger
+	// Tools, if set, answers the server's tool calls on a Tools stream.
+	Tools ToolServer
+	// LLMFollowUps tells the server its LLM may choose calls. The tool
+	// server enforces it; this only saves the server from asking in vain.
+	LLMFollowUps bool
+	Log          *slog.Logger
 
 	// Tunables; zero means the ADR-0010 default.
 	MinBackoff        time.Duration // 1s
@@ -319,12 +325,19 @@ func (c *TelltaleClient) session(ctx context.Context) (o outcome) {
 	defer cancel(nil)
 	go c.watchCredentials(sctx, cancel, creds)
 
-	stream, err := pb.NewTelltaleClient(conn).Report(sctx)
+	client := pb.NewTelltaleClient(conn)
+	stream, err := client.Report(sctx)
 	if err != nil {
 		o.err = err
 		return o
 	}
 	caps := []string{telltale.CapReport, telltale.CapPolicy}
+	if c.Tools != nil {
+		caps = append(caps, telltale.CapTools)
+		if c.LLMFollowUps {
+			caps = append(caps, telltale.CapFollowUps)
+		}
+	}
 	for _, id := range c.Checks {
 		caps = append(caps, telltale.CapCheckPrefix+id)
 	}
@@ -394,6 +407,10 @@ func (c *TelltaleClient) session(ctx context.Context) (o outcome) {
 		s.inflight, s.resend, s.nacked = nil, true, ""
 	}
 	c.mu.Unlock()
+
+	if c.Tools != nil && slices.Contains(welcome.GetCapabilities(), telltale.CapTools) {
+		go c.serveTools(sctx, client)
+	}
 
 	sess := &clientSession{
 		c: c, stream: stream, cancel: cancel,

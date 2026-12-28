@@ -127,6 +127,9 @@ func (s *Server) handleListClusters(w http.ResponseWriter, r *http.Request) {
 	}
 	p := principal(r)
 	list := s.Store.ClusterStatuses(connected, registered)
+	if s.Telltale != nil {
+		s.Telltale.addTools(list)
+	}
 	writeJSON(w, http.StatusOK, slices.DeleteFunc(list, func(c api.ClusterStatus) bool { return !p.InCluster(c.Cluster) }))
 }
 

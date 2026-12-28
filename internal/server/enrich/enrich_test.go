@@ -5,46 +5,49 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"reflect"
 	"testing"
 
+	"github.com/nirvanagit/talam/internal/telltale"
 	"github.com/nirvanagit/talam/pkg/api"
 	"github.com/nirvanagit/talam/pkg/mesh"
 )
 
 type fakeToolCaller struct {
-	calls   []string
-	result  string
-	err     error
-	lastArg map[string]any
+	calls     []ToolCall
+	result    string
+	err       error
+	followUps []ToolInfo
 }
 
-func (f *fakeToolCaller) CallTool(ctx context.Context, toolset, tool string, args map[string]any) (string, error) {
-	f.calls = append(f.calls, toolset+"/"+tool)
-	f.lastArg = args
-	if f.err != nil {
-		return "", f.err
-	}
-	return f.result, nil
+func (f *fakeToolCaller) CallTool(_ context.Context, c ToolCall) (string, error) {
+	f.calls = append(f.calls, c)
+	return f.result, f.err
 }
+
+func (f *fakeToolCaller) FollowUpTools(string) []ToolInfo { return f.followUps }
 
 func testLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
 func TestEnrichAddsEvidenceForKnownAnalyzer(t *testing.T) {
 	tools := &fakeToolCaller{result: `{"host":"httpbin"}`}
 	e := &Enricher{Tools: tools, Log: testLogger()}
-	inc := api.Incident{Findings: []mesh.Finding{{
+	f := mesh.Finding{
 		AnalyzerID:  "istio.destinationrule.orphaned-subset",
+		Cluster:     "c1",
 		Resource:    mesh.ResourceRef{Kind: "DestinationRule", Namespace: "demo", Name: "httpbin"},
+		RelatedRefs: []mesh.ResourceRef{{Kind: "VirtualService", Namespace: "clients", Name: "x"}},
 		RawEvidence: map[string]any{"subset": "v2"},
-	}}}
+	}
+	inc := api.Incident{ID: "inc-1", Findings: []mesh.Finding{f, f}}
 
 	out := e.Enrich(context.Background(), inc)
 
-	if len(tools.calls) != 1 || tools.calls[0] != "mesh/get_destination_rule" {
-		t.Fatalf("expected exactly one call to mesh/get_destination_rule, got %v", tools.calls)
-	}
-	if tools.lastArg["namespace"] != "demo" || tools.lastArg["name"] != "httpbin" {
-		t.Errorf("expected args built from the finding's own resource, got %+v", tools.lastArg)
+	// Two findings for the same object need one call.
+	want := []ToolCall{{Cluster: "c1", Tool: "get_destination_rule", Arguments: map[string]any{"namespace": "demo", "name": "httpbin"},
+		IncidentID: "inc-1", Namespaces: []string{"clients", "demo"}, Origin: telltale.OriginCode}}
+	if !reflect.DeepEqual(tools.calls, want) {
+		t.Fatalf("calls = %+v, want %+v", tools.calls, want)
 	}
 	enrichment, ok := out.Findings[0].RawEvidence["mcpEnrichment"]
 	if !ok {
@@ -57,6 +60,12 @@ func TestEnrichAddsEvidenceForKnownAnalyzer(t *testing.T) {
 	// The original evidence key must survive alongside the new one.
 	if out.Findings[0].RawEvidence["subset"] != "v2" {
 		t.Error("enrichment must not drop existing evidence keys")
+	}
+	if out.Findings[1].RawEvidence["mcpEnrichment"] == nil {
+		t.Error("the second finding didn't get the shared result")
+	}
+	if _, changed := inc.Findings[0].RawEvidence["mcpEnrichment"]; changed {
+		t.Error("the incident's own evidence was modified")
 	}
 }
 
@@ -122,6 +131,7 @@ func TestEnrichRecordsToolCallsIncludingFailures(t *testing.T) {
 	rec := &fakeRecorder{}
 	e := &Enricher{Tools: &fakeToolCaller{err: fmt.Errorf("unreachable")}, Log: testLogger(), Recorder: rec}
 	e.Enrich(context.Background(), api.Incident{ID: "inc-7", Findings: []mesh.Finding{{
+		Cluster:    "c1",
 		AnalyzerID: "istio.destinationrule.orphaned-subset",
 		Resource:   mesh.ResourceRef{Kind: "DestinationRule", Namespace: "demo", Name: "httpbin"},
 	}}})
@@ -129,7 +139,7 @@ func TestEnrichRecordsToolCallsIncludingFailures(t *testing.T) {
 		t.Fatalf("recorded %+v for %q", rec.events, rec.incident)
 	}
 	ev := rec.events[0]
-	if ev.Kind != api.TraceMCPCall || ev.Actor != "mcp:mesh" || ev.Error != "unreachable" || ev.Detail["tool"] != "get_destination_rule" {
+	if ev.Kind != api.TraceMCPCall || ev.Actor != "mcp:c1" || ev.Detail["chosenBy"] != telltale.OriginCode || ev.Error != "unreachable" || ev.Detail["tool"] != "get_destination_rule" {
 		t.Errorf("event = %+v", ev)
 	}
 	if args, _ := ev.Detail["arguments"].(map[string]any); args["name"] != "httpbin" {
