@@ -23,6 +23,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/nirvanagit/talam/api/v1alpha1"
+	"github.com/nirvanagit/talam/internal/version"
 )
 
 var gvrMeshDiagnostics = schema.GroupVersionResource{
@@ -77,7 +78,9 @@ func (r *Reconciler) reconcileOne(ctx context.Context, md *unstructured.Unstruct
 	}
 	agentImage, _, _ := unstructured.NestedString(md.Object, "spec", "agentImage")
 	if agentImage == "" {
-		agentImage = "talam-agent:local"
+		// The agent built with this operator: a release operator deploys
+		// the same release's agent.
+		agentImage = version.Image("talam-agent")
 	}
 	clusterName, _, _ := unstructured.NestedString(md.Object, "spec", "clusterName")
 	if clusterName == "" {

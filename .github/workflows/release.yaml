@@ -1,0 +1,85 @@
+name: release
+
+# Pushing a tag like v0.1.0 builds the binaries, publishes multi-arch images
+# to ghcr.io/nirvanagit/talam-*:<tag>, and creates a GitHub release with the
+# install bundle, talamctl binaries and checksums.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write # create the GitHub release
+  packages: write # push images to GHCR
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ github.ref_name }}
+      REGISTRY: ghcr.io/nirvanagit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: test
+        run: go vet ./... && go test -race ./...
+
+      - name: build cluster binaries
+        run: |
+          make build-arch ARCH=amd64 VERSION="$VERSION"
+          make build-arch ARCH=arm64 VERSION="$VERSION"
+
+      - name: build talamctl
+        run: |
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os=${target%/*}; arch=${target#*/}
+            dir=$(mktemp -d)
+            GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath \
+              -ldflags "-s -w -X github.com/nirvanagit/talam/internal/version.Version=$VERSION" \
+              -o "$dir/talamctl" ./cmd/talamctl
+            cp LICENSE "$dir/"
+            tar -C "$dir" -czf "dist/talamctl_${VERSION}_${os}_${arch}.tar.gz" talamctl LICENSE
+          done
+
+      - name: render install bundle
+        run: ./scripts/render-install.sh "$VERSION" dist
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: build and push images
+        run: |
+          docker buildx create --use
+          for b in talam-agent talam-server talam-operator talam-mesh-mcp; do
+            docker buildx build --platform linux/amd64,linux/arm64 \
+              -f docker/Dockerfile --build-arg BINARY=$b \
+              --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
+              --label org.opencontainers.image.version="$VERSION" \
+              --label org.opencontainers.image.licenses=Apache-2.0 \
+              -t "$REGISTRY/$b:$VERSION" --push .
+          done
+
+      - name: release notes
+        run: |
+          # The changelog section for this version, up to the next "## [".
+          awk -v v="[$VERSION]" 'index($0, "## " v) == 1 {on=1; next} on && /^## \[/ {exit} on' \
+            docs/changelog.md > dist/notes.md
+          test -s dist/notes.md || { echo "no changelog section for $VERSION"; exit 1; }
+
+      - name: checksums
+        run: cd dist && sha256sum talam-install.yaml baseline-policies.yaml talamctl_*.tar.gz > SHA256SUMS
+
+      - name: create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          prerelease=""
+          case "$VERSION" in v0.*|*-*) prerelease="--prerelease" ;; esac
+          gh release create "$VERSION" --title "talam $VERSION" --notes-file dist/notes.md $prerelease \
+            dist/talam-install.yaml dist/baseline-policies.yaml dist/talamctl_*.tar.gz dist/SHA256SUMS

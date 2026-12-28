@@ -4,7 +4,12 @@ metadata:
   name: talam-server
   namespace: talam-system
 spec:
+  # One replica writing one JSON file on a ReadWriteOnce volume: Recreate,
+  # so a rollout never has two pods waiting on the same volume.
   replicas: 1
+  strategy:
+    type: Recreate
+    rollingUpdate: null # clears the default, so `kubectl apply` over an older RollingUpdate deployment works
   selector:
     matchLabels: { app: talam-server }
   template:
@@ -12,6 +17,10 @@ spec:
       labels: { app: talam-server }
     spec:
       serviceAccountName: talam-server
+      securityContext:
+        # The image runs as distroless "nonroot" (65532); make the volume
+        # writable for it on provisioners that create root-owned volumes.
+        fsGroup: 65532
       containers:
         - name: talam-server
           image: talam-server:local
@@ -30,7 +39,22 @@ spec:
             httpGet: { path: /healthz, port: 8443 }
       volumes:
         - name: data
-          emptyDir: {}
+          persistentVolumeClaim:
+            claimName: talam-server-data
+---
+# Incidents, proposals, decisions, outcomes, compliance reports and traces.
+# Uses the cluster's default StorageClass; set storageClassName if there is
+# none. Until the Postgres store, this file is the only copy.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: talam-server-data
+  namespace: talam-system
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
 ---
 apiVersion: v1
 kind: Service
