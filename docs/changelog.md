@@ -13,6 +13,8 @@ Every connection to talam-server is now encrypted and authenticated, and inciden
 - **`MeshIncident` and `MeshResolution` are removed**, with the agent's sync loops. A system that watched `MeshResolution` now [claims approved proposals over the REST API](concepts/remediation-flow.md#hand-off-to-the-system-that-applies-the-fix) and reports the outcome there.
 - **`talamctl`**: `approve` and `reject` no longer take a name. `-server` must be an `https://` URL. Set `-token-file` and `-ca-file`, or `TALAM_TOKEN_FILE` and `TALAM_CA_FILE`.
 - **Flags.** Server: new `-tls-dir` (a separate certificate for REST and the console; default: the Telltale one), `-api-tokens-dir`, `-health-addr`, `-leader-elect` and `-leader-elect-namespace`. `/healthz` moved to port 8081. Agent: `-server`, `-namespace`, `-sync-interval` and `-reconcile-interval` are gone; new `-talamagent`.
+- **Decisions and outcomes must be explicit.** `POST …/decision` without `approve` and `POST …/outcome` without `success` get `400`. Before, a missing field meant "reject" or "failed".
+- **talam-server needs the Kubernetes API server.** It exits if it can't renew its lease for 10 seconds, even as the only replica, and serves again once the API server is back. A single-replica install can opt out with `-leader-elect=false`; see [install](install.md#7-optional-a-standby-server).
 - **RBAC.** The agent lost its Role in `talam-system` and gained access to the status of its own `TalamAgent`. The server gained access to one Lease.
 
 Agents talk to talam-server over **Telltale**: one gRPC stream that the agent opens, encrypted with TLS 1.3 and authenticated with a per-cluster token. Agents from v0.1.0 can't report to this server, and agents from this release can't report to a v0.1.0 server.
@@ -29,7 +31,7 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 ### Added
 
 - **Roles and cluster scope** for the REST API and console: `viewer`, `approver` and `applier`, each limited to a list of clusters. The console has a sign-in page and sessions that end with the token behind them. `GET /v1/whoami` shows who a token is.
-- **Claims.** A system claims an approved proposal for a limited time before applying it (`POST /v1/proposals/{id}/claim`, `talamctl claim`), so two systems never apply the same fix. `talamctl outcome` reports the result. The trace records both.
+- **Claims.** A system claims an approved proposal for a limited time before applying it (`POST /v1/proposals/{id}/claim`, `talamctl claim`), so two workers don't apply the same fix, even when they share a token. `talamctl outcome` reports the result. The trace records both, including an outcome that is refused because the claim had passed to someone else.
 - **A standby server.** Replicas elect a leader; a second one takes over in about a second on a clean shutdown and within about 20 seconds after a crash. See [install](install.md#7-optional-a-standby-server).
 - **`TalamAgent` status conditions** `Connected`, `Superseded` and `ReportsAccepted` show in `kubectl` why a cluster isn't reporting.
 - **Metrics** on port 8081 (`/metrics`), with `/healthz` and `/readyz`.

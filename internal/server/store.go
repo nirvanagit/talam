@@ -5,6 +5,8 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -65,6 +67,8 @@ type Store struct {
 	// Telltale ACK promises the report is persisted, so it checks this
 	// (Durable) before acknowledging.
 	persistErr error
+	tmp        string // where this process writes before renaming
+	closed     bool
 	// proposing tracks incident IDs with a Propose call currently in flight —
 	// not persisted, just an in-process lock closing the gap between checking
 	// "does this incident have a proposal yet" and the LLM round-trip that
@@ -82,6 +86,18 @@ func NewStore(path string) (*Store, error) {
 	s.initMaps()
 	if path == "" {
 		return s, nil
+	}
+	// Each process has its own temporary file. Removing the others cleans up
+	// after a crash, and makes the rename fail in a former leader that was
+	// paused in the middle of a write.
+	id := make([]byte, 6)
+	if _, err := rand.Read(id); err != nil {
+		return nil, err
+	}
+	s.tmp = path + ".tmp-" + hex.EncodeToString(id)
+	old, _ := filepath.Glob(path + ".tmp*")
+	for _, f := range old {
+		_ = os.Remove(f)
 	}
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
@@ -122,12 +138,12 @@ func (s *Store) persistLocked() {
 	if s.path == "" {
 		return
 	}
-	raw, err := json.MarshalIndent(s, "", "  ")
-	if err == nil && s.guard != nil {
-		err = s.guard()
-	}
-	if err == nil {
-		err = replaceFile(s.path, raw)
+	err := errClosed
+	if !s.closed {
+		var raw []byte
+		if raw, err = json.MarshalIndent(s, "", "  "); err == nil {
+			err = replaceFile(s.path, s.tmp, raw, s.guard)
+		}
 	}
 	if err != nil {
 		// Keep dirty so Flush and Durable retry.
@@ -141,8 +157,8 @@ func (s *Store) persistLocked() {
 
 // replaceFile replaces path so that after a crash, of the process or of the
 // node, it holds either the old content or the new, never a part of it.
-func replaceFile(path string, raw []byte) error {
-	tmp := path + ".tmp"
+// guard, if set, is asked as late as possible, just before the rename.
+func replaceFile(path, tmp string, raw []byte, guard func() error) error {
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -156,6 +172,11 @@ func replaceFile(path string, raw []byte) error {
 	}
 	if err != nil {
 		return err
+	}
+	if guard != nil {
+		if err := guard(); err != nil {
+			return err
+		}
 	}
 	if err := os.Rename(tmp, path); err != nil {
 		return err
@@ -176,6 +197,19 @@ func (s *Store) SetGuard(guard func() error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.guard = guard
+}
+
+var errClosed = errors.New("the server is shutting down")
+
+// Close writes what is pending and refuses every later write, so another
+// replica can take over the file.
+func (s *Store) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.dirty {
+		s.persistLocked()
+	}
+	s.closed = true
 }
 
 // Durable returns nil if everything in memory is on disk, retrying a write
@@ -441,11 +475,14 @@ var ErrNoSuchProposal = errors.New("no such proposal")
 const (
 	defaultClaimLease = 15 * time.Minute
 	maxClaimLease     = time.Hour
+	maxClaimID        = 128
 )
 
 // Claim gives by an exclusive lease on an approved proposal, so two
-// consumers don't both apply it. The holder can claim again to extend it.
-func (s *Store) Claim(id, by string, lease time.Duration) (*api.RemediationProposal, error) {
+// consumers don't both apply it. Claiming again with the same claimID
+// extends it. Without the ID it is refused even for the same principal:
+// that is a second worker using the same token.
+func (s *Store) Claim(id, by, claimID string, lease time.Duration) (*api.RemediationProposal, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.expireClaimsLocked()
@@ -459,7 +496,7 @@ func (s *Store) Claim(id, by string, lease time.Duration) (*api.RemediationPropo
 	if lease < 0 || lease > maxClaimLease {
 		return nil, fmt.Errorf("a claim's lease is at most %s", maxClaimLease)
 	}
-	extend := p.State == api.ProposalInProgress && p.ClaimedBy == by
+	extend := p.State == api.ProposalInProgress && p.ClaimedBy == by && p.ClaimID == claimID
 	switch {
 	case extend, p.State == api.ProposalApproved:
 	case p.State == api.ProposalInProgress:
@@ -468,7 +505,14 @@ func (s *Store) Claim(id, by string, lease time.Duration) (*api.RemediationPropo
 		return nil, fmt.Errorf("proposal %q is %s, not Approved", id, p.State)
 	}
 	until := time.Now().UTC().Add(lease)
-	p.State, p.ClaimedBy, p.ClaimExpires = api.ProposalInProgress, by, &until
+	if claimID == "" {
+		b := make([]byte, 8)
+		if _, err := rand.Read(b); err != nil {
+			return nil, err
+		}
+		claimID = hex.EncodeToString(b)
+	}
+	p.State, p.ClaimedBy, p.ClaimID, p.ClaimExpires = api.ProposalInProgress, by, claimID, &until
 	if !extend {
 		s.traceLocked(p.IncidentID, api.TraceEvent{
 			Kind: api.TraceProposalClaimed, Actor: by,
@@ -496,7 +540,7 @@ func (s *Store) expireClaimsLocked() {
 			Summary: fmt.Sprintf("%s's claim on proposal %s ended with no outcome", p.ClaimedBy, p.ID),
 			Detail:  map[string]any{"proposalId": p.ID, "claimedBy": p.ClaimedBy},
 		})
-		p.State, p.ClaimedBy, p.ClaimExpires = api.ProposalApproved, "", nil
+		p.State, p.ClaimedBy, p.ClaimID, p.ClaimExpires = api.ProposalApproved, "", "", nil
 		changed = true
 	}
 	if changed {
@@ -532,12 +576,16 @@ func (s *Store) RecordOutcome(id, by string, o api.OutcomeRequest) error {
 	}
 	switch p.State {
 	case api.ProposalInProgress:
-		if p.ClaimedBy != by {
-			return fmt.Errorf("proposal %q is claimed by %s, not %s", id, p.ClaimedBy, by)
+		if p.ClaimedBy != by || (o.ClaimID != "" && o.ClaimID != p.ClaimID) {
+			err := fmt.Errorf("proposal %q is claimed by %s (claim %s)", id, p.ClaimedBy, p.ClaimID)
+			s.refusedOutcomeLocked(p, by, wantState, o.Detail, err)
+			return err
 		}
 	case api.ProposalApplied, api.ProposalFailed:
 		if p.AppliedBy != by {
-			return fmt.Errorf("%s already reported an outcome for proposal %q", firstNonEmpty(p.AppliedBy, "another caller"), id)
+			err := fmt.Errorf("%s already reported an outcome for proposal %q", firstNonEmpty(p.AppliedBy, "another caller"), id)
+			s.refusedOutcomeLocked(p, by, wantState, o.Detail, err)
+			return err
 		}
 		if p.State == wantState {
 			return nil
@@ -548,7 +596,7 @@ func (s *Store) RecordOutcome(id, by string, o api.OutcomeRequest) error {
 	p.AppliedBy = by
 	p.Outcome = o.Detail
 	p.State = wantState
-	p.ClaimedBy, p.ClaimExpires = "", nil
+	p.ClaimedBy, p.ClaimID, p.ClaimExpires = "", "", nil
 	summary := fmt.Sprintf("outcome reported for proposal %s: %s", p.ID, wantState)
 	if p.UnapprovedApply {
 		summary += " (never approved)"
@@ -560,6 +608,25 @@ func (s *Store) RecordOutcome(id, by string, o api.OutcomeRequest) error {
 	})
 	s.persistLocked()
 	return nil
+}
+
+// refusedOutcomeLocked records an outcome that doesn't count. The caller may
+// well have changed the cluster, for example after its claim expired, and
+// whoever holds the claim now needs to know. A retry of the same report is
+// recorded once.
+func (s *Store) refusedOutcomeLocked(p *api.RemediationProposal, by string, state api.ProposalState, detail string, why error) {
+	ev := api.TraceEvent{
+		Kind: api.TraceProposalOutcome, Actor: by, Error: "not accepted: " + why.Error(),
+		Summary: fmt.Sprintf("%s reported %s for proposal %s without holding it", by, state, p.ID),
+		Detail:  map[string]any{"proposalId": p.ID, "detail": detail},
+	}
+	for _, old := range s.Traces[p.IncidentID] {
+		if old.Kind == ev.Kind && old.Actor == by && old.Summary == ev.Summary && old.Error == ev.Error {
+			return
+		}
+	}
+	s.traceLocked(p.IncidentID, ev)
+	s.persistLocked()
 }
 
 // ProposalCluster returns the cluster a proposal is for.

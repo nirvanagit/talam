@@ -49,4 +49,18 @@ func TestStatusConditionsFollowTheConnection(t *testing.T) {
 	check("False/Superseded True/TokenInUse True/NoneRefused")
 	st = ClientState{LastError: "Unauthenticated: invalid token"}
 	check("False/Disconnected False/OnlyAgent True/NoneRefused")
+
+	// The operator marked the connection Unknown while it couldn't see this
+	// agent, which kept running: the agent corrects it at its next reread.
+	st = ClientState{Connected: true, Cluster: "c1"}
+	check("True/StreamOpen False/OnlyAgent True/NoneRefused")
+	got, _ := dyn.Resource(gvrTalamAgent).Get(context.Background(), "c1", metav1.GetOptions{})
+	conds, _, _ := unstructured.NestedSlice(got.Object, "status", "conditions")
+	conds[0].(map[string]any)["status"] = "Unknown"
+	_ = unstructured.SetNestedSlice(got.Object, conds, "status", "conditions")
+	if _, err := dyn.Resource(gvrTalamAgent).Update(context.Background(), got, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	r.readAt = time.Now().Add(-rereadStatus - time.Second)
+	check("True/StreamOpen False/OnlyAgent True/NoneRefused")
 }

@@ -41,7 +41,7 @@ The operator writes `status.agentHealthy` and `status.message`. The agent writes
 | `Superseded` | Another agent connected with this cluster's token, so this one waits before it tries again. Two agents are running for one cluster. |
 | `ReportsAccepted` | `False` when talam-server refused the agent's latest report; `message` has the server's reason. |
 
-Conditions are as fresh as the agent: if it isn't running, look at `agentHealthy`.
+Only a running agent can update these. While it isn't running, the operator sets `Connected` to `Unknown`; the other two keep their last value.
 
 ## ModelBinding
 

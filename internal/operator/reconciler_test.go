@@ -220,9 +220,8 @@ func TestTalamAgentWithoutTelltaleIsRefused(t *testing.T) {
 	}
 }
 
-// After the MeshDiagnostics to TalamAgent rename, the ServiceAccount and
-// binding of a running agent are still owned by the old object. They must be
-// taken over, or deleting the old object would garbage-collect them.
+// After the MeshDiagnostics to TalamAgent rename, everything a running agent
+// needs is still owned by the old object. All of it must be taken over, or deleting the old object would garbage-collect them.
 func TestObjectsOwnedByTheOldResourceAreTakenOver(t *testing.T) {
 	rec, core := newTestReconciler(t)
 	ctx, name, ns := context.Background(), "talam-agent-kind-local", "talam-system"
@@ -232,12 +231,17 @@ func TestObjectsOwnedByTheOldResourceAreTakenOver(t *testing.T) {
 	saMeta.Namespace = ns
 	_, _ = core.CoreV1().ServiceAccounts(ns).Create(ctx, &corev1.ServiceAccount{ObjectMeta: saMeta}, metav1.CreateOptions{})
 	_, _ = core.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{ObjectMeta: meta}, metav1.CreateOptions{})
+	_, _ = core.RbacV1().ClusterRoles().Create(ctx, &rbacv1.ClusterRole{ObjectMeta: meta}, metav1.CreateOptions{})
+	_, _ = core.AppsV1().Deployments(ns).Create(ctx, &appsv1.Deployment{ObjectMeta: saMeta}, metav1.CreateOptions{})
 	if err := rec.reconcileOne(ctx, newTestTalamAgent("kind-local")); err != nil {
 		t.Fatal(err)
 	}
+	cr, _ := core.RbacV1().ClusterRoles().Get(ctx, name, metav1.GetOptions{})
+	dep, _ := core.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
 	sa, _ := core.CoreV1().ServiceAccounts(ns).Get(ctx, name, metav1.GetOptions{})
 	b, _ := core.RbacV1().ClusterRoleBindings().Get(ctx, name, metav1.GetOptions{})
-	for kind, refs := range map[string][]metav1.OwnerReference{"ServiceAccount": sa.OwnerReferences, "ClusterRoleBinding": b.OwnerReferences} {
+	for kind, refs := range map[string][]metav1.OwnerReference{"ServiceAccount": sa.OwnerReferences, "ClusterRoleBinding": b.OwnerReferences,
+		"ClusterRole": cr.OwnerReferences, "Deployment": dep.OwnerReferences} {
 		if len(refs) != 1 || refs[0].Kind != "TalamAgent" {
 			t.Errorf("%s still owned by %+v", kind, refs)
 		}
@@ -250,5 +254,39 @@ func TestObjectsTheOperatorDidNotCreateAreLeftAlone(t *testing.T) {
 	_, _ = core.CoreV1().ServiceAccounts(ns).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "talam-agent-kind-local", Namespace: ns}}, metav1.CreateOptions{})
 	if err := rec.reconcileOne(ctx, newTestTalamAgent("kind-local")); err == nil {
 		t.Fatal("took over a ServiceAccount without the managed-by label")
+	}
+}
+
+// Only a running agent updates its conditions, so when it isn't running the
+// operator must take back "Connected".
+func TestConnectedIsUnknownWhileTheAgentIsNotRunning(t *testing.T) {
+	rec, _ := newTestReconciler(t)
+	ctx, ta := context.Background(), newTestTalamAgent("kind-local")
+	_ = unstructured.SetNestedSlice(ta.Object, []any{
+		map[string]any{"type": "Connected", "status": "True", "reason": "StreamOpen", "lastTransitionTime": "2026-01-01T00:00:00Z"},
+		map[string]any{"type": "Superseded", "status": "False", "reason": "OnlyAgent", "lastTransitionTime": "2026-01-01T00:00:00Z"},
+	}, "status", "conditions")
+	if _, err := rec.Dynamic.Resource(gvrTalamAgent).Create(ctx, ta, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	status := func() (connected, superseded any) {
+		o, err := rec.Dynamic.Resource(gvrTalamAgent).Get(ctx, "kind-local", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, _, _ := unstructured.NestedSlice(o.Object, "status", "conditions")
+		return c[0].(map[string]any)["status"], c[1].(map[string]any)["status"]
+	}
+	if err := rec.updateStatus(ctx, ta, true); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := status(); c != "True" {
+		t.Errorf("Connected = %v with a healthy agent", c)
+	}
+	if err := rec.updateStatus(ctx, ta, false); err != nil {
+		t.Fatal(err)
+	}
+	if c, s := status(); c != "Unknown" || s != "False" {
+		t.Errorf("Connected = %v, Superseded = %v without a running agent", c, s)
 	}
 }

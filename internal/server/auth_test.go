@@ -15,6 +15,7 @@ import (
 	"github.com/nirvanagit/talam/internal/apiauth"
 	"github.com/nirvanagit/talam/pkg/api"
 	"github.com/nirvanagit/talam/pkg/mesh"
+	"github.com/nirvanagit/talam/pkg/policy"
 )
 
 // restEnv is the REST API over TLS with a few principals.
@@ -24,6 +25,7 @@ type restEnv struct {
 	store  *Store
 	dir    string
 	w      *apiauth.Watcher
+	auth   *Auth
 	tokens map[string]string
 }
 
@@ -40,7 +42,8 @@ func newRestEnv(t *testing.T, storePath string) *restEnv {
 	e.add("argo", []apiauth.Role{apiauth.RoleApplier}, "*")
 	e.add("flux", []apiauth.Role{apiauth.RoleApplier}, "*")
 	e.add("team-b", []apiauth.Role{apiauth.RoleApprover, apiauth.RoleApplier}, "b")
-	srv := &Server{Store: store, Policies: NewPolicyRegistry(nil, "", quiet()), Auth: &Auth{Principals: e.w.Current}, Log: quiet()}
+	e.auth = &Auth{Principals: e.w.Current}
+	srv := &Server{Store: store, Policies: NewPolicyRegistry(nil, "", quiet()), Auth: e.auth, Log: quiet()}
 	e.ts = httptest.NewTLSServer(srv.Routes())
 	t.Cleanup(e.ts.Close)
 	return e
@@ -158,7 +161,11 @@ func TestPrincipalsSeeOnlyTheirClusters(t *testing.T) {
 	e := newRestEnv(t, "")
 	incA, propA := e.proposal("a")
 	incB, propB := e.proposal("b")
-	for _, path := range []string{"/v1/incidents", "/v1/proposals", "/v1/clusters", "/v1/incidents?cluster=a"} {
+	e.store.IngestCompliance(policy.ComplianceReport{Cluster: "a"}, true, nil)
+	if out := e.want(200, "viewer", "GET", "/v1/compliance", ""); !strings.Contains(out, `"cluster":"a"`) {
+		t.Fatalf("no compliance report to hide: %s", out)
+	}
+	for _, path := range []string{"/v1/compliance", "/v1/incidents", "/v1/proposals", "/v1/clusters", "/v1/incidents?cluster=a"} {
 		if out := e.want(200, "team-b", "GET", path, ""); strings.Contains(out, incA) || strings.Contains(out, propA) || strings.Contains(out, `"cluster":"a"`) {
 			t.Errorf("%s shows cluster a to team-b: %s", path, out)
 		}
@@ -248,6 +255,78 @@ func TestRevokingATokenEndsItsConsoleSession(t *testing.T) {
 	}
 }
 
+func (e *restEnv) signIn(as string) *http.Client {
+	e.t.Helper()
+	c := e.browser()
+	if r := e.browse(c, "POST", "/v1/session", `{"token":"`+e.tokens[as]+`"}`, nil); r.StatusCode != 200 {
+		e.t.Fatalf("signing in as %s: %s", as, r.Status)
+	}
+	return c
+}
+
+// One principal's sign-ins never cost another theirs, and a removed
+// principal's sessions free their memory.
+func TestConsoleSessionsAreLimitedPerPrincipal(t *testing.T) {
+	e := newRestEnv(t, "")
+	sre, first := e.signIn("sre"), e.signIn("viewer")
+	for range maxSessionsPerPrincipal {
+		e.signIn("viewer")
+	}
+	if r := e.browse(sre, "GET", "/v1/incidents", "", nil); r.StatusCode != 200 {
+		t.Errorf("another principal's session was dropped: %s", r.Status)
+	}
+	if r := e.browse(first, "GET", "/v1/incidents", "", nil); r.StatusCode != 401 {
+		t.Errorf("the oldest session is still there: %s", r.Status)
+	}
+	if n := len(e.auth.sessions); n != maxSessionsPerPrincipal+1 {
+		t.Errorf("%d sessions kept", n)
+	}
+	_ = os.Remove(filepath.Join(e.dir, "viewer"))
+	e.w.Load()
+	e.signIn("sre")
+	if n := len(e.auth.sessions); n != 2 {
+		t.Errorf("%d sessions kept after the principal was removed, want sre's 2", n)
+	}
+}
+
+func TestConsoleSessionExpires(t *testing.T) {
+	e := newRestEnv(t, "")
+	c := e.signIn("sre")
+	e.auth.mu.Lock()
+	for id, s := range e.auth.sessions {
+		if left := time.Until(s.expires); left > 12*time.Hour || left < 11*time.Hour {
+			t.Errorf("session lasts %s", left)
+		}
+		s.expires = time.Now().Add(-time.Second)
+		e.auth.sessions[id] = s
+	}
+	e.auth.mu.Unlock()
+	if r := e.browse(c, "GET", "/v1/incidents", "", nil); r.StatusCode != 401 {
+		t.Errorf("an expired session still works: %s", r.Status)
+	}
+}
+
+func TestRequestBodiesAreLimited(t *testing.T) {
+	e := newRestEnv(t, "")
+	e.want(413, "", "POST", "/v1/session", `{"token":"`+strings.Repeat("x", maxBodyBytes)+`"}`)
+}
+
+// Rejecting is permanent and an outcome ends a claim, so a script that
+// forgets the field must hear about it.
+func TestDecisionsAndOutcomesMustBeExplicit(t *testing.T) {
+	e := newRestEnv(t, "")
+	_, id := e.proposal("a")
+	for _, body := range []string{`{}`, `null`, `{"reason":"looks good"}`, `{"approve":null}`} {
+		e.want(400, "sre", "POST", "/v1/proposals/"+id+"/decision", body)
+	}
+	for _, body := range []string{`{}`, `null`, `{"detail":"done"}`} {
+		e.want(400, "argo", "POST", "/v1/proposals/"+id+"/outcome", body)
+	}
+	if p := e.store.ListProposals("", "")[0]; p.State != api.ProposalPending || p.UnapprovedApply {
+		t.Errorf("changed anyway: %+v", p)
+	}
+}
+
 // --- Claims -------------------------------------------------------------------
 
 func TestOnlyOneConsumerCanClaimAProposal(t *testing.T) {
@@ -257,11 +336,15 @@ func TestOnlyOneConsumerCanClaimAProposal(t *testing.T) {
 	e.want(409, "argo", "POST", p+"/claim", `{}`) // not approved yet
 	e.want(200, "sre", "POST", p+"/decision", `{"approve":true}`)
 	e.want(400, "argo", "POST", p+"/claim", `{"leaseSeconds":3601}`)
-	e.want(200, "argo", "POST", p+"/claim", `{}`)
-	e.want(200, "argo", "POST", p+"/claim", `{"leaseSeconds":60}`) // extend
+	e.want(400, "argo", "POST", p+"/claim", `{"claimId":"`+strings.Repeat("x", maxClaimID+1)+`"}`)
+	e.want(200, "argo", "POST", p+"/claim", `{"claimId":"run-1"}`)
+	e.want(200, "argo", "POST", p+"/claim", `{"claimId":"run-1","leaseSeconds":60}`) // extend
+	e.want(409, "argo", "POST", p+"/claim", `{}`)                                    // another worker with the same token
+	e.want(409, "argo", "POST", p+"/claim", `{"claimId":"run-2"}`)
+	e.want(409, "argo", "POST", p+"/outcome", `{"success":true,"claimId":"run-2"}`)
 	e.want(409, "flux", "POST", p+"/claim", `{}`)
 	e.want(409, "flux", "POST", p+"/outcome", `{"success":true}`)
-	e.want(204, "argo", "POST", p+"/outcome", `{"success":false,"detail":"webhook"}`)
+	e.want(204, "argo", "POST", p+"/outcome", `{"success":false,"detail":"webhook","claimId":"run-1"}`)
 	e.want(204, "argo", "POST", p+"/outcome", `{"success":true}`)
 	e.want(204, "argo", "POST", p+"/outcome", `{"success":true}`) // a retry
 	e.want(409, "flux", "POST", p+"/outcome", `{"success":false}`)
@@ -275,7 +358,7 @@ func TestAnExpiredClaimReturnsToApproved(t *testing.T) {
 	if _, err := e.store.Decide(id, "sre", api.DecisionRequest{Approve: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.store.Claim(id, "argo", 30*time.Millisecond); err != nil {
+	if _, err := e.store.Claim(id, "argo", "", 30*time.Millisecond); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(50 * time.Millisecond)
@@ -287,15 +370,22 @@ func TestAnExpiredClaimReturnsToApproved(t *testing.T) {
 	if got := again.ListProposals(api.ProposalApproved, ""); len(got) != 1 || got[0].ClaimedBy != "" {
 		t.Fatalf("claim didn't expire: %+v", again.ListProposals("", ""))
 	}
-	if _, err := again.Claim(id, "flux", 0); err != nil {
-		t.Fatal(err)
+	p, err := again.Claim(id, "flux", "", 0)
+	if err != nil || p.ClaimID == "" {
+		t.Fatalf("%+v, %v", p, err)
 	}
 	// argo did apply it, late: refused while flux holds the claim.
-	if err := again.RecordOutcome(id, "argo", api.OutcomeRequest{Success: true}); err == nil {
-		t.Fatal("outcome accepted from a caller whose claim expired and was taken over")
+	// But it did change the cluster, so the trace says so, once.
+	for range 2 {
+		if err := again.RecordOutcome(id, "argo", api.OutcomeRequest{Success: true}); err == nil {
+			t.Fatal("outcome accepted from a caller whose claim expired and was taken over")
+		}
 	}
 	kinds := ""
 	ev, _ := again.Trace(inc)
+	if last := ev[len(ev)-1]; last.Kind != api.TraceProposalOutcome || last.Actor != "argo" || !strings.Contains(last.Error, "claimed by flux") || ev[len(ev)-2].Kind == last.Kind {
+		t.Errorf("the refused outcome isn't in the trace once: %+v", ev[len(ev)-2:])
+	}
 	for _, x := range ev {
 		kinds += string(x.Kind) + " "
 	}

@@ -30,14 +30,14 @@ People, `talamctl` and the systems that apply fixes use the REST API on port 844
 - **Roles.** `viewer` reads, `approver` decides, `applier` claims and reports outcomes. Give the system that applies fixes `applier` only, so it can't approve its own changes.
 - **Cluster scope.** A principal limited to some clusters gets the same `404` for another cluster's incident as for one that doesn't exist, and counts in `/v1/stats` cover its own clusters only. Policies are fleet-wide and readable by every principal.
 - **Identity comes from the token.** `decidedBy`, `claimedBy` and `appliedBy` are the principal's name. A request that tries to set them is refused.
-- **Console sessions.** Signing in exchanges the token for a random session in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie, for at most 12 hours. The page never stores the token. Sessions live in the server's memory, and each request looks the principal up again, so revoking a token ends its sessions. State-changing requests from other sites are refused.
+- **Console sessions.** Signing in exchanges the token for a random session in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie, for at most 12 hours. The page never stores the token. Sessions live in the server's memory, and each request looks the principal up again, so revoking a token ends its sessions. A principal has at most 20 sessions; signing in again ends its oldest one. State-changing requests from other sites are refused.
 - **What it doesn't do.** No single sign-on, no rate limiting, and no lockout; tokens are 256 bits of randomness, so guessing isn't practical. A token never expires by itself: rotate it.
 
 Port 8081 serves `/healthz`, `/readyz` and `/metrics` over plain HTTP, without authentication, for the kubelet and Prometheus. It returns counts only, never the name of a cluster or resource. The `talam-server` Service doesn't expose it.
 
 ## One active server
 
-Replicas elect a leader with a Lease, and only the leader opens the store or listens for connections. Before every write the leader checks that it renewed the lease recently enough that no other replica can have taken it, so a paused replica that wakes up can't overwrite its successor's state. The server's Role allows it to read and update that one Lease by name.
+Replicas elect a leader with a Lease, and only the leader opens the store or listens for connections. Each write goes to a temporary file first. Just before that file replaces the store, the leader checks that it renewed the lease recently enough that no other replica can have taken it. So a paused replica that wakes up stops instead of overwriting its successor's state. What remains is a pause between that check and the rename that follows it immediately; opening the store closes most of that gap too, by deleting the temporary files of earlier leaders. The server's Role allows it to read and update that one Lease by name.
 
 ## Evidence redaction
 

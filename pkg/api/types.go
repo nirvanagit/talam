@@ -106,6 +106,7 @@ type RemediationProposal struct {
 	// ClaimedBy holds the claim until ClaimExpires. If no outcome arrives by
 	// then the proposal returns to Approved, for another system to claim.
 	ClaimedBy    string     `json:"claimedBy,omitempty"`
+	ClaimID      string     `json:"claimId,omitempty"`
 	ClaimExpires *time.Time `json:"claimExpires,omitempty"`
 	// AppliedBy identifies the external system or person that reported an
 	// outcome for this proposal — distinct from DecidedBy, which is whoever
@@ -135,6 +136,10 @@ type ClaimRequest struct {
 	// LeaseSeconds is how long the claim holds (default 900, at most 3600).
 	// Claim again before it ends to extend it.
 	LeaseSeconds int `json:"leaseSeconds,omitempty"`
+	// ClaimID tells apart workers that share a token. Choose one per worker
+	// or run and send it again to extend the claim or retry a request whose
+	// answer was lost. Left out, the server makes one up.
+	ClaimID string `json:"claimId,omitempty"`
 }
 
 // OutcomeRequest reports what happened when the caller applied, or tried to
@@ -142,6 +147,8 @@ type ClaimRequest struct {
 type OutcomeRequest struct {
 	Success bool   `json:"success"`
 	Detail  string `json:"detail,omitempty"`
+	// ClaimID, if set, must be the current claim's.
+	ClaimID string `json:"claimId,omitempty"`
 }
 
 // TraceEventKind names one step in an incident's investigation trace

@@ -21,11 +21,14 @@ import (
 const (
 	sessionCookie = "__Host-talam-session"
 	sessionMaxAge = 12 * time.Hour
-	maxSessions   = 1000
-	maxBodyBytes  = 1 << 20
+	// maxSessionsPerPrincipal bounds memory without letting one principal
+	// use up everyone's sessions.
+	maxSessionsPerPrincipal = 20
+	maxBodyBytes            = 1 << 20
 )
 
 type consoleSession struct {
+	principal string
 	tokenHash string
 	expires   time.Time
 }
@@ -128,17 +131,23 @@ func (a *Auth) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if a.sessions == nil {
 		a.sessions = map[string]consoleSession{}
 	}
+	set, mine, oldest := a.set(), 0, ""
 	for k, s := range a.sessions {
-		if now.After(s.expires) {
+		if _, ok := set.ByHash(s.tokenHash); !ok || now.After(s.expires) {
 			delete(a.sessions, k)
+			continue
+		}
+		if s.principal == p.Name {
+			mine++
+			if oldest == "" || s.expires.Before(a.sessions[oldest].expires) {
+				oldest = k
+			}
 		}
 	}
-	if len(a.sessions) >= maxSessions {
-		a.mu.Unlock()
-		http.Error(w, "too many console sessions", http.StatusServiceUnavailable)
-		return
+	if mine >= maxSessionsPerPrincipal {
+		delete(a.sessions, oldest)
 	}
-	a.sessions[id] = consoleSession{tokenHash: hash, expires: now.Add(sessionMaxAge)}
+	a.sessions[id] = consoleSession{principal: p.Name, tokenHash: hash, expires: now.Add(sessionMaxAge)}
 	a.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: id, Path: "/", MaxAge: int(sessionMaxAge.Seconds()),
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})

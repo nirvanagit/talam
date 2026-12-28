@@ -170,6 +170,9 @@ func main() {
 	}
 	httpServer := &http.Server{
 		Addr: *addr, Handler: srv.Routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+		// Anyone who can reach the port can open a connection; none may hold a
+		// request open.
+		ReadTimeout: 30 * time.Second, WriteTimeout: time.Minute,
 		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: restCerts.GetCertificate},
 		ErrorLog:  slog.NewLogLogger(log.Handler(), slog.LevelDebug), // handshake noise from scanners and probes
 	}
@@ -237,16 +240,23 @@ func main() {
 			grpcServer.Stop()
 		}
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_ = httpServer.Shutdown(shutdownCtx)
+	// A slow client must not hold up the hand-over: requests get a few
+	// seconds to finish, then their connections are cut.
+	httpCtx, httpDone := context.WithTimeout(context.Background(), 3*time.Second)
+	if err := httpServer.Shutdown(httpCtx); err != nil {
+		log.Warn("some requests didn't finish; closing their connections", "err", err)
+		_ = httpServer.Close()
+	}
+	httpDone()
 	mcpRegistry.Close()
 	<-flushed
+	// The last write. Anything still running, such as an explanation waiting
+	// for the LLM, can't write after this, so a standby may take over.
+	store.Close()
 	if elector != nil {
-		// Everything that writes has stopped and the last write is done, so a
-		// standby may take over now.
-		store.Flush()
-		if err := elector.Release(shutdownCtx); err != nil {
+		releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := elector.Release(releaseCtx); err != nil {
 			log.Warn("leader election: couldn't release the lease; a standby takes over when it expires", "err", err)
 		}
 	}

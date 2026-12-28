@@ -31,6 +31,7 @@ func main() {
 	tokenFile := flag.String("token-file", os.Getenv("TALAM_TOKEN_FILE"), "file holding your API token ($TALAM_TOKEN_FILE)")
 	caFile := flag.String("ca-file", os.Getenv("TALAM_CA_FILE"), "CA bundle that signs the server's certificate; default: the system's ($TALAM_CA_FILE)")
 	serverName := flag.String("tls-server-name", os.Getenv("TALAM_TLS_SERVER_NAME"), "name to verify on the server's certificate, if not the URL's host ($TALAM_TLS_SERVER_NAME)")
+	claimID := flag.String("claim-id", "", "for claim and outcome: an ID for this worker or run, so another one with the same token can't take over its claim")
 	flag.Usage = usage
 	flag.Parse()
 	args := flag.Args()
@@ -80,7 +81,7 @@ func main() {
 	case "approve", "reject":
 		c().do("POST", proposal("decision"), map[string]any{"approve": args[0] == "approve", "reason": arg(2)})
 	case "claim":
-		body := map[string]any{}
+		body := map[string]any{"claimId": *claimID}
 		if arg(2) != "" {
 			d, err := time.ParseDuration(arg(2))
 			fatalIf(err)
@@ -92,7 +93,7 @@ func main() {
 			fmt.Fprintln(os.Stderr, "usage: talamctl outcome <proposal-id> applied|failed [detail]")
 			os.Exit(2)
 		}
-		c().do("POST", proposal("outcome"), map[string]any{"success": arg(2) == "applied", "detail": arg(3)})
+		c().do("POST", proposal("outcome"), map[string]any{"success": arg(2) == "applied", "detail": arg(3), "claimId": *claimID})
 	default:
 		usage()
 		os.Exit(2)
@@ -114,7 +115,8 @@ Decide (approver role):
   reject  <id> [reason]              reject a pending proposal
 
 Apply (applier role):
-  claim   <id> [lease]               claim an approved proposal before applying it, e.g. 10m (default 15m)
+  claim   <id> [lease]               claim an approved proposal before applying it, e.g. 10m (default 15m);
+                                     to extend, pass -claim-id with the claimId it printed
   outcome <id> applied|failed [detail]
 
 Credentials and local commands:
