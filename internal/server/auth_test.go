@@ -337,6 +337,7 @@ func TestOnlyOneConsumerCanClaimAProposal(t *testing.T) {
 	e.want(200, "sre", "POST", p+"/decision", `{"approve":true}`)
 	e.want(400, "argo", "POST", p+"/claim", `{"leaseSeconds":3601}`)
 	e.want(400, "argo", "POST", p+"/claim", `{"claimId":"`+strings.Repeat("x", maxClaimID+1)+`"}`)
+	e.want(400, "argo", "POST", p+"/outcome", `{"success":true,"claimId":"`+strings.Repeat("x", maxClaimID+1)+`"}`)
 	e.want(200, "argo", "POST", p+"/claim", `{"claimId":"run-1"}`)
 	e.want(200, "argo", "POST", p+"/claim", `{"claimId":"run-1","leaseSeconds":60}`) // extend
 	e.want(409, "argo", "POST", p+"/claim", `{}`)                                    // another worker with the same token
