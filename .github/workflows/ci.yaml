@@ -26,6 +26,10 @@ jobs:
           fi
       - name: generated protobuf code is current
         run: make proto-check
+      - name: protocol stays compatible with main
+        run: |
+          git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
+          make proto-breaking
       - name: vet
         run: go vet ./...
       - name: test

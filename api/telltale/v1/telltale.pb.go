@@ -779,9 +779,9 @@ type ResourceRef struct {
 	Kind      string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
 	Namespace string                 `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
 	Name      string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	// API group, e.g. "networking.istio.io" vs "gateway.networking.k8s.io"
-	// for two kinds named Gateway. Empty for the core group, and from agents
-	// that don't set it.
+	// API group, set where the kind is ambiguous without it, e.g.
+	// "gateway.networking.k8s.io" for a Gateway API Gateway. Istio's Gateway
+	// leaves it empty. Part of the finding's identity when set.
 	Group         string `protobuf:"bytes,4,opt,name=group,proto3" json:"group,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

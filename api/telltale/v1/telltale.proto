@@ -110,9 +110,9 @@ message ResourceRef {
   string kind = 1;
   string namespace = 2;
   string name = 3;
-  // API group, e.g. "networking.istio.io" vs "gateway.networking.k8s.io"
-  // for two kinds named Gateway. Empty for the core group, and from agents
-  // that don't set it.
+  // API group, set where the kind is ambiguous without it, e.g.
+  // "gateway.networking.k8s.io" for a Gateway API Gateway. Istio's Gateway
+  // leaves it empty. Part of the finding's identity when set.
   string group = 4;
 }
 

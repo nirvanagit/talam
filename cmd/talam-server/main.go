@@ -116,6 +116,8 @@ func main() {
 			// Handshakes fail until it exists; there's no plaintext fallback.
 			log.Warn("telltale: no server certificate yet; agents can't connect until it exists", "err", err)
 		}
+		go certs.WatchExpiry(ctx, log, time.Hour)
+		srv.TelltaleCert = certs
 		lis, err := net.Listen("tcp", *telltaleAddr)
 		if err != nil {
 			log.Error("telltale listen failed", "addr", *telltaleAddr, "err", err)

@@ -8,7 +8,8 @@
 #   talam-agent-credentials  the agent's token and the CA bundle
 #
 # Secrets that already exist are left alone, so re-running `make deploy`
-# rotates nothing. Secrets are created with `kubectl create`, not `apply`,
+# rotates nothing, except a server certificate within 30 days of expiry: it
+# is reissued by the same CA, so agents need no change. Secrets are created with `kubectl create`, not `apply`,
 # so their data isn't copied into a last-applied annotation. The CA key
 # stays on this machine in $TELLTALE_DIR (gitignored) and never enters the
 # cluster.
@@ -27,7 +28,18 @@ umask 077
 mkdir -p "$DIR"
 
 if exists talam-server-tls; then
-  echo "telltale: talam-server-tls exists; keeping it"
+  secret_file() { $KUBECTL -n "$NS" get secret talam-server-tls -o jsonpath="{.data.$1}" | base64 -d; }
+  if secret_file 'tls\.crt' | openssl x509 -noout -checkend $((30 * 24 * 3600)) >/dev/null; then
+    echo "telltale: talam-server-tls exists; keeping it"
+  elif [ -f "$DIR/ca/ca.key" ] && [ "$(secret_file 'ca\.crt')" = "$(cat "$DIR/ca/ca.crt")" ]; then
+    $TALAMCTL telltale server-cert -ca "$DIR/ca" -out "$DIR/server" -hosts "$HOSTS"
+    $KUBECTL -n "$NS" create secret generic talam-server-tls --type=kubernetes.io/tls \
+      --from-file=tls.crt="$DIR/server/tls.crt" --from-file=tls.key="$DIR/server/tls.key" \
+      --from-file=ca.crt="$DIR/ca/ca.crt" --dry-run=client -o yaml | $KUBECTL replace -f - >/dev/null
+    echo "telltale: talam-server-tls was about to expire; reissued it with the same CA"
+  else
+    echo "telltale: WARNING: talam-server-tls expires within 30 days and its CA key isn't in $DIR/ca; every agent is locked out once it expires" >&2
+  fi
 else
   [ -f "$DIR/ca/ca.crt" ] || $TALAMCTL telltale ca -out "$DIR/ca"
   $TALAMCTL telltale server-cert -ca "$DIR/ca" -out "$DIR/server" -hosts "$HOSTS"

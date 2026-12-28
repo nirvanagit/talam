@@ -1,6 +1,8 @@
 package telltale
 
 import (
+	"bytes"
+	"context"
 	"crypto/x509"
 	"encoding/pem"
 	"io"
@@ -155,6 +157,40 @@ func TestServerCertificateCoversItsNamesAndChainsToTheCA(t *testing.T) {
 	}
 	if _, err := cert.Verify(x509.VerifyOptions{Roots: pool, DNSName: "evil.example"}); err == nil {
 		t.Error("certificate verified for a name it wasn't issued for")
+	}
+}
+
+// An expired server certificate locks every agent out, so the server warns
+// ahead of it, and stops warning once the certificate is replaced.
+func TestCertExpiryIsLoggedAndWarnedAbout(t *testing.T) {
+	caCert, caKey, _ := NewCA("ca", time.Hour)
+	for name, tc := range map[string]struct {
+		validity time.Duration
+		warn     bool
+	}{"fresh": {ExpiryWarning + time.Hour, false}, "expiring": {ExpiryWarning - time.Hour, true}} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			r := &CertReloader{CertPath: filepath.Join(dir, TLSCertFile), KeyPath: filepath.Join(dir, TLSKeyFile)}
+			if _, ok := r.NotAfter(); ok {
+				t.Fatal("an expiry without a certificate")
+			}
+			c, k, err := NewServerCert(caCert, caKey, []string{"one"}, tc.validity)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeFile(t, r.CertPath, string(c))
+			writeFile(t, r.KeyPath, string(k))
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel() // one check, then return
+			var buf bytes.Buffer
+			r.WatchExpiry(ctx, slog.New(slog.NewTextHandler(&buf, nil)), time.Hour)
+			if !strings.Contains(buf.String(), "notAfter=") {
+				t.Errorf("expiry not logged: %s", buf.String())
+			}
+			if got := strings.Contains(buf.String(), "expires soon"); got != tc.warn {
+				t.Errorf("warned = %v, want %v: %s", got, tc.warn, buf.String())
+			}
+		})
 	}
 }
 

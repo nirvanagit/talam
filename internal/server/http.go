@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nirvanagit/talam/internal/server/llm"
+	"github.com/nirvanagit/talam/internal/telltale"
 	"github.com/nirvanagit/talam/pkg/api"
 )
 
@@ -24,7 +25,9 @@ type Server struct {
 	Policies     *PolicyRegistry
 	// Telltale is the agent transport (ADR-0010); nil when disabled.
 	Telltale *Telltale
-	Log      *slog.Logger
+	// TelltaleCert is the certificate served to agents; nil when disabled.
+	TelltaleCert *telltale.CertReloader
+	Log          *slog.Logger
 }
 
 func (s *Server) Routes() http.Handler {
@@ -148,6 +151,11 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	stats := s.Store.Stats()
 	if s.Resolver != nil {
 		stats.LLMProvider = s.Resolver.Current().Name()
+	}
+	if s.TelltaleCert != nil {
+		if t, ok := s.TelltaleCert.NotAfter(); ok {
+			stats.TelltaleCertNotAfter = &t
+		}
 	}
 	writeJSON(w, http.StatusOK, stats)
 }

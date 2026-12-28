@@ -2,6 +2,7 @@ package telltale
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -11,6 +12,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"net"
 	"os"
@@ -75,6 +77,52 @@ func (r *CertReloader) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, e
 	}
 	r.cert, r.certRaw, r.keyRaw = &cert, certRaw, keyRaw
 	return r.cert, nil
+}
+
+// ExpiryWarning is how long before its expiry WatchExpiry starts warning
+// about the server certificate. Every agent is locked out once it expires.
+const ExpiryWarning = 30 * 24 * time.Hour
+
+// NotAfter returns when the certificate being served expires, and false if
+// there is none.
+func (r *CertReloader) NotAfter() (time.Time, bool) {
+	cert, err := r.GetCertificate(nil)
+	if err != nil || cert.Leaf == nil {
+		return time.Time{}, false
+	}
+	return cert.Leaf.NotAfter, true
+}
+
+// WatchExpiry logs the expiry of each certificate it finds, and a warning
+// every interval while the current one expires within ExpiryWarning (or has
+// expired). It returns when ctx is done.
+func (r *CertReloader) WatchExpiry(ctx context.Context, log *slog.Logger, interval time.Duration) {
+	var logged time.Time
+	check := func() {
+		notAfter, ok := r.NotAfter()
+		if !ok {
+			return
+		}
+		if !notAfter.Equal(logged) {
+			logged = notAfter
+			log.Info("telltale: serving certificate", "notAfter", notAfter)
+		}
+		if left := time.Until(notAfter); left < ExpiryWarning {
+			log.Warn("telltale: the server certificate expires soon; no agent can connect once it has. Issue a new one with the same CA (talamctl telltale server-cert)",
+				"notAfter", notAfter, "remaining", left.Round(time.Minute))
+		}
+	}
+	check()
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			check()
+		}
+	}
 }
 
 // ServerTLSConfig is the server side: TLS 1.3, certificate from r. Agents

@@ -517,6 +517,8 @@ type Stats struct {
 	AppliedProposals  int            `json:"appliedProposals"`
 	Clusters          []string       `json:"clusters"`
 	LLMProvider       string         `json:"llmProvider"`
+	// TelltaleCertNotAfter is when the certificate served to agents expires.
+	TelltaleCertNotAfter *time.Time `json:"telltaleCertNotAfter,omitempty"`
 }
 
 func (s *Store) Stats() Stats {

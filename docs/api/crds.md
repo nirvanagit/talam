@@ -57,6 +57,8 @@ talam-server polls the `ModelBinding` named in its `--model-binding-name` flag (
 
 If no `ModelBinding` is found (e.g. no Kubernetes access, or running talam-server outside a cluster per [`../components/server/README.md`](../components/server/README.md)), the server falls back to `ANTHROPIC_API_KEY`/`TALAM_LLM_MODEL` environment variables, then to a local `claude` CLI if one is on `PATH`.
 
+talam-server's Role can read only the Secrets it names: `talam-llm-credentials` and `mesh-mcp-credentials`. For an `apiKeySecretRef` or `authSecretRef` with another name, add that name to `resourceNames` in `deploy/server/rbac.yaml`.
+
 ## MCPServer
 
 ```yaml

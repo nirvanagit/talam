@@ -71,7 +71,8 @@ spec:
               - { key: tls.key, path: tls.key }
         # One key per cluster, its value the sha256 hashes of the cluster's
         # accepted tokens (one per line, at most two during a rotation).
-        # The server never holds a plaintext token.
+        # The server never holds a plaintext token, and its Role can't read the
+        # Secret holding a co-located agent's (rbac.yaml).
         - name: agent-tokens
           secret:
             secretName: talam-agent-tokens

@@ -10,7 +10,7 @@ LDFLAGS := -s -w -X github.com/nirvanagit/talam/internal/version.Version=$(VERSI
 # can never land in whatever cluster the current kubectl context points at.
 KUBECTL := kubectl --context kind-$(KIND_CLUSTER)
 
-.PHONY: build build-arch release-manifests test vet lint proto proto-check proto-tools talamctl-host \
+.PHONY: build build-arch release-manifests test vet lint proto proto-check proto-breaking proto-tools talamctl-host \
 	kind-up kind-down istio-install \
 	deploy demo scenarios verify \
 	up down logs-server logs-agent \
@@ -64,6 +64,16 @@ proto-check: proto ## Fail if the committed generated code isn't what `make prot
 		echo "api/telltale is out of date with telltale.proto; run make proto and commit:"; \
 		git status --porcelain -- api/telltale; git diff -- api/telltale | head -50; exit 1; \
 	fi
+
+# The base may predate the protocol (nothing to compare with then).
+PROTO_BASE ?= origin/main
+proto-breaking: $(TOOLS)/.buf-$(BUF_VERSION) ## Fail if telltale.proto breaks compatibility with PROTO_BASE
+	@git rev-parse --verify --quiet "$(PROTO_BASE)^{commit}" >/dev/null || { echo "$(PROTO_BASE) not found; fetch it first"; exit 1; }
+	@if git cat-file -e "$(PROTO_BASE):api/telltale/v1/telltale.proto" 2>/dev/null; then \
+		dir=$$(mktemp -d) && trap 'rm -rf "$$dir"' EXIT && \
+		git archive "$(PROTO_BASE)" api buf.yaml | tar -x -C "$$dir" && \
+		$(TOOLS)/buf breaking --against "$$dir" && echo "telltale.proto is compatible with $(PROTO_BASE)"; \
+	else echo "$(PROTO_BASE) has no telltale.proto; nothing to compare"; fi
 
 release-manifests: ## Render dist/talam-install.yaml for VERSION (e.g. make release-manifests VERSION=v0.1.0)
 	./scripts/render-install.sh $(VERSION) dist

@@ -39,8 +39,9 @@ const (
 
 // ResourceRef identifies a Kubernetes resource a finding is about.
 type ResourceRef struct {
-	// Group is the API group, set where a kind is ambiguous without it
-	// (Istio's and Gateway API's Gateway). Empty for the core group.
+	// Group is the API group, set where a kind is ambiguous without it: a
+	// Gateway API Gateway must set it. Istio's Gateway leaves it empty, so
+	// incidents opened before this field existed keep their identity.
 	Group     string `json:"group,omitempty"`
 	Kind      string `json:"kind"`
 	Namespace string `json:"namespace"`

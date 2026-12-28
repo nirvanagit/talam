@@ -61,9 +61,16 @@ kubectl -n $NS rollout restart deploy/talam-server
 
 Use `kubectl create`, not `kubectl apply`, for Secrets: `apply` copies their data into an annotation.
 
-- **More clusters.** Create a token for each one, add its hash as another key of `talam-agent-tokens`, and give its agent a `talam-agent-credentials` Secret with its own token. Add the server's external name to `-hosts` if agents reach it through a load balancer. A cluster is identified only by its token.
-- **Rotating a token.** Add the new token's hash to that cluster's key, on a line of its own after the old one. A key holds at most two hashes; with more, the server refuses the cluster. Replace the agent's Secret; the agent reconnects with the new token within seconds. Then remove the old hash. talam-server rereads `talam-agent-tokens` every 10 seconds.
-- **Revoking a cluster.** Delete its key from `talam-agent-tokens`. Its stream ends within 10 seconds, and it can't reconnect.
+- **More clusters.** Wait for the release that authenticates the REST API, or tunnel port 8443: a remote agent also needs that port for its incident mirror, and it's still plaintext and open to anyone who can reach it. Then create a token for each one, add its hash as another key of `talam-agent-tokens`, and give its agent a `talam-agent-credentials` Secret with its own token. Add the server's external name to `-hosts` if agents reach it through a load balancer. A cluster is identified only by its token.
+- **Rotating a token.** Add the new token's hash to that cluster's key, on a line of its own after the old one. A key holds at most two hashes; with more, the server refuses the cluster. Replace the agent's Secret; the agent reconnects with the new token within seconds. Then remove the old hash. The server sees a change to `talam-agent-tokens` after about a minute: the kubelet updates the mounted Secret, and the server rereads it every 10 seconds.
+- **Revoking a cluster.** Delete its key from `talam-agent-tokens`. Its stream ends when the server sees the change, after about a minute, and it can't reconnect. If it's urgent, also run `kubectl -n $NS rollout restart deploy/talam-server`.
+- **Renewing the server certificate.** It's valid for 365 days, and no agent can connect once it expires. talam-server warns in its log during the last 30 days, and `talamctl stats` shows `telltaleCertNotAfter`. Run the `server-cert` command above again with the same CA, then replace the Secret. Agents and the server need no restart:
+
+  ```bash
+  kubectl -n $NS create secret generic talam-server-tls --type=kubernetes.io/tls \
+    --from-file=tls.crt=telltale/server/tls.crt --from-file=tls.key=telltale/server/tls.key \
+    --dry-run=client -o yaml | kubectl replace -f -
+  ```
 
 ## 3. Give talam-server an LLM credential
 
@@ -84,6 +91,8 @@ spec:
     key: apiKey
 YAML
 ```
+
+talam-server can read only the Secrets its Role names: `talam-llm-credentials` and `mesh-mcp-credentials`. If your `ModelBinding` or `MCPServer` uses another name, add it to `resourceNames` in the `talam-server` Role.
 
 Without a credential, talam still scans, opens incidents and checks policies, but explanations and proposals fail. See [`ModelBinding`](api/crds.md#modelbinding) for other providers.
 
@@ -151,7 +160,7 @@ Apply the newer release's `talam-crds.yaml` and `talam-install.yaml` the same wa
 
 v0.1.0 agents post findings over plain HTTP. This version replaces that with Telltale, so the server and every agent need credentials, and each `MeshDiagnostics` needs a `telltale` section. Incidents, proposals and history are kept.
 
-1. Create the credentials as in [step 2](#2-create-the-telltale-credentials), in the existing `talam-system` namespace. Skip its last line; the server restarts in the next step. Use each cluster's existing `clusterName` as `CLUSTER`, so its incidents carry on under the same name.
+1. Create the credentials as in [step 2](#2-create-the-telltale-credentials), in the existing `talam-system` namespace. Skip its last line; the server restarts in the next step. Use each cluster's existing `clusterName` as `CLUSTER`, so its incidents carry on under the same name. If your `ModelBinding` or an `MCPServer` uses a Secret not named `talam-llm-credentials` or `mesh-mcp-credentials`, add its name to the `talam-server` Role after step 2, because the server no longer reads every Secret in its namespace.
 2. Apply the new release's CRDs, then the install bundle:
 
    ```bash
