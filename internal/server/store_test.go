@@ -2,6 +2,8 @@ package server
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -445,5 +447,61 @@ func TestIncidentCompleteTrueOnceAllPerformed(t *testing.T) {
 	inc, _ := s.GetIncident(news[0].ID)
 	if !inc.Complete {
 		t.Fatal("an incident whose only proposal was Applied should be Complete")
+	}
+}
+
+// Losing the lease while the file is being written must not replace the
+// successor's state: the check comes after the slow part, not before.
+func TestGuardIsCheckedAfterTheDataIsWritten(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.json")
+	s, err := NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("successor"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.SetGuard(func() error {
+		if fi, err := os.Stat(s.tmp); err != nil || fi.Size() == 0 {
+			t.Errorf("the guard ran before the write: %v", err)
+		}
+		return os.ErrPermission
+	})
+	s.ClusterConnected("a", "", "", nil)
+	if got, _ := os.ReadFile(path); string(got) != "successor" {
+		t.Errorf("the file was replaced by %q", got)
+	}
+}
+
+func TestClosedStoreWritesNothingMore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.json")
+	s, _ := NewStore(path)
+	s.ClusterConnected("a", "", "", nil)
+	s.Close()
+	before, _ := os.ReadFile(path)
+	s.ClusterConnected("b", "", "", nil)
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Error("written after Close")
+	}
+	if s.Durable() == nil {
+		t.Error("a change after Close was called durable")
+	}
+}
+
+// Opening the store removes what a crashed or paused former leader left.
+func TestOpeningTheStoreRemovesOldTemporaryFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.json")
+	old, _ := NewStore(path)
+	for _, f := range []string{old.tmp, path + ".tmp"} {
+		if err := os.WriteFile(f, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next, err := NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(path + ".tmp*"); len(left) != 0 || next.tmp == old.tmp {
+		t.Errorf("left %v", left)
 	}
 }

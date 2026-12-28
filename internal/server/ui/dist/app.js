@@ -131,7 +131,8 @@ function traceDetail(ev) {
 }
 
 async function renderIncidentDetail() {
-  if (!selectedIncident) return;
+  if (!selectedIncident) return fill('#incident-detail', []);
+  const at = signedInSince;
   let inc, trace;
   try {
     [inc, trace] = await Promise.all([
@@ -139,9 +140,10 @@ async function renderIncidentDetail() {
       j(`/v1/incidents/${encodeURIComponent(selectedIncident)}/trace`),
     ]);
   } catch (e) {
+    if (at !== signedInSince) return;
     return fill('#incident-detail', h('div', { class: 'err' }, String(e)));
   }
-  if (!changed('detail', [inc, trace])) return;
+  if (at !== signedInSince || !changed('detail', [inc, trace])) return;
   const f = latestFinding(inc);
   fill('#incident-detail', [
     h('div', { class: 'top' }, badge(inc.state), h('span', { class: 'res' }, inc.id)),
@@ -262,12 +264,18 @@ function renderPolicies(list) {
 
 // --- Refresh loop -----------------------------------------------------------
 
+// Changes at every sign-in and sign-out. An answer that was asked for by the
+// previous user must not be shown to the next one.
+let signedInSince = 0;
+
 async function refresh() {
   if (!me) return;
+  const at = signedInSince;
   try {
     const [stats, incidents, proposals, compliance, policies] = await Promise.all([
       j('/v1/stats'), j('/v1/incidents'), j('/v1/proposals'), j('/v1/compliance'), j('/v1/policies'),
     ]);
+    if (at !== signedInSince) return;
     $('#provider').textContent = 'LLM: ' + (stats.llmProvider || 'unresolved');
     const nonCompliant = compliance.reduce((n, c) => n + (c.report.summaries || []).filter((s) => s.status === 'NonCompliant').length, 0);
     fill('#stats', [
@@ -284,7 +292,7 @@ async function refresh() {
     if (changed('policies', policies)) renderPolicies(policies);
     await renderIncidentDetail();
   } catch (e) {
-    if (!me) return; // signed out meanwhile
+    if (at !== signedInSince) return;
     fill('#stats', h('div', { class: 'err' }, 'Refresh failed: ' + e));
   }
 }
@@ -299,6 +307,7 @@ function showTab(tab) {
 
 function showLogin() {
   me = null;
+  signedInSince++;
   selectedIncident = null;
   for (const k of Object.keys(rendered)) delete rendered[k];
   // Leave no cluster data on a signed-out page.
@@ -310,6 +319,7 @@ function showLogin() {
 
 function showApp(principal) {
   me = principal;
+  signedInSince++;
   $('#user-name').textContent = me.name;
   $('#login').hidden = true;
   $('#app').hidden = false;

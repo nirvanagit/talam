@@ -4,6 +4,7 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -178,11 +179,19 @@ func (s *Server) changed(w http.ResponseWriter, v any, err error) {
 // external system claims approved proposals and applies them (ADR-0007).
 func (s *Server) handleDecide(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.proposalFor(w, r)
-	var req api.DecisionRequest
+	// Rejecting is permanent, so leaving "approve" out must not mean "no".
+	var req struct {
+		Approve *bool  `json:"approve"`
+		Reason  string `json:"reason"`
+	}
 	if !ok || !readJSON(w, r, &req) {
 		return
 	}
-	p, err := s.Store.Decide(id, principal(r).Name, req)
+	if req.Approve == nil {
+		http.Error(w, `"approve" is required: true or false`, http.StatusBadRequest)
+		return
+	}
+	p, err := s.Store.Decide(id, principal(r).Name, api.DecisionRequest{Approve: *req.Approve, Reason: req.Reason})
 	s.changed(w, p, err)
 }
 
@@ -198,17 +207,29 @@ func (s *Server) handleClaim(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "leaseSeconds must be between 1 and 3600", http.StatusBadRequest)
 		return
 	}
-	p, err := s.Store.Claim(id, principal(r).Name, time.Duration(req.LeaseSeconds)*time.Second)
+	if len(req.ClaimID) > maxClaimID {
+		http.Error(w, fmt.Sprintf("claimId is at most %d bytes", maxClaimID), http.StatusBadRequest)
+		return
+	}
+	p, err := s.Store.Claim(id, principal(r).Name, req.ClaimID, time.Duration(req.LeaseSeconds)*time.Second)
 	s.changed(w, p, err)
 }
 
 func (s *Server) handleOutcome(w http.ResponseWriter, r *http.Request) {
 	id, ok := s.proposalFor(w, r)
-	var req api.OutcomeRequest
+	var req struct {
+		Success *bool  `json:"success"`
+		Detail  string `json:"detail"`
+		ClaimID string `json:"claimId"`
+	}
 	if !ok || !readJSON(w, r, &req) {
 		return
 	}
-	s.changed(w, nil, s.Store.RecordOutcome(id, principal(r).Name, req))
+	if req.Success == nil {
+		http.Error(w, `"success" is required: true or false`, http.StatusBadRequest)
+		return
+	}
+	s.changed(w, nil, s.Store.RecordOutcome(id, principal(r).Name, api.OutcomeRequest{Success: *req.Success, Detail: req.Detail, ClaimID: req.ClaimID}))
 }
 
 func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {

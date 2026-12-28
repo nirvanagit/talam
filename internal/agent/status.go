@@ -28,7 +28,13 @@ type StatusReporter struct {
 	Log     *slog.Logger
 
 	written map[string]metav1.Condition
+	readAt  time.Time
 }
+
+// rereadStatus is how often the conditions are read back: the operator sets
+// Connected to Unknown while the agent isn't running or can't be seen, and
+// this agent may not have been restarted.
+const rereadStatus = time.Minute
 
 // Run writes the conditions when they change, checking every interval.
 func (r *StatusReporter) Run(ctx context.Context, interval time.Duration) {
@@ -47,12 +53,12 @@ func (r *StatusReporter) Run(ctx context.Context, interval time.Duration) {
 }
 
 func (r *StatusReporter) sync(ctx context.Context) error {
-	if r.written == nil {
+	if r.written == nil || time.Since(r.readAt) > rereadStatus {
 		obj, err := r.Dynamic.Resource(gvrTalamAgent).Get(ctx, r.Name, metav1.GetOptions{})
 		if err != nil {
 			return err
 		}
-		r.written = readConditions(obj)
+		r.written, r.readAt = readConditions(obj), time.Now()
 	}
 	want := conditions(r.State())
 	changed := len(r.written) != len(want)

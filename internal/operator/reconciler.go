@@ -470,8 +470,25 @@ func (r *Reconciler) updateStatus(ctx context.Context, ta *unstructured.Unstruct
 		return err
 	}
 	unstructured.RemoveNestedField(fresh.Object, "status", "message")
+	if !healthy {
+		markConnectionUnknown(fresh)
+	}
 	_, err = r.Dynamic.Resource(gvrTalamAgent).UpdateStatus(ctx, fresh, metav1.UpdateOptions{})
 	return err
+}
+
+// markConnectionUnknown replaces what the agent last said about its
+// connection. Only a running agent updates that, so without one it would stay
+// True forever. The agent writes it again once it runs.
+func markConnectionUnknown(ta *unstructured.Unstructured) {
+	conds, _, _ := unstructured.NestedSlice(ta.Object, "status", "conditions")
+	for _, c := range conds {
+		if m, ok := c.(map[string]any); ok && m["type"] == "Connected" && m["status"] != "Unknown" {
+			m["status"], m["reason"], m["message"] = "Unknown", "AgentNotReady", "the agent isn't running or ready"
+			m["lastTransitionTime"] = time.Now().UTC().Format(time.RFC3339)
+			_ = unstructured.SetNestedSlice(ta.Object, conds, "status", "conditions")
+		}
+	}
 }
 
 // setStatusMessage reports why a TalamAgent can't be reconciled.

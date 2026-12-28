@@ -182,6 +182,7 @@ kubectl -n talam-system scale deploy/talam-server --replicas=2
 
 - The standby reports not ready on purpose, so the Service never sends it traffic: `kubectl get deploy` shows `1/2`. `/healthz` on port 8081 stays healthy.
 - Both replicas mount the same volume. With the default `ReadWriteOnce` claim they must run on the same node, which covers a crash but not the loss of the node. For that, use a `ReadWriteMany` StorageClass.
+- With one replica, leader election still applies. If the Kubernetes API server can't be reached for 10 seconds, talam-server exits, and it starts serving again only once the API server is back. The console, the REST API and agent reports are down until then; agents keep their latest report and send it afterwards. If you never run a second replica, you can avoid this by setting `-leader-elect=false` in the Deployment. Never scale up with that setting: two servers would overwrite each other's state.
 - Console sessions live in the active replica's memory, so people sign in again after a failover.
 - The Deployment uses the `Recreate` strategy, so an upgrade still stops both replicas for a few seconds. Agents reconnect by themselves.
 
