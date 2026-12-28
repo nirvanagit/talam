@@ -643,6 +643,34 @@ func TestTelltalePushesPolicySetsAndAppliesCurrentComplianceOnly(t *testing.T) {
 	}
 }
 
+// An agent resends its unchanged compliance report on every new stream and
+// after every policy set push. Applying it again would add the same
+// findings to every policy incident's history once more.
+func TestTelltaleAppliesAnUnchangedComplianceReportOnce(t *testing.T) {
+	h := newHarness(t, TelltaleConfig{}, "", nil)
+	h.reg.Set([]policy.Policy{{Name: "mtls", Severity: mesh.SeverityCritical, Check: policy.CheckRef{ID: "istio.mtls.strict"}, RaiseIncident: true}})
+	a, _ := h.connect("c1")
+	ps := a.expect().GetPolicies()
+	nc := policy.Result{Policy: "mtls", Status: policy.StatusNonCompliant, Severity: mesh.SeverityCritical, Target: mesh.ResourceRef{Kind: "Namespace", Namespace: "shop", Name: "shop"}}
+	for range 3 {
+		msg, m := complianceMsg(t, complianceReport("c1", ps.Version, nc))
+		a.send(msg)
+		a.expectAck(m.Nonce, m.Version)
+	}
+	inc := h.store.ListIncidents("c1")
+	if len(inc) != 1 || len(inc[0].Findings) != 1 {
+		t.Fatalf("unchanged report applied more than once: %d incidents, %d findings", len(inc), len(inc[0].Findings))
+	}
+	// A changed report is applied.
+	nc.Message = "changed"
+	msg, m := complianceMsg(t, complianceReport("c1", ps.Version, nc))
+	a.send(msg)
+	a.expectAck(m.Nonce, m.Version)
+	if n := len(h.store.ListIncidents("c1")[0].Findings); n != 2 {
+		t.Fatalf("changed report not applied: %d findings", n)
+	}
+}
+
 // Until the server has read its policies it pushes no set (an empty one
 // would close every policy incident), and reports change no incident.
 func TestTelltaleSendsNoPolicySetUntilPoliciesAreLoaded(t *testing.T) {

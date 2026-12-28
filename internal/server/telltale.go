@@ -561,13 +561,21 @@ func (s *session) applyCompliance(m *pb.ComplianceReport) error {
 		return s.nack("compliance", m.GetNonce(), m.GetVersion(), err.Error())
 	}
 	var news []api.Incident
-	var authoritative bool
+	var authoritative, unchanged bool
 	if err := s.apply(func() {
 		set := s.t.Policies.SetFor(s.rs.cluster)
 		authoritative = s.t.Policies.Loaded() && report.PolicySetVersion == set.Version
+		if authoritative && s.t.Store.ComplianceAlreadyApplied(s.rs.cluster, report.Version) {
+			unchanged = true
+			return
+		}
 		news = s.t.Store.IngestCompliance(report, authoritative, ipolicy.Findings(set, report))
 	}); err != nil {
 		return err
+	}
+	if unchanged {
+		s.log.Debug("telltale: compliance report unchanged; already applied", "version", m.GetVersion())
+		return s.ack(m.GetNonce(), m.GetVersion())
 	}
 	s.log.Info("telltale: compliance report stored", "version", m.GetVersion(), "policySet", report.PolicySetVersion, "results", len(report.Results), "applied", authoritative)
 	if len(news) > 0 && s.t.OnNewIncidents != nil {

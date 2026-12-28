@@ -636,6 +636,27 @@ func truncateString(s string) string {
 type ComplianceEntry struct {
 	ReceivedAt time.Time               `json:"receivedAt"`
 	Report     policy.ComplianceReport `json:"report"`
+	// Applied is set when the report opened and resolved incidents (it
+	// evaluated the policy set the server held when it arrived).
+	Applied bool `json:"applied,omitempty"`
+}
+
+// ComplianceAlreadyApplied reports whether version is the cluster's stored
+// report and was applied. If so it only refreshes when the report was last
+// received: an agent resends its unchanged report on every new stream and
+// every keepalive interval, and applying it again would add the same
+// findings to every policy incident's history once more.
+func (s *Store) ComplianceAlreadyApplied(cluster, version string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev := s.Compliance[cluster]
+	if prev == nil || !prev.Applied || version == "" || prev.Report.Version != version {
+		return false
+	}
+	now := time.Now().UTC()
+	prev.ReceivedAt = now
+	s.clusterLocked(cluster).LastSeen = now
+	return true
 }
 
 // IngestCompliance stores a cluster's compliance report, replacing its last
@@ -648,7 +669,7 @@ func (s *Store) IngestCompliance(report policy.ComplianceReport, authoritative b
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.clusterLocked(report.Cluster).LastSeen = time.Now().UTC()
-	s.Compliance[report.Cluster] = &ComplianceEntry{ReceivedAt: time.Now().UTC(), Report: report}
+	s.Compliance[report.Cluster] = &ComplianceEntry{ReceivedAt: time.Now().UTC(), Report: report, Applied: authoritative}
 	if !authoritative {
 		s.persistLocked()
 		return nil
