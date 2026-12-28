@@ -22,6 +22,12 @@ type DestinationRule struct {
 	Name      string   `json:"name"`
 	Host      string   `json:"host"`
 	Subsets   []Subset `json:"subsets,omitempty"`
+	// TLSMode is spec.trafficPolicy.tls.mode: how clients of this host
+	// originate TLS (ISTIO_MUTUAL, DISABLE, SIMPLE, MUTUAL), or "" if unset.
+	TLSMode string `json:"tlsMode,omitempty"`
+	// PortTLSModes is trafficPolicy.portLevelSettings[].tls.mode by port
+	// number, overriding TLSMode for that port.
+	PortTLSModes map[string]string `json:"portTlsModes,omitempty"`
 	// ResourceVersion is carried into evidence so a remediation proposal can
 	// be gated on it at apply time: if the live object has moved on since the
 	// proposal was generated, the applier refuses to apply an index-based
@@ -33,19 +39,36 @@ type DestinationRule struct {
 type Subset struct {
 	Name   string            `json:"name"`
 	Labels map[string]string `json:"labels,omitempty"`
+	// TLSMode is the subset's own trafficPolicy.tls.mode, overriding the
+	// rule's for traffic routed to this subset.
+	TLSMode string `json:"tlsMode,omitempty"`
 }
 
 // VirtualService is a minimal view of networking.istio.io/v1 VirtualService.
 type VirtualService struct {
-	Namespace        string   `json:"namespace"`
-	Name             string   `json:"name"`
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+	// CreatedAt is metadata.creationTimestamp (RFC 3339). When several
+	// VirtualServices claim one host for in-mesh traffic, Istio uses one,
+	// in practice the oldest, and ignores the others.
+	CreatedAt        string   `json:"createdAt,omitempty"`
 	Hosts            []string `json:"hosts,omitempty"`
 	Gateways         []string `json:"gateways,omitempty"`
 	DestinationHosts []string `json:"destinationHosts,omitempty"`
-	ResourceVersion  string   `json:"resourceVersion"`
+	// Destinations are the route destinations across http, tcp and tls
+	// routes, with the subset and port each one names.
+	Destinations    []Destination `json:"destinations,omitempty"`
+	ResourceVersion string        `json:"resourceVersion"`
 }
 
 // Gateway is a minimal view of networking.istio.io/v1 Gateway.
+// Destination is one route destination of a VirtualService.
+type Destination struct {
+	Host   string `json:"host"`
+	Subset string `json:"subset,omitempty"`
+	Port   int64  `json:"port,omitempty"`
+}
+
 type Gateway struct {
 	Namespace       string            `json:"namespace"`
 	Name            string            `json:"name"`
@@ -84,6 +107,12 @@ type PeerAuthentication struct {
 type AuthorizationPolicy struct {
 	Namespace string `json:"namespace"`
 	Name      string `json:"name"`
+	// Selector is selector.matchLabels; empty means the whole namespace
+	// (unless a targetRef is set, see Targeted).
+	Selector map[string]string `json:"selector,omitempty"`
+	// MatchesAll is true when some rule has no from, to or when: that rule
+	// matches every request in the policy's scope.
+	MatchesAll bool `json:"matchesAll,omitempty"`
 	// Targeted is true when spec.selector.matchLabels is non-empty or
 	// spec.targetRef(s) is set, i.e. the policy does not apply to the whole
 	// namespace.

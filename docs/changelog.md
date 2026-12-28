@@ -4,6 +4,20 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ## [Unreleased]
 
+### Added
+
+- **Four analyzers for common production failures** ([catalog](api/analyzer-catalog.md)):
+  - `istio.virtualservice.missing-subset`: a route names a subset no DestinationRule defines (503 `NR`).
+  - `istio.peerauth.mtls-mismatch`: a DestinationRule disables or replaces Istio mTLS toward STRICT workloads (connection resets).
+  - `istio.authz.deny-all-shadow`: a DENY policy with an empty rule overrides ALLOW policies (403).
+  - `istio.sidecar.injection-skew`: pods in an injection-enabled namespace running without a proxy.
+  - `istio.virtualservice.host-conflict`: a second VirtualService for the same host, which Istio silently ignores.
+- **Scenario lab** (`deploy/scenarios`, `make scenarios`): each misconfiguration on a live kind cluster next to a healthy namespace, showing what a client actually gets.
+- **Fewer false incidents**, found by the scenario lab:
+  - `orphaned-subset` and `unbound-selector` opened and then resolved an incident whenever a pod was still starting during a rollout. They now count pods that are starting as live.
+  - `missing-subset` and `dangling-host` no longer report VirtualServices that Istio ignores.
+- The collector reads DestinationRule TLS modes (rule, port and subset level), VirtualService destination subsets and ports, and AuthorizationPolicy selectors and empty rules.
+
 ## [v0.1.0] — 2026-12-28
 
 **First tagged release, a preview.** It's the first version with published images, an install bundle and a license. The entry further down titled "Untagged development build" describes earlier work that was never tagged or published. The "Breaking" items below are relative to that build and matter only if you ran it from source.

@@ -139,3 +139,62 @@ func TestSnapshotSurvivesPolicyOnlyListFailures(t *testing.T) {
 		t.Error("a pods list failure must still fail the snapshot")
 	}
 }
+
+// The fields the real-world analyzers read, parsed from the shapes users
+// actually write (including `rules: [{}]`, which must not panic).
+func TestSnapshotCollectsRoutingAndTLSDetail(t *testing.T) {
+	listKinds := map[schema.GroupVersionResource]string{
+		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList",
+		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
+		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
+		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
+	}
+	objects := []runtime.Object{
+		obj("networking.istio.io/v1", "DestinationRule", "shop", "web", map[string]any{"spec": map[string]any{
+			"host": "web",
+			"trafficPolicy": map[string]any{
+				"tls":               map[string]any{"mode": "DISABLE"},
+				"portLevelSettings": []any{map[string]any{"port": map[string]any{"number": int64(9090)}, "tls": map[string]any{"mode": "SIMPLE"}}},
+			},
+			"subsets": []any{map[string]any{"name": "v2", "labels": map[string]any{"version": "v2"}, "trafficPolicy": map[string]any{"tls": map[string]any{"mode": "ISTIO_MUTUAL"}}}},
+		}}),
+		obj("networking.istio.io/v1", "VirtualService", "shop", "web", map[string]any{"spec": map[string]any{
+			"hosts": []any{"web"},
+			"http": []any{map[string]any{"route": []any{
+				map[string]any{"destination": map[string]any{"host": "web", "subset": "v2", "port": map[string]any{"number": int64(8080)}}},
+			}}},
+		}}),
+		obj("security.istio.io/v1", "AuthorizationPolicy", "shop", "deny-everything", map[string]any{"spec": map[string]any{
+			"action": "DENY", "rules": []any{map[string]any{}},
+		}}),
+		obj("security.istio.io/v1", "AuthorizationPolicy", "shop", "deny-admin", map[string]any{"spec": map[string]any{
+			"action":   "DENY",
+			"selector": map[string]any{"matchLabels": map[string]any{"app": "web"}},
+			"rules":    []any{map[string]any{"to": []any{map[string]any{"operation": map[string]any{"paths": []any{"/admin"}}}}}},
+		}}),
+	}
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, objects...)
+	snap, err := NewCollector(client, "c1").Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := snap.BackendState.(*istiostate.State)
+
+	dr := st.DestinationRules[0]
+	if dr.TLSMode != "DISABLE" || dr.PortTLSModes["9090"] != "SIMPLE" || dr.Subsets[0].TLSMode != "ISTIO_MUTUAL" {
+		t.Errorf("DestinationRule TLS = %+v", dr)
+	}
+	if got := st.VirtualServices[0].Destinations; len(got) != 1 || got[0] != (istiostate.Destination{Host: "web", Subset: "v2", Port: 8080}) {
+		t.Errorf("VirtualService destinations = %+v", got)
+	}
+	aps := map[string]istiostate.AuthorizationPolicy{}
+	for _, ap := range st.AuthorizationPolicies {
+		aps[ap.Name] = ap
+	}
+	if ap := aps["deny-everything"]; !ap.MatchesAll || ap.Action != "DENY" {
+		t.Errorf("empty rule must match everything: %+v", ap)
+	}
+	if ap := aps["deny-admin"]; ap.MatchesAll || !reflect.DeepEqual(ap.Selector, map[string]string{"app": "web"}) {
+		t.Errorf("conditioned rule / selector = %+v", ap)
+	}
+}

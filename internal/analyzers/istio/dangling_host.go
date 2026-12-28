@@ -21,7 +21,12 @@ func (a DanglingHost) Analyze(ctx context.Context, snap *mesh.MeshSnapshot) ([]m
 		return nil, err
 	}
 	var findings []mesh.Finding
-	for _, vs := range st.VirtualServices {
+	ignored := ignoredForMesh(st)
+	for i := range st.VirtualServices {
+		vs := &st.VirtualServices[i]
+		if ignored[vs] {
+			continue // Istio doesn't apply it; host-conflict reports that
+		}
 		for _, dest := range vs.DestinationHosts {
 			svcName, svcNS, inCluster := parseHost(dest, vs.Namespace)
 			if inCluster {

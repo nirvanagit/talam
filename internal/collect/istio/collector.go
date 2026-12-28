@@ -93,7 +93,25 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 			}
 			name, _, _ := unstructured.NestedString(sm, "name")
 			labels, _, _ := unstructured.NestedStringMap(sm, "labels")
-			dr.Subsets = append(dr.Subsets, istiostate.Subset{Name: name, Labels: labels})
+			tls, _, _ := unstructured.NestedString(sm, "trafficPolicy", "tls", "mode")
+			dr.Subsets = append(dr.Subsets, istiostate.Subset{Name: name, Labels: labels, TLSMode: tls})
+		}
+		dr.TLSMode, _, _ = unstructured.NestedString(u.Object, "spec", "trafficPolicy", "tls", "mode")
+		ports, _, _ := unstructured.NestedSlice(u.Object, "spec", "trafficPolicy", "portLevelSettings")
+		for _, p := range ports {
+			pm, ok := p.(map[string]any)
+			if !ok {
+				continue
+			}
+			number, found, _ := unstructured.NestedFieldNoCopy(pm, "port", "number")
+			mode, _, _ := unstructured.NestedString(pm, "tls", "mode")
+			if !found || mode == "" {
+				continue
+			}
+			if dr.PortTLSModes == nil {
+				dr.PortTLSModes = map[string]string{}
+			}
+			dr.PortTLSModes[fmt.Sprint(number)] = mode
 		}
 		st.DestinationRules = append(st.DestinationRules, dr)
 	}); err != nil {
@@ -101,7 +119,10 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 	}
 
 	if err := c.each(ctx, gvrVirtualServices, func(u *unstructured.Unstructured) {
-		vs := istiostate.VirtualService{Namespace: u.GetNamespace(), Name: u.GetName(), ResourceVersion: u.GetResourceVersion()}
+		vs := istiostate.VirtualService{
+			Namespace: u.GetNamespace(), Name: u.GetName(), ResourceVersion: u.GetResourceVersion(),
+			CreatedAt: u.GetCreationTimestamp().UTC().Format(time.RFC3339),
+		}
 		vs.Hosts, _, _ = unstructured.NestedStringSlice(u.Object, "spec", "hosts")
 		vs.Gateways, _, _ = unstructured.NestedStringSlice(u.Object, "spec", "gateways")
 		for _, proto := range []string{"http", "tcp", "tls"} {
@@ -119,6 +140,10 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 					}
 					if host, _, _ := unstructured.NestedString(dm, "destination", "host"); host != "" {
 						vs.DestinationHosts = append(vs.DestinationHosts, host)
+						d := istiostate.Destination{Host: host}
+						d.Subset, _, _ = unstructured.NestedString(dm, "destination", "subset")
+						d.Port, _, _ = unstructured.NestedInt64(dm, "destination", "port", "number")
+						vs.Destinations = append(vs.Destinations, d)
 					}
 				}
 			}
@@ -179,6 +204,7 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		// namespace. Any targetRef narrows it.
 		if labels, _, _ := unstructured.NestedStringMap(u.Object, "spec", "selector", "matchLabels"); len(labels) > 0 {
 			ap.Targeted = true
+			ap.Selector = labels
 		}
 		for _, field := range []string{"targetRef", "targetRefs"} {
 			if _, found, _ := unstructured.NestedFieldNoCopy(u.Object, "spec", field); found {
@@ -188,6 +214,12 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		ap.Action, _, _ = unstructured.NestedString(u.Object, "spec", "action")
 		rules, _, _ := unstructured.NestedSlice(u.Object, "spec", "rules")
 		ap.RuleCount = len(rules)
+		for _, r := range rules {
+			rm, _ := r.(map[string]any)
+			if isEmptyList(rm["from"]) && isEmptyList(rm["to"]) && isEmptyList(rm["when"]) {
+				ap.MatchesAll = true // a rule with no conditions matches every request
+			}
+		}
 		st.AuthorizationPolicies = append(st.AuthorizationPolicies, ap)
 	})
 
@@ -214,6 +246,12 @@ func (c *Collector) optional(ctx context.Context, snap *mesh.MeshSnapshot, gvr s
 		}
 		snap.Unavailable[gvr.Resource] = err.Error()
 	}
+}
+
+// isEmptyList reports whether a decoded YAML field is absent or an empty list.
+func isEmptyList(v any) bool {
+	l, _ := v.([]any)
+	return len(l) == 0
 }
 
 func podPhase(u *unstructured.Unstructured) string {

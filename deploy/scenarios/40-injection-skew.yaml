@@ -1,0 +1,21 @@
+# Scenario: legacy was added to the mesh by labeling its namespace, but its
+# pods were never restarted, so they run without a sidecar.
+# scripts/scenarios.sh applies this, waits for the pod, THEN labels the
+# namespace (the order that causes it in real life).
+# Expect: istio.sidecar.injection-skew on Namespace legacy.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: legacy
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: inventory, namespace: legacy }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: inventory } }
+  template:
+    metadata: { labels: { app: inventory } }
+    spec:
+      containers:
+        - { name: inventory, image: docker.io/kong/httpbin:0.1.0, ports: [{ containerPort: 80 }] }

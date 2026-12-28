@@ -1,0 +1,59 @@
+# A healthy baseline: talam must report nothing for namespace shop.
+# Two injected httpbin workloads, a DestinationRule with the subsets in use,
+# and a VirtualService that routes to them.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: shop
+  labels: { istio-injection: enabled }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: api-v1, namespace: shop }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: api, version: v1 } }
+  template:
+    metadata: { labels: { app: api, version: v1 } }
+    spec:
+      containers:
+        - { name: api, image: docker.io/kong/httpbin:0.1.0, ports: [{ containerPort: 80 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: api, namespace: shop }
+spec:
+  selector: { app: api }
+  ports: [{ name: http, port: 8000, targetPort: 80 }]
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: { name: api, namespace: shop }
+spec:
+  host: api
+  subsets:
+    - { name: v1, labels: { version: v1 } }
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: { name: api, namespace: shop }
+spec:
+  hosts: [api]
+  http:
+    - route:
+        - destination: { host: api, subset: v1 }
+---
+# The client every scenario is tested from.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: client, namespace: shop }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: client } }
+  template:
+    metadata: { labels: { app: client } }
+    spec:
+      containers:
+        - name: curl
+          image: docker.io/curlimages/curl:8.11.1
+          command: ["sleep", "infinity"]

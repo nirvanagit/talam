@@ -42,7 +42,7 @@ talam-server itself can run in or out of the cluster either way — see [`docs/c
 
 ## Status
 
-v0.1.0 is the first release, a preview: talam-agent, talam-server, talam-operator and talam-mesh-mcp, an initial 3-analyzer slice ([`docs/api/analyzer-catalog.md`](docs/api/analyzer-catalog.md) lists 8; the remaining 5 are tracked follow-up work), three built-in policy checks, and the console. No authentication yet. See the [changelog](docs/changelog.md) and [roadmap](docs/roadmap.md).
+v0.1.0 is the first release, a preview: talam-agent, talam-server, talam-operator and talam-mesh-mcp, eight Istio analyzers ([catalog](docs/api/analyzer-catalog.md)), each checked against a live cluster by the scenario lab (`make scenarios`), three built-in policy checks, and the console. No authentication yet. See the [changelog](docs/changelog.md) and [roadmap](docs/roadmap.md).
 
 ## License
 
