@@ -4,7 +4,9 @@ package main
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -81,6 +83,15 @@ func main() {
 	case "approve", "reject":
 		c().do("POST", proposal("decision"), map[string]any{"approve": args[0] == "approve", "reason": arg(2)})
 	case "claim":
+		// Chosen here and shown first, so a claim whose answer is lost can be
+		// repeated instead of locking its own caller out.
+		if *claimID == "" {
+			b := make([]byte, 8)
+			_, err := rand.Read(b)
+			fatalIf(err)
+			*claimID = hex.EncodeToString(b)
+		}
+		fmt.Fprintf(os.Stderr, "claim ID %s; to repeat or extend this claim, pass -claim-id %s\n", *claimID, *claimID)
 		body := map[string]any{"claimId": *claimID}
 		if arg(2) != "" {
 			d, err := time.ParseDuration(arg(2))
@@ -116,7 +127,7 @@ Decide (approver role):
 
 Apply (applier role):
   claim   <id> [lease]               claim an approved proposal before applying it, e.g. 10m (default 15m);
-                                     to extend, pass -claim-id with the claimId it printed
+                                     to extend, pass -claim-id with the claim ID it printed
   outcome <id> applied|failed [detail]
 
 Credentials and local commands:

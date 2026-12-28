@@ -123,7 +123,7 @@ function traceDetail(ev) {
 }
 
 async function renderIncidentDetail() {
-  if (!selectedIncident) return fill('#incident-detail', []);
+  if (!selectedIncident) return fill('#incident-detail', empty('Select an incident to see what the agent reported, which MCP tools were called, and what the LLM was asked and answered.'));
   const at = signedInSince;
   let inc, trace;
   try {

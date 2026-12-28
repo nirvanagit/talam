@@ -345,7 +345,8 @@ func TestOnlyOneConsumerCanClaimAProposal(t *testing.T) {
 	e.want(409, "flux", "POST", p+"/claim", `{}`)
 	e.want(409, "flux", "POST", p+"/outcome", `{"success":true}`)
 	e.want(204, "argo", "POST", p+"/outcome", `{"success":false,"detail":"webhook","claimId":"run-1"}`)
-	e.want(204, "argo", "POST", p+"/outcome", `{"success":true}`)
+	e.want(409, "argo", "POST", p+"/outcome", `{"success":true,"claimId":"run-2"}`) // not the worker that reported
+	e.want(204, "argo", "POST", p+"/outcome", `{"success":true,"claimId":"run-1"}`)
 	e.want(204, "argo", "POST", p+"/outcome", `{"success":true}`) // a retry
 	e.want(409, "flux", "POST", p+"/outcome", `{"success":false}`)
 	e.want(409, "flux", "POST", p+"/claim", `{}`)
