@@ -15,5 +15,7 @@ Only the latest release gets security fixes while talam is pre-1.0.
 
 These are documented design gaps, not vulnerabilities to report:
 
-- The REST API and console have **no authentication or TLS** yet. Anyone who can reach talam-server's port 8443 can read incidents, traces and compliance reports and approve proposals. Keep it on a trusted network. On `main` since v0.1.0, findings, policy sets and compliance reports travel over Telltale (port 9443), encrypted and authenticated per cluster. The agent's incident mirror and outcome relay still use the plaintext REST API, so wait for REST authentication before connecting remote clusters. In v0.1.0 itself all agent traffic was plain HTTP. [ADR-0010](docs/decisions/0010-telltale-agent-server-protocol.md) adds REST authentication next.
+- **v0.1.0** has no authentication or encryption at all. Anyone who can reach talam-server's port 8443 can read incidents and approve proposals. Keep it on a trusted network, or run `main`, where every connection is encrypted and authenticated.
+- On `main`, API tokens don't expire by themselves, and there is no single sign-on, rate limiting or lockout. Keep port 8443 off the public internet.
+- Port 8081 (`/healthz`, `/readyz`, `/metrics`) is plain HTTP without authentication. It returns counts only, and the Service doesn't expose it.
 - The investigation trace stores LLM prompts and responses and MCP tool results. See the [security model](docs/concepts/security-model.md).

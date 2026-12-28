@@ -11,6 +11,9 @@ NAMESPACE="${NAMESPACE:-talam-system}"
 # Name the kind context explicitly rather than trusting the current one.
 KUBECTL="kubectl --context kind-${KIND_CLUSTER:-talam-demo}"
 LOCAL_PORT="${LOCAL_PORT:-8443}"
+DIR="${TELLTALE_DIR:-.telltale}"
+# The token goes to curl through a file descriptor, never on its command line.
+api() { curl -sf --cacert "$DIR/ca-bundle.crt" -H @<(printf 'Authorization: Bearer %s' "$(cat "$DIR/api-admin.token")") "https://localhost:${LOCAL_PORT}$1"; }
 TIMEOUT_SECS="${TIMEOUT_SECS:-180}"
 
 echo "==> Waiting for talam-agent to be deployed by the operator..."
@@ -28,13 +31,13 @@ PF_PID=$!
 trap 'kill $PF_PID 2>/dev/null || true' EXIT
 
 for i in $(seq 1 20); do
-  if curl -sf "http://localhost:${LOCAL_PORT}/healthz" >/dev/null 2>&1; then
+  if api /v1/whoami >/dev/null 2>&1; then
     break
   fi
   sleep 1
 done
 
-STATS=$(curl -sf "http://localhost:${LOCAL_PORT}/v1/stats")
+STATS=$(api /v1/stats)
 PROVIDER=$(echo "$STATS" | grep -o '"llmProvider":"[^"]*"' | cut -d'"' -f4)
 echo "==> talam-server is up. Resolved LLM provider: ${PROVIDER:-<none>}"
 
@@ -43,7 +46,7 @@ deadline=$((SECONDS + TIMEOUT_SECS))
 explained_count=0
 incidents_json=""
 while [ $SECONDS -lt $deadline ]; do
-  incidents_json=$(curl -sf "http://localhost:${LOCAL_PORT}/v1/incidents" || echo "[]")
+  incidents_json=$(api /v1/incidents || echo "[]")
   total=$(echo "$incidents_json" | grep -o '"id":"' | wc -l | tr -d ' ')
   explained_count=$(echo "$incidents_json" | grep -o '"explanation":"[^"]\+' | wc -l | tr -d ' ')
   errored_count=$(echo "$incidents_json" | grep -o '"explainError":"[^"]\+' | wc -l | tr -d ' ')
@@ -69,11 +72,11 @@ fi
 echo
 echo "==> PASS. At least one incident was explained by a real LLM call."
 echo "==> Sample incident(s):"
-curl -sf "http://localhost:${LOCAL_PORT}/v1/incidents" | python3 -m json.tool 2>/dev/null | head -80 || echo "$incidents_json"
+api /v1/incidents | python3 -m json.tool 2>/dev/null | head -80 || echo "$incidents_json"
 
 echo
 echo "==> Proposals generated so far:"
-curl -sf "http://localhost:${LOCAL_PORT}/v1/proposals" | python3 -m json.tool 2>/dev/null | head -80 || true
+api /v1/proposals | python3 -m json.tool 2>/dev/null | head -80 || true
 
 echo
-echo "Dashboard: kubectl -n ${NAMESPACE} port-forward svc/talam-server 8443:8443, then open http://localhost:8443"
+echo "Dashboard: kubectl -n ${NAMESPACE} port-forward svc/talam-server 8443:8443, then open https://localhost:8443 and sign in with the token in ${DIR}/api-admin.token"

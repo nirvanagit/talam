@@ -13,7 +13,7 @@ This repository is organized as a **documentation graph**, not a flat wiki. Ever
 
 ## Install a release
 
-Apply `talam-crds.yaml`, then `talam-install.yaml`, from the [release](https://github.com/nirvanagit/talam/releases), add an LLM credential, and create a `MeshDiagnostics` for the cluster. [`docs/install.md`](docs/install.md) has the commands. v0.1.0 is a preview without authentication, so keep talam on a trusted network ([SECURITY.md](SECURITY.md)).
+Apply `talam-crds.yaml`, then `talam-install.yaml`, from the [release](https://github.com/nirvanagit/talam/releases), create the credentials, and create a `TalamAgent` for the cluster. [`docs/install.md`](docs/install.md) has the commands. v0.1.0 has no authentication, so keep that release on a trusted network ([SECURITY.md](SECURITY.md)).
 
 ## Run it locally
 
@@ -27,14 +27,14 @@ This creates a local kind cluster, installs Istio, builds and deploys talam-oper
 
 - `make deploy` — build/load images and install talam without the demo workload.
 - `make demo` — apply just the broken demo mesh (after `make deploy`).
-- `make port-forward` — expose the console at http://localhost:8443: incidents with how talam reached each one, proposals, and per-cluster policy compliance.
-- `go run ./cmd/talamctl -server http://localhost:8443 proposals` — list/approve/reject remediation proposals from the CLI. (`bin/` holds Linux builds for the cluster, so use `go run` on your machine.)
+- `make port-forward` — expose the console at https://localhost:8443 (sign in with the token in `.telltale/api-admin.token`): incidents with how talam reached each one, proposals, and per-cluster policy compliance.
+- `go run ./cmd/talamctl -token-file .telltale/api-admin.token -ca-file .telltale/ca-bundle.crt proposals` — list/approve/reject remediation proposals from the CLI. (`bin/` holds Linux builds for the cluster, so use `go run` on your machine.)
 - `make down` — delete the kind cluster.
 - `make help` — full target list.
 
 talam-server needs an LLM credential to explain findings. `make up` deploys it *inside* the cluster, so it needs `ANTHROPIC_API_KEY` set before you run `make up`/`make deploy` (or a [`ModelBinding`](docs/api/crds.md#modelbinding) with `provider: openai-compatible` pointed at something cluster-reachable) — without one, the in-cluster server has no way to reach an LLM and every explain call will fail.
 
-The `claude`-CLI fallback (`provider: claude-cli`, or automatic when no key/`ModelBinding` is found) only works when talam-server runs on the **host**, not in the container `make up` deploys, since it shells out to a `claude` binary that isn't in that image. If you don't have an API key but do have an authenticated `claude` CLI, run talam-server on the host instead: `go run ./cmd/talam-server -kubeconfig ~/.kube/config` (defaults to `--model-binding-namespace talam-system --model-binding-name default`, so `kubectl apply -f deploy/server/modelbinding-claude-cli.yaml` picks it up), point the in-cluster `MeshDiagnostics`' `serverEndpoint` at `http://host.docker.internal:<port>` and its `telltale.address` at `host.docker.internal:9443` (with `-telltale-tls-dir` and `-agent-tokens-dir` pointing at local copies of the Telltale Secrets, and `host.docker.internal` among the certificate's `-hosts`) instead of the in-cluster Service, and skip `deploy/server/deployment.yaml`. This is exactly how this repo's own local validation was run — see the PR description for the full trace.
+The `claude`-CLI fallback (`provider: claude-cli`, or automatic when no key/`ModelBinding` is found) only works when talam-server runs on the **host**, not in the container `make up` deploys, since it shells out to a `claude` binary that isn't in that image. If you don't have an API key but do have an authenticated `claude` CLI, run talam-server on the host instead: `go run ./cmd/talam-server -kubeconfig ~/.kube/config` (defaults to `--model-binding-namespace talam-system --model-binding-name default`, so `kubectl apply -f deploy/server/modelbinding-claude-cli.yaml` picks it up), point the in-cluster `TalamAgent`'s `telltale.address` at `host.docker.internal:9443` (with `-telltale-tls-dir`, `-agent-tokens-dir` and `-api-tokens-dir` pointing at local copies of the credentials Secrets, and `host.docker.internal` among the certificate's `-hosts`) instead of the in-cluster Service, and skip `deploy/server/deployment.yaml`. This is exactly how this repo's own local validation was run — see the PR description for the full trace.
 
 talam-server itself can run in or out of the cluster either way — see [`docs/components/server/README.md`](docs/components/server/README.md).
 
@@ -42,7 +42,7 @@ talam-server itself can run in or out of the cluster either way — see [`docs/c
 
 ## Status
 
-v0.1.0 is the first release, a preview: talam-agent, talam-server, talam-operator and talam-mesh-mcp, eight Istio analyzers ([catalog](docs/api/analyzer-catalog.md)), each checked against a live cluster by the scenario lab (`make scenarios`), three built-in policy checks, and the console. No authentication yet. See the [changelog](docs/changelog.md) and [roadmap](docs/roadmap.md).
+v0.1.0 is the first release, a preview: talam-agent, talam-server, talam-operator and talam-mesh-mcp, eight Istio analyzers ([catalog](docs/api/analyzer-catalog.md)), each checked against a live cluster by the scenario lab (`make scenarios`), three built-in policy checks, and the console. v0.1.0 has no authentication; `main` authenticates and encrypts every connection. See the [changelog](docs/changelog.md) and [roadmap](docs/roadmap.md).
 
 ## License
 

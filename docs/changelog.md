@@ -6,11 +6,20 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ### Changed — Breaking
 
-Agents now talk to talam-server over **Telltale** ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md)): one gRPC stream that the agent opens, encrypted with TLS 1.3 and authenticated with a per-cluster token. To upgrade an existing v0.1.0 install, follow [Upgrade from v0.1.0](install.md#upgrade-from-v010). Agents from v0.1.0 can't report to this server, and agents from this release can't report to a v0.1.0 server.
+Every connection to talam-server is now encrypted and authenticated, and incidents live on the server only ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md)). To upgrade an existing v0.1.0 install, follow [Upgrade from v0.1.0](install.md#upgrade-from-v010).
 
-- **Removed REST endpoints:** `POST /v1/findings`, `GET /v1/policysets/{cluster}` and `POST /v1/compliance`. Findings, policy sets and compliance reports travel only over Telltale, on a new port, **9443** (`tls-telltale` on the `talam-server` Service). The REST API and console stay on 8443, still without authentication. Authentication for them comes in the next pull request.
-- **`MeshDiagnostics.spec.telltale` is required**: `address` (host:port of the server's Telltale port) and `credentialsSecret` (a Secret in `talam-system` holding `token` and `ca.crt`), plus an optional `serverName`. The operator refuses a `MeshDiagnostics` without them, sets `status.message`, and leaves the existing agent Deployment untouched. `serverEndpoint` stays: the agent still uses it to mirror incidents into `MeshIncident`/`MeshResolution`, which are removed in a later release.
-- **talam-server needs two Secrets:** `talam-server-tls` (its certificate) and `talam-agent-tokens` (one key per cluster, holding the SHA-256 hash of that cluster's token; never the token itself). Without them the server still serves REST and the console, but refuses every agent.
+- **The REST API and console need HTTPS and a token.** Port 8443 no longer accepts plain HTTP. Create principals with `talamctl auth token` in the `talam-api-tokens` Secret; without it nobody has access. Requests that send `decidedBy` or `appliedBy` get `400`, because those names now come from the token.
+- **`MeshDiagnostics` is renamed to `TalamAgent`**, without `spec.serverEndpoint`. Create a `TalamAgent` with the same name and the operator takes over the running agent.
+- **`MeshIncident` and `MeshResolution` are removed**, with the agent's sync loops. A system that watched `MeshResolution` now [claims approved proposals over the REST API](concepts/remediation-flow.md#hand-off-to-the-system-that-applies-the-fix) and reports the outcome there.
+- **`talamctl`**: `approve` and `reject` no longer take a name. `-server` must be an `https://` URL. Set `-token-file` and `-ca-file`, or `TALAM_TOKEN_FILE` and `TALAM_CA_FILE`.
+- **Flags.** Server: new `-tls-dir` (a separate certificate for REST and the console; default: the Telltale one), `-api-tokens-dir`, `-health-addr`, `-leader-elect` and `-leader-elect-namespace`. `/healthz` moved to port 8081. Agent: `-server`, `-namespace`, `-sync-interval` and `-reconcile-interval` are gone; new `-talamagent`.
+- **RBAC.** The agent lost its Role in `talam-system` and gained access to the status of its own `TalamAgent`. The server gained access to one Lease.
+
+Agents talk to talam-server over **Telltale**: one gRPC stream that the agent opens, encrypted with TLS 1.3 and authenticated with a per-cluster token. Agents from v0.1.0 can't report to this server, and agents from this release can't report to a v0.1.0 server.
+
+- **Removed REST endpoints:** `POST /v1/findings`, `GET /v1/policysets/{cluster}` and `POST /v1/compliance`. Findings, policy sets and compliance reports travel only over Telltale, on a new port, **9443** (`tls-telltale` on the `talam-server` Service).
+- **`TalamAgent.spec.telltale` is required**: `address` (host:port of the server's Telltale port) and `credentialsSecret` (a Secret in `talam-system` holding `token` and `ca.crt`), plus an optional `serverName`. The operator refuses a `TalamAgent` without them, sets `status.message`, and leaves the existing agent Deployment untouched.
+- **talam-server needs two Secrets:** `talam-server-tls` (its certificate) and `talam-agent-tokens` (one key per cluster, holding the SHA-256 hash of that cluster's token; never the token itself). Without the first nothing can connect; without the second the server refuses every agent.
 - **The cluster's identity is its token.** The server ignores the cluster name the agent was configured with and logs a warning when they differ. A token can't report as another cluster.
 - **`pkg/api`:** `ReportRequest` and `ReportResponse` are removed. `ClusterStatus` and `Nack` are added.
 - **Agent flags:** `-telltale-address` (required), `-telltale-credentials`, `-telltale-server-name`. **Server flags:** `-telltale-addr`, `-telltale-tls-dir`, `-agent-tokens-dir`, `-telltale-max-stream-age`. The operator sets the agent flags from `spec.telltale`.
@@ -19,6 +28,12 @@ Agents now talk to talam-server over **Telltale** ([ADR-0010](decisions/0010-tel
 
 ### Added
 
+- **Roles and cluster scope** for the REST API and console: `viewer`, `approver` and `applier`, each limited to a list of clusters. The console has a sign-in page and sessions that end with the token behind them. `GET /v1/whoami` shows who a token is.
+- **Claims.** A system claims an approved proposal for a limited time before applying it (`POST /v1/proposals/{id}/claim`, `talamctl claim`), so two systems never apply the same fix. `talamctl outcome` reports the result. The trace records both.
+- **A standby server.** Replicas elect a leader; a second one takes over in about a second on a clean shutdown and within about 20 seconds after a crash. See [install](install.md#7-optional-a-standby-server).
+- **`TalamAgent` status conditions** `Connected`, `Superseded` and `ReportsAccepted` show in `kubectl` why a cluster isn't reporting.
+- **Metrics** on port 8081 (`/metrics`), with `/healthz` and `/readyz`.
+- The server's store survives a node power failure: every write is synced to disk before it is acknowledged.
 - **Telltale** (`api/telltale/v1/telltale.proto`, generated code committed, `make proto` to regenerate, checked in CI by `make proto-check`):
   - Every report is acknowledged (ACK) or refused with a reason (NACK).
   - The server applies an unchanged report only once, including after a restart, and resolves an incident only when the analyzer that raised it ran.

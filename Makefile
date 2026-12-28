@@ -110,7 +110,7 @@ kind-load: build ## Build container images from bin/ and load them into kind
 	done
 	kind load docker-image $(foreach i,$(IMAGES),$(i):local) --name $(KIND_CLUSTER)
 
-deploy: kind-load talamctl-host ## Install CRDs and deploy operator + server + mesh-mcp (agent comes from the operator reconciling MeshDiagnostics)
+deploy: kind-load talamctl-host ## Install CRDs and deploy operator + server + mesh-mcp (agent comes from the operator reconciling TalamAgent)
 	$(KUBECTL) apply -f deploy/crds/
 	$(KUBECTL) apply -f deploy/namespace.yaml
 	KIND_CLUSTER=$(KIND_CLUSTER) NAMESPACE=$(NAMESPACE) ./scripts/telltale-credentials.sh
@@ -142,7 +142,7 @@ deploy: kind-load talamctl-host ## Install CRDs and deploy operator + server + m
 	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/talam-mesh-mcp --timeout=120s
 	$(KUBECTL) apply -f deploy/mesh-mcp/mcpserver-sample.yaml
 	$(KUBECTL) apply -f deploy/policies/baseline.yaml
-	$(KUBECTL) apply -f deploy/operator/meshdiagnostics-sample.yaml
+	$(KUBECTL) apply -f deploy/operator/talamagent-sample.yaml
 	$(KUBECTL) -n $(NAMESPACE) delete pod -l talam.dev/component=agent --ignore-not-found
 
 demo: ## Deploy the intentionally-broken demo mesh (docs: orphaned subset + dangling host)
@@ -168,7 +168,7 @@ logs-server:
 logs-agent:
 	$(KUBECTL) -n $(NAMESPACE) logs deploy/talam-agent-kind-local -f
 
-port-forward: ## Expose the dashboard at http://localhost:8443
+port-forward: ## Expose the console at https://localhost:8443 (sign in with the token in .telltale/api-admin.token)
 	$(KUBECTL) -n $(NAMESPACE) port-forward svc/talam-server 8443:8443
 
 clean:

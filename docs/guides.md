@@ -4,58 +4,56 @@ Step-by-step guides for common tasks with talam.
 
 ## Quick Reference
 
-In v0.1, `MeshIncident` and `MeshResolution` live in `talam-system` in the agent's own cluster. Commands that go through talam-server assume `make port-forward` is running.
+Commands that go through talam-server assume `make port-forward` is running and these are set (see [Getting Started](getting-started.md); on a real cluster, use your own token and CA):
+
+```bash
+export TALAM_TOKEN_FILE=.telltale/api-admin.token TALAM_CA_FILE=.telltale/ca-bundle.crt
+```
 
 ### Approve or reject a proposal
 
-Decisions go through talam-server, not `kubectl` — the agent overwrites `MeshResolution.spec` from the server on every sync, so a direct `kubectl patch` of `spec.approved` is undone within 15 seconds.
-
 ```bash
-go run ./cmd/talamctl approve <proposal-id> <your-name>
-go run ./cmd/talamctl reject  <proposal-id> <your-name> "reason"
+go run ./cmd/talamctl approve <proposal-id>
+go run ./cmd/talamctl reject  <proposal-id> "reason"
 ```
 
-### View the LLM's explanation
+This needs the `approver` role. talam records who the token belongs to.
+
+### Apply an approved fix and report it
+
+talam never applies a fix itself ([ADR-0007](decisions/0007-agent-never-applies-remediation.md)). With the `applier` role:
 
 ```bash
-kubectl get meshincident <name> -n talam-system -o jsonpath='{.status.explanation}'
+go run ./cmd/talamctl proposals Approved
+go run ./cmd/talamctl claim <proposal-id>     # yours for 15 minutes
+# apply the patch, then:
+go run ./cmd/talamctl outcome <proposal-id> applied "how"    # or: failed "why"
 ```
 
-### Check if a resolution has been applied
+To connect a GitOps controller or pipeline, see [Remediation flow](concepts/remediation-flow.md#hand-off-to-the-system-that-applies-the-fix).
 
-talam never applies a resolution itself ([ADR-0007](decisions/0007-agent-never-applies-remediation.md)) — this checks whether an external system has reported an outcome:
+### Give someone access
 
 ```bash
-kubectl get meshresolution <name> -n talam-system -o jsonpath='{.status.outcome}'
-# Empty until an external system reports; then "Applied" or "Failed"
+go run ./cmd/talamctl auth token -roles viewer -clusters prod-east,prod-west -out alex.token > alex.entry
 ```
 
-### Report an outcome manually (no external system subscribed)
-
-If nothing in the cluster is watching `MeshResolution` objects, apply the patch yourself and report it so talam's incident tracking closes:
-
-```bash
-kubectl patch meshresolution <name> -n talam-system --subresource=status --type=merge -p \
-  '{"status":{"outcome":"Applied","appliedBy":"me","appliedAt":"'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'"}}'
-```
+Add the entry to the `talam-api-tokens` Secret under the person's name, and give them the token file over a secure channel. [Install](install.md#people-and-automation) describes the roles.
 
 ### Restart talam-agent
 
-The operator names the agent Deployment `talam-agent-<MeshDiagnostics name>` (`talam-agent-kind-local` for the sample):
+The operator names the agent Deployment `talam-agent-<TalamAgent name>` (`talam-agent-kind-local` for the sample):
 
 ```bash
 kubectl rollout restart deployment/talam-agent-kind-local -n talam-system
 ```
 
-### List, inspect, or watch incidents
+### List or inspect incidents
 
 ```bash
-kubectl get meshincidents -n talam-system
-kubectl get meshincident <name> -n talam-system -o yaml
-kubectl get meshincidents -n talam-system -w
+go run ./cmd/talamctl incidents
+go run ./cmd/talamctl incidents | jq -r '.[] | select(.id == "<incident-id>") | .explanation'
 ```
-
-Deleting a `MeshIncident` by hand doesn't help: the agent recreates it from talam-server on the next sync.
 
 ### Declare a policy and read compliance
 
@@ -64,24 +62,27 @@ Deleting a `MeshIncident` by hand doesn't help: the agent recreates it from tala
 kubectl apply -f deploy/policies/baseline.yaml
 kubectl get talampolicies -n talam-system
 
+# The REST API needs your token. This keeps it off the command line:
+api() { curl -s --cacert "$TALAM_CA_FILE" -H @<(printf 'Authorization: Bearer %s' "$(cat "$TALAM_TOKEN_FILE")") "https://localhost:8443$1"; }
+
 # Per-cluster results (also in the console's Compliance view):
-curl -s localhost:8443/v1/compliance | jq '.[] | {cluster, stale, summaries: .report.summaries}'
+api /v1/compliance | jq '.[] | {cluster, stale, summaries: .report.summaries}'
 
 # Why is a policy failing?
-curl -s localhost:8443/v1/compliance | jq '.[].report.results[] | select(.status == "NonCompliant") | {policy, target, message}'
+api /v1/compliance | jq '.[].report.results[] | select(.status == "NonCompliant") | {policy, target, message}'
 
 # Policies the server rejected as invalid, and why:
-curl -s localhost:8443/v1/policies | jq .invalid
+api /v1/policies | jq .invalid
 ```
 
 To accept a known gap, add an exemption to the policy with a `reason`, `approvedBy` and `expires`; it shows as `Exempt` until it expires. See [Policies and compliance](concepts/policy-and-compliance.md).
 
 ### See how talam reached a conclusion
 
-Open the incident in the console, or:
+Open the incident in the console, or, with `api` as above:
 
 ```bash
-curl -s localhost:8443/v1/incidents/<incident-id>/trace | jq '.[] | {at, kind, actor, summary, error}'
+api /v1/incidents/<incident-id>/trace | jq '.[] | {at, kind, actor, summary, error}'
 ```
 
 The `llm.explain` and `llm.propose` events hold the exact evidence sent to the model and its raw answer, including answers talam rejected. See [Investigation trace](concepts/investigation-trace.md).
@@ -92,7 +93,6 @@ More detailed how-to guides:
 - Custom Analyzers — Write a new deterministic check
 - MCP Integration — Add a custom MCP server for evidence enrichment
 - Multi-Cluster Setup — Run talam across multiple Kubernetes clusters
-- External System Integration — Subscribe a GitOps controller or custom operator to `MeshResolution` objects ([ADR-0007](decisions/0007-agent-never-applies-remediation.md))
 - Troubleshooting — Common problems and solutions
 
 Open an issue to [request a guide](https://github.com/nirvanagit/talam/issues).

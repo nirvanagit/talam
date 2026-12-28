@@ -1,30 +1,17 @@
 # The operator's own permissions, split by scope:
 #
-# - A ClusterRole for what's inherently cluster-scoped: MeshDiagnostics
-#   (a cluster-scoped CRD) and ClusterRole/ClusterRoleBinding (the agent's
-#   RBAC objects, which are non-namespaced by kind). Everything below the
-#   "mirror" line in that ClusterRole isn't used by the operator directly —
-#   it exists only because Kubernetes' RBAC escalation check refuses to let
-#   a ClusterRole grant a rule its own creator doesn't already hold, and this
-#   operator hands those exact read-only rules to the agent ClusterRole it
-#   creates (internal/operator/reconciler.go ensureRBAC). The agent ClusterRole
-#   is read-only against every mesh resource, full stop — talam-agent never
-#   applies remediation itself (ADR-0007), so there is no write rule to
-#   mirror here anymore. Keep this block in sync with ensureRBAC's agent
-#   ClusterRole rules.
-# - A namespaced Role, bound only in talam-system, for the agent's
-#   ServiceAccount, Deployment, and — per ADR-0005 — its MeshIncident /
-#   MeshResolution access: all three are always created in the operator's own
-#   namespace (Reconciler.Namespace), never cluster-wide, so the grant
-#   shouldn't be either. The talam.dev rules here exist for the same mirror
-#   reason as the ClusterRole block above (RBAC escalation check), and must
-#   stay in sync with ensureRBAC's agent Role rules.
+# - A ClusterRole for what's cluster-scoped: TalamAgent, and the ClusterRole
+#   and ClusterRoleBinding it creates for each agent. The rules below the
+#   "mirror" line are not used by the operator itself: Kubernetes' RBAC
+#   escalation check refuses to let anyone grant a rule they don't hold, and
+#   the operator grants exactly those to the agent (internal/operator/
+#   reconciler.go ensureRBAC). Keep the two in sync. The agent is read-only
+#   against every mesh resource (ADR-0007).
+# - A Role in talam-system for the agent's ServiceAccount and Deployment,
+#   which are always created in the operator's own namespace.
 #
 # It has no permissions on Secrets and never calls an LLM
-# (docs/concepts/security-model.md, ADR-0001). Note "clusterrolebindings"
-# below grants no "update" verb: internal/operator/reconciler.go's
-# ensureRBAC only ever creates a ClusterRoleBinding, never updates one, so
-# the grant doesn't need to either.
+# (docs/concepts/security-model.md, ADR-0001).
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -37,17 +24,17 @@ metadata:
   name: talam-operator
 rules:
   - apiGroups: ["talam.dev"]
-    resources: ["meshdiagnostics"]
+    resources: ["talamagents"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["talam.dev"]
-    resources: ["meshdiagnostics/status"]
+    resources: ["talamagents/status"]
     verbs: ["get", "update", "patch"]
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["clusterroles"]
     verbs: ["get", "list", "watch", "create", "update"]
   - apiGroups: ["rbac.authorization.k8s.io"]
     resources: ["clusterrolebindings"]
-    verbs: ["get", "list", "watch", "create"]
+    verbs: ["get", "list", "watch", "create", "update"]
   # Everything below this line is a mirror of the agent ClusterRole this
   # operator creates (internal/operator/reconciler.go ensureRBAC) — required
   # by the RBAC escalation check, not used directly by the operator itself.
@@ -86,21 +73,6 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["get", "list", "watch", "create", "update"]
-  - apiGroups: ["rbac.authorization.k8s.io"]
-    resources: ["roles"]
-    verbs: ["get", "list", "watch", "create", "update"]
-  - apiGroups: ["rbac.authorization.k8s.io"]
-    resources: ["rolebindings"]
-    verbs: ["get", "list", "watch", "create"]
-  # Mirror of the agent Role this operator creates in its own namespace
-  # (internal/operator/reconciler.go ensureRBAC) — required by the RBAC
-  # escalation check, not used directly by the operator itself.
-  - apiGroups: ["talam.dev"]
-    resources: ["meshincidents", "meshresolutions"]
-    verbs: ["get", "list", "watch", "create", "update", "patch"]
-  - apiGroups: ["talam.dev"]
-    resources: ["meshincidents/status", "meshresolutions/status"]
-    verbs: ["get", "update", "patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

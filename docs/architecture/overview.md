@@ -2,7 +2,7 @@
 
 **Related:** reads [`0001`](../decisions/0001-server-agent-operator-split.md), [`0002`](../decisions/0002-deterministic-analyzers-then-llm.md), [`0003`](../decisions/0003-human-in-the-loop-remediation.md), [`0004`](../decisions/0004-mesh-agnostic-analyzer-interface.md), [`0007`](../decisions/0007-agent-never-applies-remediation.md), [`0008`](../decisions/0008-kubernetes-native-fleet-transport.md), [`0009`](../decisions/0009-agent-side-evidence-gathering-and-fleet-correlation.md), [`0010`](../decisions/0010-telltale-agent-server-protocol.md), [`0011`](../decisions/0011-mesh-policies-and-compliance.md), [`0012`](../decisions/0012-fleet-console-and-investigation-trace.md); links out to every node under [`../components/`](../components/) and [`../concepts/`](../concepts/)
 
-> **Design vs. implementation.** The *Proposed design* section below is [ADR-0010](../decisions/0010-telltale-agent-server-protocol.md), **accepted and partly implemented**. Implemented: the Telltale `Report` stream (TLS, per-cluster tokens, ACK/NACK, policy sets and compliance), which carries every finding and compliance report. Not yet: the `Tools` RPC, REST authentication, and removing the incident CRDs. The *v0.1 as implemented* section describes the rest of what the code does today: the agent still polls `GET /v1/incidents` / `GET /v1/proposals` and mirrors them into `MeshIncident`/`MeshResolution` objects in its own cluster, and talam-server calls `talam-mesh-mcp` directly. [ADR-0007](../decisions/0007-agent-never-applies-remediation.md) (talam never applies a fix) is implemented.
+> **Design vs. implementation.** Everything below is implemented except the MCP tools in the agent. Until [ADR-0010](../decisions/0010-telltale-agent-server-protocol.md)'s `Tools` RPC lands, talam-server calls a separate `talam-mesh-mcp` deployment directly, which works only for the cluster the server runs in.
 
 talam reads Kubernetes and Istio API objects, runs deterministic analyzers against them, and hands the results to an LLM to explain in plain English — the same loop k8sgpt runs one layer down the stack. talam's failures live one layer up: not "pod won't schedule" but "pod is healthy, mesh routing is not."
 
@@ -15,9 +15,9 @@ talam reads Kubernetes and Istio API objects, runs deterministic analyzers again
 
 ## System topology
 
-### Proposed design: Telltale (ADR-0010, not implemented)
+### Telltale (ADR-0010)
 
-Each cluster runs an operator and an agent; one talam-server serves the fleet. The agent detects problems and answers questions; the server does all the reasoning. Incident state lives only on the server, so the only CRDs are configuration: `TalamAgent`, `ModelBinding` and `MCPServer`.
+Each cluster runs an operator and an agent; one talam-server serves the fleet. The agent detects problems and answers questions; the server does all the reasoning. Incident state lives only on the server, so the only CRDs are configuration: `TalamAgent`, `ModelBinding`, `MCPServer` and `TalamPolicy`.
 
 ```mermaid
 flowchart LR
@@ -60,7 +60,7 @@ flowchart LR
 - **talam-agent** watches the cluster read-only, runs the analyzers, and hosts read-only MCP tools (its own, plus any registered `MCPServer`). It has no LLM.
 - **Telltale** is one gRPC connection the agent opens to the server (TLS, per-cluster token). The server never connects into a cluster.
 - **talam-server** groups findings into incidents, asks the LLM (configured by `ModelBinding`) to explain them and propose fixes, and holds approvals.
-- **Your system** fetches approved fixes from the server's REST API, applies them itself (talam never does), and can report the outcome back.
+- **Your system** claims approved fixes over the server's authenticated REST API, applies them itself (talam never does), and reports the outcome.
 
 What travels over the stream:
 
@@ -83,9 +83,9 @@ sequenceDiagram
 
 Every report is the agent's *complete* current set of findings from the analyzers that ran, and says which ran, so the server resolves an incident only when its analyzer ran and no longer reports it. The server identifies the cluster from its token, not from anything in the messages. When the server's LLM needs more context, it calls the agent's MCP tools over a second RPC on the same connection, so a large tool response can't delay reports.
 
-### Fleet-wide view (v0.1 as implemented)
+### Fleet-wide view
 
-Agents from multiple clusters report findings to a central talam-server, which coordinates with an LLM provider. Findings already travel over the Telltale stream. The other legs drawn here (incidents and proposals mirrored into each cluster, outcomes relayed back) are still REST, and ADR-0010 replaces them:
+Each agent dials out to one talam-server. Each cluster has its own external system, or shares one, that applies approved fixes.
 
 ```mermaid
 flowchart TB
@@ -119,10 +119,10 @@ flowchart TB
         ExtB == "applies" ==> ApiB
     end
 
-    Server == "proposals" ==> ClusterA
-    Server == "proposals" ==> ClusterB
-    AgentA == "findings + relayed outcomes" ==> Server
-    AgentB == "findings + relayed outcomes" ==> Server
+    AgentA == "findings (Telltale)" ==> Server
+    AgentB == "findings (Telltale)" ==> Server
+    ExtA == "claim, outcome (REST)" ==> Server
+    ExtB == "claim, outcome (REST)" ==> Server
 
     classDef serverStyle fill:#0f766e,color:#fff,stroke:#075985,stroke-width:2px
     classDef llmStyle fill:#0891b2,color:#fff,stroke:#075985,stroke-width:2px
@@ -143,7 +143,7 @@ flowchart TB
     class ApiA,ApiB apiStyle
 ```
 
-**Key insight:** the server is the sole authority on *what* needs fixing (proposals flow server → agent, one direction only); each agent is the sole writer to *its own* cluster's talam CRDs, but reads (never writes) mesh resources directly ([ADR-0007](../decisions/0007-agent-never-applies-remediation.md)) — the external system in each cluster is the sole writer of mesh resources, and it's the agent that relays its outcome back to the server (findings + outcomes flow agent → server, the mirror of proposals). The two clusters never talk to each other, and an external system in cluster A never talks to cluster B — all coordination is brokered through the server, so there's exactly one path between any two components and no line has to guess which box it started from.
+**Key insight:** every arrow into talam-server starts in a cluster or with a person; the server never connects to a cluster. The agent reads the mesh and never writes it, and the external system is the only writer of mesh resources ([ADR-0007](../decisions/0007-agent-never-applies-remediation.md)). Clusters never talk to each other. Each agent, person and system has its own token, which decides what it can see and do ([security model](../concepts/security-model.md)).
 
 Component-level detail: [operator](../components/operator/README.md) · [agent](../components/agent/README.md) · [server](../components/server/README.md).
 

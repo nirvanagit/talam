@@ -1,4 +1,4 @@
-// Package v1alpha1 contains the talam.dev/v1alpha1 API: MeshDiagnostics
+// Package v1alpha1 contains the talam.dev/v1alpha1 API: TalamAgent
 // (owned by the operator, docs/components/operator/README.md) and
 // ModelBinding (watched by the server, docs/components/server/README.md) —
 // the Kubernetes-native way to declare which LLM the fleet uses, instead of
@@ -22,21 +22,18 @@ func Resource(resource string) schema.GroupResource {
 // AddToScheme registers these types with a runtime.Scheme.
 func AddToScheme(scheme *runtime.Scheme) error {
 	scheme.AddKnownTypes(SchemeGroupVersion,
-		&MeshDiagnostics{}, &MeshDiagnosticsList{},
+		&TalamAgent{}, &TalamAgentList{},
 		&ModelBinding{}, &ModelBindingList{},
 	)
 	metav1.AddToGroupVersion(scheme, SchemeGroupVersion)
 	return nil
 }
 
-// --- MeshDiagnostics -------------------------------------------------------
+// --- TalamAgent -------------------------------------------------------
 
-// MeshDiagnosticsSpec configures the operator-managed agent for one cluster.
-// See docs/api/crds.md#meshdiagnostics.
-type MeshDiagnosticsSpec struct {
-	// ServerEndpoint is talam-server's REST base URL, used only to mirror
-	// MeshIncident/MeshResolution into the cluster (ADR-0005).
-	ServerEndpoint string `json:"serverEndpoint"`
+// TalamAgentSpec configures the operator-managed agent for one cluster.
+// See docs/api/crds.md#talamagent.
+type TalamAgentSpec struct {
 	// Telltale is how the agent reports to talam-server (ADR-0010).
 	Telltale      TelltaleSpec      `json:"telltale"`
 	MeshBackend   string            `json:"meshBackend"`
@@ -47,7 +44,7 @@ type MeshDiagnosticsSpec struct {
 }
 
 // TelltaleSpec configures the agent's authenticated connection to the
-// server. See docs/api/crds.md#meshdiagnostics.
+// server. See docs/api/crds.md#talamagent.
 type TelltaleSpec struct {
 	// Address is the server's Telltale host:port.
 	Address string `json:"address"`
@@ -64,51 +61,55 @@ type AnalyzerSelection struct {
 	Disabled []string `json:"disabled,omitempty"`
 }
 
-// MeshDiagnosticsStatus reflects what the operator has observed.
-type MeshDiagnosticsStatus struct {
+// TalamAgentStatus reflects what the operator has observed.
+type TalamAgentStatus struct {
 	AgentHealthy       bool   `json:"agentHealthy"`
 	ObservedGeneration int64  `json:"observedGeneration,omitempty"`
 	Message            string `json:"message,omitempty"`
+	// Conditions are written by the agent: Connected, Superseded and
+	// ReportsAccepted describe its Telltale connection (ADR-0010).
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
 }
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
-type MeshDiagnostics struct {
+type TalamAgent struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
-	Spec              MeshDiagnosticsSpec   `json:"spec,omitempty"`
-	Status            MeshDiagnosticsStatus `json:"status,omitempty"`
+	Spec              TalamAgentSpec   `json:"spec,omitempty"`
+	Status            TalamAgentStatus `json:"status,omitempty"`
 }
 
 // +kubebuilder:object:root=true
-type MeshDiagnosticsList struct {
+type TalamAgentList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
-	Items           []MeshDiagnostics `json:"items"`
+	Items           []TalamAgent `json:"items"`
 }
 
-func (in *MeshDiagnostics) DeepCopyObject() runtime.Object {
+func (in *TalamAgent) DeepCopyObject() runtime.Object {
 	if in == nil {
 		return nil
 	}
-	out := new(MeshDiagnostics)
+	out := new(TalamAgent)
 	*out = *in
 	out.ObjectMeta = *in.ObjectMeta.DeepCopy()
 	out.Spec.Analyzers.Enabled = append([]string(nil), in.Spec.Analyzers.Enabled...)
 	out.Spec.Analyzers.Disabled = append([]string(nil), in.Spec.Analyzers.Disabled...)
+	out.Status.Conditions = append([]metav1.Condition(nil), in.Status.Conditions...)
 	return out
 }
 
-func (in *MeshDiagnosticsList) DeepCopyObject() runtime.Object {
+func (in *TalamAgentList) DeepCopyObject() runtime.Object {
 	if in == nil {
 		return nil
 	}
-	out := new(MeshDiagnosticsList)
+	out := new(TalamAgentList)
 	out.TypeMeta = in.TypeMeta
 	out.ListMeta = *in.ListMeta.DeepCopy()
-	out.Items = make([]MeshDiagnostics, len(in.Items))
+	out.Items = make([]TalamAgent, len(in.Items))
 	for i := range in.Items {
-		out.Items[i] = *in.Items[i].DeepCopyObject().(*MeshDiagnostics)
+		out.Items[i] = *in.Items[i].DeepCopyObject().(*TalamAgent)
 	}
 	return out
 }

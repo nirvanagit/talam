@@ -152,10 +152,10 @@ func TestDecideRejectsNonPending(t *testing.T) {
 	for k := range s.Proposals {
 		id = k
 	}
-	if _, err := s.Decide(id, api.DecisionRequest{Approve: true, DecidedBy: "sre"}); err != nil {
+	if _, err := s.Decide(id, "sre", api.DecisionRequest{Approve: true}); err != nil {
 		t.Fatalf("first decide should succeed: %v", err)
 	}
-	if _, err := s.Decide(id, api.DecisionRequest{Approve: true, DecidedBy: "sre"}); err == nil {
+	if _, err := s.Decide(id, "sre", api.DecisionRequest{Approve: true}); err == nil {
 		t.Fatal("deciding an already-decided proposal should error")
 	}
 }
@@ -180,13 +180,13 @@ func TestRecordOutcomeOnUnapprovedProposalIsRecordedAndFlagged(t *testing.T) {
 		s.AddProposal(&api.RemediationProposal{IncidentID: "inc-1"})
 		id := onlyProposalID(t, s)
 		if decide == "rejected" {
-			if _, err := s.Decide(id, api.DecisionRequest{Approve: false, DecidedBy: "sre", Reason: "too risky"}); err != nil {
+			if _, err := s.Decide(id, "sre", api.DecisionRequest{Approve: false, Reason: "too risky"}); err != nil {
 				t.Fatal(err)
 			}
 		}
 		// Approval is advisory, so an external system can apply anyway. The
 		// server must record that rather than refuse it and lose the event.
-		if err := s.RecordOutcome(id, api.OutcomeRequest{Success: true, AppliedBy: "argocd"}); err != nil {
+		if err := s.RecordOutcome(id, "argocd", api.OutcomeRequest{Success: true}); err != nil {
 			t.Fatalf("%s: an outcome on an unapproved proposal must be recorded, got: %v", decide, err)
 		}
 		p := s.Proposals[id]
@@ -204,7 +204,7 @@ func TestRecordOutcomeUnknownProposalIsNotFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = s.RecordOutcome("prop-missing", api.OutcomeRequest{Success: true})
+	err = s.RecordOutcome("prop-missing", "argocd", api.OutcomeRequest{Success: true})
 	if !errors.Is(err, ErrNoSuchProposal) {
 		t.Fatalf("expected ErrNoSuchProposal, got %v", err)
 	}
@@ -314,16 +314,16 @@ func TestRecordOutcomeIsIdempotent(t *testing.T) {
 	for k := range s.Proposals {
 		id = k
 	}
-	if _, err := s.Decide(id, api.DecisionRequest{Approve: true, DecidedBy: "sre"}); err != nil {
+	if _, err := s.Decide(id, "sre", api.DecisionRequest{Approve: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordOutcome(id, api.OutcomeRequest{Success: true, Detail: "applied"}); err != nil {
+	if err := s.RecordOutcome(id, "argocd", api.OutcomeRequest{Success: true, Detail: "applied"}); err != nil {
 		t.Fatalf("first RecordOutcome should succeed: %v", err)
 	}
 	// A retry of the same outcome (e.g. the agent never saw the first ack)
 	// must succeed, not error with "not Approved" — the state transition it
 	// wanted already happened.
-	if err := s.RecordOutcome(id, api.OutcomeRequest{Success: true, Detail: "applied"}); err != nil {
+	if err := s.RecordOutcome(id, "argocd", api.OutcomeRequest{Success: true, Detail: "applied"}); err != nil {
 		t.Fatalf("retrying an already-recorded matching outcome must be idempotent, got: %v", err)
 	}
 	if s.Proposals[id].State != api.ProposalApplied {
@@ -338,15 +338,15 @@ func TestRecordOutcomeLaterReportReplacesEarlier(t *testing.T) {
 	}
 	s.AddProposal(&api.RemediationProposal{IncidentID: "inc-1"})
 	id := onlyProposalID(t, s)
-	if _, err := s.Decide(id, api.DecisionRequest{Approve: true, DecidedBy: "sre"}); err != nil {
+	if _, err := s.Decide(id, "sre", api.DecisionRequest{Approve: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordOutcome(id, api.OutcomeRequest{Success: false, Detail: "webhook denied"}); err != nil {
+	if err := s.RecordOutcome(id, "argocd", api.OutcomeRequest{Success: false, Detail: "webhook denied"}); err != nil {
 		t.Fatal(err)
 	}
 	// The external system retried and succeeded: the server must reflect
 	// that, not stay at Failed forever.
-	if err := s.RecordOutcome(id, api.OutcomeRequest{Success: true, Detail: "applied on retry"}); err != nil {
+	if err := s.RecordOutcome(id, "argocd", api.OutcomeRequest{Success: true, Detail: "applied on retry"}); err != nil {
 		t.Fatalf("a later outcome must replace an earlier one, got: %v", err)
 	}
 	p := s.Proposals[id]
@@ -416,7 +416,7 @@ func TestIncidentCompleteFalseWhenRejected(t *testing.T) {
 	for id := range s.Proposals {
 		propID = id
 	}
-	if _, err := s.Decide(propID, api.DecisionRequest{Approve: false, DecidedBy: "sre"}); err != nil {
+	if _, err := s.Decide(propID, "sre", api.DecisionRequest{Approve: false}); err != nil {
 		t.Fatal(err)
 	}
 	inc, _ := s.GetIncident(news[0].ID)
@@ -436,10 +436,10 @@ func TestIncidentCompleteTrueOnceAllPerformed(t *testing.T) {
 	for id := range s.Proposals {
 		propID = id
 	}
-	if _, err := s.Decide(propID, api.DecisionRequest{Approve: true, DecidedBy: "sre"}); err != nil {
+	if _, err := s.Decide(propID, "sre", api.DecisionRequest{Approve: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordOutcome(propID, api.OutcomeRequest{Success: true}); err != nil {
+	if err := s.RecordOutcome(propID, "argocd", api.OutcomeRequest{Success: true}); err != nil {
 		t.Fatal(err)
 	}
 	inc, _ := s.GetIncident(news[0].ID)

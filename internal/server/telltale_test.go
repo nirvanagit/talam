@@ -22,6 +22,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/nirvanagit/talam/api/telltale/v1"
+	"github.com/nirvanagit/talam/internal/apiauth"
 	"github.com/nirvanagit/talam/internal/telltale"
 	"github.com/nirvanagit/talam/internal/telltale/telltaletest"
 	"github.com/nirvanagit/talam/pkg/api"
@@ -532,6 +533,25 @@ func TestTelltaleTokenRevokedDuringTheHandshakeIsRefused(t *testing.T) {
 	}
 }
 
+// A report the server had received but not applied when its token was revoked
+// must not be applied afterwards.
+func TestTelltaleReportQueuedDuringARevocationIsNotApplied(t *testing.T) {
+	h := newHarness(t, TelltaleConfig{}, "", nil)
+	a, _ := h.connect("c1")
+	mu := h.tt.clusterLock("c1")
+	mu.Lock()
+	a.send(reportMsg(findingsReport(t, ranAll("a"), finding("", "a", "x", time.Now()))))
+	time.Sleep(50 * time.Millisecond) // the report now waits for the lock
+	h.pki.Revoke(t, "c1")
+	h.tt.Tokens.Load()
+	mu.Unlock()
+	a.expectCode(codes.Unauthenticated)
+	time.Sleep(50 * time.Millisecond)
+	if inc := h.store.ListIncidents("c1"); len(inc) != 0 {
+		t.Fatalf("applied after the revocation: %+v", inc)
+	}
+}
+
 // An ACK promises the report is persisted. If the store can't be written
 // the stream ends with UNAVAILABLE instead; the resend on the next stream
 // is acknowledged once the write succeeds, and isn't applied twice.
@@ -807,11 +827,22 @@ func TestClustersEndpointShowsConnectedAndStale(t *testing.T) {
 	h := newHarness(t, TelltaleConfig{}, "", nil)
 	h.token("idle")
 	a, _ := h.connect("c1")
-	srv := &Server{Store: h.store, Policies: h.reg, Telltale: h.tt}
+	tok, hash, _ := apiauth.NewToken()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "viewer"), []byte(apiauth.Entry([]apiauth.Role{apiauth.RoleViewer}, []string{"*"}, hash)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	set, err := apiauth.Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{Store: h.store, Policies: h.reg, Telltale: h.tt, Auth: &Auth{Principals: func() *apiauth.Set { return set }}}
 	ts := httptest.NewServer(srv.Routes())
 	defer ts.Close()
 	get := func() map[string]api.ClusterStatus {
-		resp, err := http.Get(ts.URL + "/v1/clusters")
+		req, _ := http.NewRequest("GET", ts.URL+"/v1/clusters", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}

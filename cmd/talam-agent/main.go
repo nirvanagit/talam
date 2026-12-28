@@ -1,17 +1,12 @@
-// Command talam-agent runs the scan loop, sends findings and compliance to
-// talam-server over Telltale (ADR-0010), and runs the CRD-native
-// remediation pipeline described in docs/components/agent/README.md and
-// ADR-0005.
-// talam-agent never applies a remediation itself — it only exposes findings
-// and proposals for an external system to act on, and relays that system's
-// outcome back to talam-server (ADR-0007). One agent per cluster.
+// Command talam-agent runs the scan loop and reports findings and policy
+// compliance to talam-server over Telltale (ADR-0010). It only reads the
+// mesh: talam never applies a fix (ADR-0007). One agent per cluster.
 package main
 
 import (
 	"context"
 	"flag"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -32,21 +27,18 @@ import (
 
 func main() {
 	cluster := flag.String("cluster", "", "this cluster's name, as reported to talam-server (required)")
-	serverURL := flag.String("server", "", "talam-server REST base URL, e.g. http://talam-server:8443; used only to mirror MeshIncident/MeshResolution (required)")
 	telltaleAddr := flag.String("telltale-address", "", "talam-server Telltale address host:port, e.g. talam-server.talam-system.svc:9443 (required)")
 	telltaleCreds := flag.String("telltale-credentials", "/etc/talam/telltale", "directory holding the Telltale token and the CA bundle (ca.crt) that signs the server's certificate")
 	telltaleServerName := flag.String("telltale-server-name", "", "name to verify on the server's certificate (default: the address's host)")
 	kubeconfig := flag.String("kubeconfig", "", "path to kubeconfig (defaults to in-cluster, falls back to $KUBECONFIG)")
-	namespace := flag.String("namespace", "talam-system", "namespace to create/reconcile MeshIncident and MeshResolution objects in")
+	name := flag.String("talamagent", "", "name of the TalamAgent whose status shows the connection state; empty disables that")
 	scanInterval := flag.Duration("scan-interval", 30*time.Second, "how often to scan; docs default 5m, shorter locally for fast demo feedback")
-	syncInterval := flag.Duration("sync-interval", 15*time.Second, "how often to sync MeshIncident/MeshResolution from talam-server (ADR-0005)")
-	reconcileInterval := flag.Duration("reconcile-interval", 5*time.Second, "how often to relay externally-reported MeshResolution outcomes and roll up MeshIncident completeness")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
 
-	if *cluster == "" || *serverURL == "" || *telltaleAddr == "" {
-		log.Error("-cluster, -server and -telltale-address are required")
+	if *cluster == "" || *telltaleAddr == "" {
+		log.Error("-cluster and -telltale-address are required")
 		os.Exit(2)
 	}
 
@@ -60,7 +52,6 @@ func main() {
 		log.Error("failed to build dynamic client", "err", err)
 		os.Exit(1)
 	}
-	httpClient := &http.Client{Timeout: 30 * time.Second}
 
 	policies := ipolicy.NewEngine(policyistio.All()...)
 	client := &agent.TelltaleClient{
@@ -83,35 +74,15 @@ func main() {
 		Interval:   *scanInterval,
 		Log:        log,
 	}
-	sync := &agent.CRDSync{
-		ServerURL: *serverURL,
-		Cluster:   *cluster,
-		Namespace: *namespace,
-		Dynamic:   dyn,
-		Client:    httpClient,
-		Log:       log,
-	}
-	resolutions := &agent.ResolutionReconciler{
-		Namespace: *namespace,
-		Dynamic:   dyn,
-		OutcomeReporter: &agent.OutcomeReporter{
-			ServerURL: *serverURL,
-			Cluster:   *cluster,
-			Client:    httpClient,
-			Log:       log,
-		},
-		Log: log,
-	}
-	incidents := &agent.IncidentReconciler{Namespace: *namespace, Dynamic: dyn, Log: log}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	log.Info("talam-agent starting", "version", version.Version, "cluster", *cluster, "telltale", *telltaleAddr, "server", *serverURL, "namespace", *namespace, "scanInterval", *scanInterval)
+	log.Info("talam-agent starting", "version", version.Version, "cluster", *cluster, "telltale", *telltaleAddr, "scanInterval", *scanInterval)
 	go client.Run(ctx)
-	go sync.Run(ctx, *syncInterval)
-	go resolutions.Run(ctx, *reconcileInterval)
-	go incidents.Run(ctx, *reconcileInterval)
+	if *name != "" {
+		status := &agent.StatusReporter{Dynamic: dyn, Name: *name, State: client.State, Log: log}
+		go status.Run(ctx, 5*time.Second)
+	}
 	engine.Run(ctx)
 }
 

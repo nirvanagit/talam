@@ -27,6 +27,14 @@ rules:
     resources: ["secrets"]
     resourceNames: ["talam-llm-credentials", "mesh-mcp-credentials"]
     verbs: ["get"]
+  # Leader election (ADR-0010). "create" can't be limited by name.
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["create"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    resourceNames: ["talam-server"]
+    verbs: ["get", "update"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

@@ -39,7 +39,9 @@ talam/
 │   ├── analyzers/istio/   # Detection logic (deterministic); registered in All()
 │   ├── collect/istio/     # Builds the mesh snapshot analyzers run against
 │   ├── operator/          # Operator reconciler (agent RBAC + Deployment)
-│   ├── agent/             # Scan loop, reporter, CRD sync, outcome relay — never applies remediation
+│   ├── agent/             # Scan loop, Telltale client, status conditions — never applies remediation
+│   ├── apiauth/           # REST API principals, roles and token hashes
+│   ├── leader/            # Leader election for talam-server
 │   ├── server/            # REST API, store, LLM gateway, MCP registry and enrichment
 │   └── meshmcp/           # Mesh-specific MCP tools
 ├── pkg/                   # Shared wire types and the Analyzer interface
