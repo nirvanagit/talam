@@ -38,11 +38,11 @@ The `claude`-CLI fallback (`provider: claude-cli`, or automatic when no key/`Mod
 
 talam-server itself can run in or out of the cluster either way — see [`docs/components/server/README.md`](docs/components/server/README.md).
 
-`make deploy`/`make up` also deploy **talam-mesh-mcp**, a purpose-built read-only [MCP](https://modelcontextprotocol.io) server exposing live Istio introspection, and register it as an `MCPServer` so talam-server's LLM gateway explains findings with live cluster state, not just the analyzer's point-in-time snapshot — always via a deterministic, server-side lookup table, never the LLM deciding what to fetch (see [ADR-0006](docs/decisions/0006-mcp-evidence-enrichment.md)).
+talam-agent also serves read-only [tools](docs/components/agent/tools.md) to talam-server over the connection it opened, so explanations use the cluster's current state and not only what the analyzer saw. Code chooses which to call. A cluster's owner can also allow the LLM up to 3 calls per incident ([ADR-0010](docs/decisions/0010-telltale-agent-server-protocol.md)).
 
 ## Status
 
-v0.1.0 is the first release, a preview: talam-agent, talam-server, talam-operator and talam-mesh-mcp, eight Istio analyzers ([catalog](docs/api/analyzer-catalog.md)), each checked against a live cluster by the scenario lab (`make scenarios`), three built-in policy checks, and the console. v0.1.0 has no authentication; `main` authenticates and encrypts every connection. See the [changelog](docs/changelog.md) and [roadmap](docs/roadmap.md).
+v0.1.0 is the first release, a preview: talam-agent, talam-server, talam-operator and talam-mesh-mcp, eight Istio analyzers ([catalog](docs/api/analyzer-catalog.md)), each checked against a live cluster by the scenario lab (`make scenarios`), three built-in policy checks, and the console. v0.1.0 has no authentication; `main` authenticates and encrypts every connection, and has the mesh-mcp tools in the agent. See the [changelog](docs/changelog.md) and [roadmap](docs/roadmap.md).
 
 ## License
 

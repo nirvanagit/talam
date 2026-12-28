@@ -37,7 +37,7 @@ talam is in active development. Here's what's planned.
 - [x] Standby server replica with leader election
 - [x] Claim and lease for approved proposals, so two systems never apply the same fix
 - [x] Incident state on the server only: `MeshIncident` and `MeshResolution` removed, `MeshDiagnostics` renamed to `TalamAgent`
-- [ ] Mesh tools served by the agent over the same connection, and capped LLM follow-up questions
+- [x] Mesh tools served by the agent over the same connection, and capped LLM follow-up questions
 
 ### Multi-Mesh
 - [ ] Analyzer backend for Linkerd

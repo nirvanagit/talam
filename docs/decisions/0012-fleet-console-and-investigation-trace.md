@@ -25,7 +25,7 @@ The server keeps an append-only **trace** per incident: one event per step, with
 | Kind | Actor | Detail |
 |---|---|---|
 | `incident.opened` / `reopened` / `resolved` | `agent:<cluster>` | The finding as reported |
-| `mcp.call` | `mcp:<toolset>` | Tool, arguments, result, size |
+| `mcp.call` | `mcp:<cluster>` | Tool, arguments, result, size |
 | `llm.explain` / `llm.propose` | `llm:<provider>` | System prompt, evidence sent, raw model response |
 | `proposal.created` | `talam-server` | Target and patch |
 | `proposal.decided` | the person | Decision and reason |

@@ -1,12 +1,12 @@
 # CRDs
 
-**Related:** reads [`ADR-0005`](../decisions/0005-crd-native-incidents-and-resolutions.md), [`ADR-0006`](../decisions/0006-mcp-evidence-enrichment.md), [`../components/operator/README.md`](../components/operator/README.md), [`../components/server/README.md`](../components/server/README.md), [`../concepts/remediation-flow.md`](../concepts/remediation-flow.md), [`../concepts/finding-and-incident.md`](../concepts/finding-and-incident.md); read by [`../components/operator/README.md`](../components/operator/README.md), [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`../components/mesh-mcp/README.md`](../components/mesh-mcp/README.md), [`../concepts/object-model.md`](../concepts/object-model.md)
+**Related:** reads [`ADR-0005`](../decisions/0005-crd-native-incidents-and-resolutions.md), [`ADR-0006`](../decisions/0006-mcp-evidence-enrichment.md), [`../components/operator/README.md`](../components/operator/README.md), [`../components/server/README.md`](../components/server/README.md), [`../concepts/remediation-flow.md`](../concepts/remediation-flow.md), [`../concepts/finding-and-incident.md`](../concepts/finding-and-incident.md); read by [`../components/operator/README.md`](../components/operator/README.md), [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`../components/agent/tools.md`](../components/agent/tools.md), [`../concepts/object-model.md`](../concepts/object-model.md)
 
 | Resource | Owner | Purpose |
 |---|---|---|
-| `TalamAgent` | [Operator](../components/operator/README.md) | Cluster-scoped config: where the agent reports and with which credentials, scan interval, analyzers, upgrade policy. Its status shows whether the agent is connected. |
+| `TalamAgent` | [Operator](../components/operator/README.md) | Cluster-scoped config: where the agent reports and with which credentials, scan interval, analyzers, which tools talam-server may call, upgrade policy. Its status shows whether the agent is connected. |
 | `ModelBinding` | [Server](../components/server/README.md) | Namespaced config: which LLM provider/model backs the [LLM gateway](../components/server/README.md#llm-provider-interface) — the Kubernetes-native alternative to setting the provider via environment variables. |
-| `MCPServer` | [Server](../components/server/README.md) | Namespaced config: registers an MCP endpoint the deterministic [evidence-enrichment step](../components/mesh-mcp/README.md) can call — see [ADR-0006](../decisions/0006-mcp-evidence-enrichment.md). |
+| `MCPServer` | [Agent](../components/agent/README.md) | Namespaced config, next to the agent: tools of another MCP server in the cluster that the agent exposes to talam-server ([tools](../components/agent/tools.md)). |
 | `TalamPolicy` | [Server](../components/server/README.md) | Namespaced config on the server's cluster: one control admins require, checked by every agent it selects — see [ADR-0011](../decisions/0011-mesh-policies-and-compliance.md). |
 
 ## TalamAgent
@@ -27,11 +27,18 @@ spec:
     enabled: ["*"]
     disabled: ["serviceentry.unused"]
   upgradePolicy: auto-patch
+  tools:                          # optional; what talam-server may look at
+    enabled: true                 # default
+    namespaces: ["shop", "pay"]   # default: any namespace the agent has findings in
+    llmFollowUps: false           # default; true lets the LLM choose up to 3 calls per incident
+    callsPerMinute: 60            # default
 ```
 
 `analyzers.enabled` / `analyzers.disabled` reference analyzer IDs from [`analyzer-catalog.md`](analyzer-catalog.md).
 
 `telltale` is required. The agent reports findings and compliance, and receives its policy set, over [Telltale](../decisions/0010-telltale-agent-server-protocol.md) at `address`. `credentialsSecret` names a Secret in `talam-system` with two keys: `token`, the cluster's bearer token, and `ca.crt`, the CA that signed the server's certificate. The operator mounts it read-only into the agent. [Install](../install.md#2-create-the-credentials) shows how to create it.
+
+`tools` limits the read-only [tools](../components/agent/tools.md) the agent serves to talam-server. The agent enforces it, not the server.
 
 The operator writes `status.agentHealthy` and `status.message`. The agent writes these conditions:
 
@@ -63,25 +70,33 @@ talam-server polls the `ModelBinding` named in its `--model-binding-name` flag (
 
 If no `ModelBinding` is found (e.g. no Kubernetes access, or running talam-server outside a cluster per [`../components/server/README.md`](../components/server/README.md)), the server falls back to `ANTHROPIC_API_KEY`/`TALAM_LLM_MODEL` environment variables, then to a local `claude` CLI if one is on `PATH`.
 
-talam-server's Role can read only the Secrets it names: `talam-llm-credentials` and `mesh-mcp-credentials`. For an `apiKeySecretRef` or `authSecretRef` with another name, add that name to `resourceNames` in `deploy/server/rbac.yaml`.
+talam-server's Role can read one Secret, `talam-llm-credentials`. For an `apiKeySecretRef` with another name, add that name to `resourceNames` in `deploy/server/rbac.yaml`.
 
 ## MCPServer
+
+Adds tools from another MCP server in the cluster to [those the agent serves](../components/agent/tools.md). It lives in the agent's namespace, and the agent reads it.
 
 ```yaml
 apiVersion: talam.dev/v1alpha1
 kind: MCPServer
 metadata:
-  name: mesh
+  name: metrics                  # its tools appear as metrics/<tool>
   namespace: talam-system
 spec:
-  toolset: mesh   # metrics | kubernetes | mesh | custom
-  endpoint: http://talam-mesh-mcp.talam-system.svc:9090
-  authSecretRef:      # optional
-    name: mesh-mcp-credentials
-    key: token
+  endpoint: http://metrics-mcp.monitoring.svc:8080/mcp   # streamable HTTP
+  tools: ["query_range"]         # exposed; an empty list exposes nothing
+  allowUnscopedCalls: false      # default
+  authSecretRef:                 # optional bearer token
+    name: talam-mcp-metrics      # must start with talam-mcp-
+    key: token                   # default
 ```
 
-talam-server polls every `MCPServer` in its own namespace every 30s, connects, and makes it available — keyed by `spec.toolset` — to the deterministic enrichment table in `internal/server/enrich` that runs before every Explain/Propose call. See [ADR-0006](../decisions/0006-mcp-evidence-enrichment.md) for why that table decides which tools to call, never the LLM, and [`../components/mesh-mcp/README.md`](../components/mesh-mcp/README.md) for the one MCP server this repo builds and owns (`toolset: mesh`) versus off-the-shelf ones (`metrics`, `kubernetes`) expected to be registered by URL.
+- The tools run with that server's permissions, not the agent's. List only tools that read.
+- A call must have a `namespace` argument, which the agent checks as for its own tools. `allowUnscopedCalls: true` also accepts calls without one; such a tool can return data about any part of the cluster.
+- The agent doesn't follow redirects and refuses responses over 4 MiB.
+- Only the LLM's follow-up calls use these tools, so they have no effect without `spec.tools.llmFollowUps` on the `TalamAgent`.
+
+`status` shows `ready`, `message`, `availableTools` (everything the server offers) and `exposedTools` (what you listed and it has).
 
 ## TalamPolicy
 

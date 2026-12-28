@@ -16,7 +16,7 @@ export ANTHROPIC_API_KEY=...
 make up
 ```
 
-`make up` creates a kind cluster (`talam-demo`), installs Istio, builds and loads the images, installs the CRDs, creates local credentials in `.telltale/`, deploys talam-operator + talam-server + talam-mesh-mcp, applies a sample [`TalamAgent`](../deploy/operator/talamagent-sample.yaml) (which makes the operator deploy talam-agent), applies a demo mesh with two deliberately broken configs, and waits until the server has an LLM explanation for each. `make help` lists the individual targets.
+`make up` creates a kind cluster (`talam-demo`), installs Istio, builds and loads the images, installs the CRDs, creates local credentials in `.telltale/`, deploys talam-operator and talam-server, applies a sample [`TalamAgent`](../deploy/operator/talamagent-sample.yaml) (which makes the operator deploy talam-agent), applies a demo mesh with two deliberately broken configs, and waits until the server has an LLM explanation for each. `make help` lists the individual targets.
 
 ## 2. Look at what talam found
 
@@ -76,7 +76,7 @@ On its next scan, within 30 seconds, the agent no longer finds the problem and t
 
 - **[Read the docs](README.md)** — understand the architecture and design decisions
 - **[Explore the API](api/crds.md)** — all CRD schemas and configuration options
-- **[Set up MCP](components/mesh-mcp/README.md)** — enable evidence enrichment for smarter proposals
+- **[The agent's tools](components/agent/tools.md)** — what talam-server can look at, and how to let the LLM ask follow-up questions
 - **[Contribute](contribute.md)** — add analyzers, fix bugs, write docs
 
 ## Troubleshooting

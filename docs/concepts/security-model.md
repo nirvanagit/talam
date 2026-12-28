@@ -6,7 +6,7 @@ The server/agent/operator split ([ADR-0001](../decisions/0001-server-agent-opera
 
 ## Agent RBAC
 
-The agent's `ClusterRole` is **read-only** (`get`/`list`/`watch`) on core resources and Istio API groups — full stop. Since [ADR-0007](../decisions/0007-agent-never-applies-remediation.md), the agent never applies remediation itself, so it holds no write verb on any mesh resource, not even a scoped one — never `Secret`, never RBAC objects, and now never `DestinationRule`/`VirtualService`/`Gateway`/`ServiceEntry` either. Its only write access is the `status` of its own `TalamAgent`, by name. A compromised or buggy agent cannot mutate mesh configuration; the worst it can do is misreport its own cluster's findings. Defined alongside the agent's Deployment; see [`../components/agent/README.md`](../components/agent/README.md).
+The agent's `ClusterRole` is **read-only** (`get`/`list`/`watch`) on core resources and Istio API groups — full stop. Since [ADR-0007](../decisions/0007-agent-never-applies-remediation.md), the agent never applies remediation itself, so it holds no write verb on any mesh resource, not even a scoped one — never `Secret`, never RBAC objects, and now never `DestinationRule`/`VirtualService`/`Gateway`/`ServiceEntry` either. Its only write access is the `status` of its own `TalamAgent`, by name, and the `status` of `MCPServer` objects in its namespace. A compromised or buggy agent cannot mutate mesh configuration; the worst it can do is misreport its own cluster's findings. Defined alongside the agent's Deployment; see [`../components/agent/README.md`](../components/agent/README.md).
 
 ## Agent ↔ server transport
 
@@ -18,7 +18,7 @@ Agents report over **Telltale** ([ADR-0010](../decisions/0010-telltale-agent-ser
 - **Nothing secret in logs.** Neither side logs a token or a hash. The server logs refused streams with the peer address only. `talamctl telltale token` writes the token to a file with mode 0600 and prints only the hash.
 - **Bounded.** One stream per cluster; at most 16 handshakes in progress; a Hello within 10 seconds; messages over 4 MiB refused.
 
-The CA key never enters the cluster: `talamctl telltale ca` writes it to the admin's machine. The server's certificate Secret and the token-hash Secret are mounted read-only into talam-server. The server's Role reads Secrets by name only (the LLM and MCP credentials), so it can't read the plaintext token of an agent in the same namespace; if you add names to that Role, never add `talam-agent-credentials`. The agent's credentials Secret is mounted read-only into the agent, which runs as a non-root user with a read-only root filesystem and no capabilities.
+The CA key never enters the cluster: `talamctl telltale ca` writes it to the admin's machine. The server's certificate Secret and the token-hash Secret are mounted read-only into talam-server. The server's Role reads one Secret by name (the LLM credential), so it can't read the plaintext token of an agent in the same namespace; if you add names to that Role, never add `talam-agent-credentials`. The agent's credentials Secret is mounted read-only into the agent, which runs as a non-root user with a read-only root filesystem and no capabilities.
 
 **The server certificate expires** (365 days by default), and nothing can connect once it has. The server logs the expiry date, warns every hour during the last 30 days, and shows it as `telltaleCertNotAfter` in `GET /v1/stats`. [Renewing it](../install.md#2-create-the-credentials) with the same CA needs no change on the agents.
 
@@ -39,6 +39,17 @@ Port 8081 serves `/healthz`, `/readyz` and `/metrics` over plain HTTP, without a
 
 Replicas elect a leader with a Lease, and only the leader opens the store or listens for connections. Each write goes to a temporary file first. Just before that file replaces the store, the leader checks that it renewed the lease recently enough that no other replica can have taken it. So a paused replica that wakes up stops instead of overwriting its successor's state. What remains is a pause between that check and the rename that follows it immediately; opening the store closes most of that gap too, by deleting the temporary files of earlier leaders. The server's Role allows it to read and update that one Lease by name.
 
+## Tools: what the server can look at
+
+talam-server can call read-only tools that the agent serves over the connection the agent opened ([tools](../components/agent/tools.md)). They are what the server, and an LLM working for it, can see of a cluster beyond the findings.
+
+- **The cluster's owner decides**, in `TalamAgent.spec.tools`: whether tools run at all, in which namespaces, how many calls a minute, and whether the LLM may choose any (off by default).
+- **The agent enforces it** on every call: those settings, the incident's namespaces, and that the namespace appears in the agent's own last findings report. It caps concurrency, time and size, and logs each call.
+- **Built-in tools return selected fields**, never whole objects, Secrets, environment variables or annotations.
+- **A compromised server** can still make any call these settings allow: name any incident, and claim that code chose a call the LLM chose. `namespaces`, `callsPerMinute` and the findings check hold regardless. The 3 calls per incident are the server's own limit, for a misled LLM.
+- **Prompt injection.** Whoever can create a resource controls some of the text a tool returns. The prompts mark it as data. If it still steers the LLM, the LLM can reach only what is above, and a person approves every fix.
+- **`MCPServer` tools run with their own credentials**, so the agent's read-only role doesn't limit them; the list in `spec.tools` does. Tools without a `namespace` argument are refused unless `allowUnscopedCalls` is set. Creating an `MCPServer` is an administrator's action. Its Secret must be named `talam-mcp-*`, so one can't be used to send the agent's token or a TLS key to an endpoint. The operator mounts that Secret; neither it nor the agent can read Secrets through the API.
+
 ## Evidence redaction
 
 Collectors strip `Secret` contents and header/payload bodies before evidence ever reaches the [`Finding.RawEvidence`](finding-and-incident.md#finding) field — only config shape and metadata are eligible to leave the cluster, and only config shape and metadata are what the LLM gateway ever sees.
@@ -55,4 +66,4 @@ A `TalamPolicy` adds no permission anywhere. The agent evaluates policies with t
 
 Resource names from clusters, MCP tool results, LLM output and typed reasons all reach the console, and any of them can be written by someone other than the viewer. The console builds the page with `textContent` only, a test forbids HTML-parsing APIs in its code, and it is served with a Content-Security-Policy that allows no inline script or style, no third-party loads and no framing ([ADR-0012](../decisions/0012-fleet-console-and-investigation-trace.md)). Injected markup is shown as text and could not run even if it reached the page.
 
-The investigation trace stores and serves the prompts and MCP tool results behind each incident, which talam previously sent to the LLM and dropped. That widens what the server holds: anything a registered `MCPServer` tool returns ends up in the store and the console. Anyone with the `viewer` role for a cluster can read its traces.
+The investigation trace stores and serves the prompts and tool results behind each incident. Anything a tool returns, including the tools of a registered `MCPServer`, ends up in the store and the console. Anyone with the `viewer` role for a cluster can read its traces.
