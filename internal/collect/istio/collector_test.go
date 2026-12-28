@@ -222,3 +222,112 @@ func TestSnapshotCollectsRoutingAndTLSDetail(t *testing.T) {
 		t.Errorf("conditioned rule / selector = %+v", ap)
 	}
 }
+
+// Inputs for the TCP authorization, readiness and rule-selection checks.
+func TestSnapshotCollectsRound2Inputs(t *testing.T) {
+	listKinds := map[schema.GroupVersionResource]string{
+		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList",
+		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
+		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
+		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
+	}
+	pod := obj("v1", "Pod", "shop", "db-0", map[string]any{
+		"metadata": map[string]any{"creationTimestamp": "2026-12-28T10:00:00Z", "deletionTimestamp": "2026-12-28T11:00:00Z"},
+		"spec": map[string]any{"containers": []any{
+			map[string]any{"name": "db", "image": "private/db:1", "ports": []any{
+				map[string]any{"name": "sql", "containerPort": int64(5432)}, map[string]any{"containerPort": int64(9187)},
+			}},
+		}},
+		"status": map[string]any{"phase": "Running", "startTime": "2026-12-28T10:00:05Z", "conditions": []any{
+			map[string]any{"type": "Initialized", "status": "True", "lastTransitionTime": "2026-12-28T10:00:05Z"},
+			map[string]any{"type": "Ready", "status": "False", "lastTransitionTime": "2026-12-28T10:30:00Z"},
+		}},
+	})
+	objects := []runtime.Object{
+		pod,
+		obj("v1", "Service", "shop", "db", map[string]any{"spec": map[string]any{
+			"selector": map[string]any{"app": "db"},
+			"ports": []any{
+				map[string]any{"name": "tcp-sql", "port": int64(5432), "targetPort": "sql"},
+				map[string]any{"name": "metrics", "port": int64(9187), "appProtocol": "http", "protocol": "TCP"},
+				map[string]any{"name": "dns", "port": int64(53), "protocol": "UDP"},
+			},
+		}}),
+		obj("networking.istio.io/v1", "DestinationRule", "web", "db", map[string]any{
+			"metadata": map[string]any{"creationTimestamp": "2026-12-01T00:00:00Z"},
+			"spec": map[string]any{
+				"host":             "db.shop.svc.cluster.local",
+				"exportTo":         []any{".", "batch"},
+				"workloadSelector": map[string]any{"matchLabels": map[string]any{"app": "report"}},
+				"trafficPolicy": map[string]any{"portLevelSettings": []any{
+					map[string]any{"port": map[string]any{"number": int64(5432)}, "connectionPool": map[string]any{}},
+					map[string]any{"port": map[string]any{"number": int64(5432)}, "tls": map[string]any{"mode": "DISABLE"}},
+				}},
+				"subsets": []any{map[string]any{"name": "primary", "trafficPolicy": map[string]any{"portLevelSettings": []any{
+					map[string]any{"port": map[string]any{"number": int64(5432)}, "tls": map[string]any{"mode": "SIMPLE"}},
+				}}}},
+			},
+		}),
+		obj("security.istio.io/v1", "AuthorizationPolicy", "shop", "deny-mixed", map[string]any{"spec": map[string]any{
+			"action": "DENY",
+			"rules": []any{map[string]any{
+				"from": []any{
+					map[string]any{"source": map[string]any{"requestPrincipals": []any{"*"}}},
+					map[string]any{"source": map[string]any{"namespaces": []any{"web"}}},
+				},
+				"to": []any{
+					map[string]any{"operation": map[string]any{"paths": []any{"/admin"}, "methods": []any{"POST"}}},
+					map[string]any{"operation": map[string]any{"ports": []any{"8080"}, "notPorts": []any{"9090"}}},
+				},
+				"when": []any{
+					map[string]any{"key": "request.headers[x-user]", "values": []any{"bob"}},
+					map[string]any{"key": "request.auth.claims[iss]", "notValues": []any{"x"}},
+					map[string]any{"key": "destination.port", "values": []any{"8080"}},
+					map[string]any{"key": "source.ip", "values": []any{"10.0.0.0/8"}},
+					map[string]any{"key": "request.headers[ignored]"},
+				},
+			}},
+		}}),
+	}
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds, objects...)
+	snap, err := NewCollector(client, "c1").Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := snap.Core.Pods[0]
+	if !reflect.DeepEqual(p.NamedPorts, map[string]int32{"sql": 5432}) || p.CreatedAt != "2026-12-28T10:00:00Z" ||
+		p.StartedAt != "2026-12-28T10:00:05Z" || p.ReadyChangedAt != "2026-12-28T10:30:00Z" || !p.Terminating {
+		t.Errorf("pod = %+v", p)
+	}
+	wantPorts := []mesh.ServicePort{
+		{Port: 5432, TargetPort: "sql", Name: "tcp-sql"},
+		{Port: 9187, TargetPort: "9187", Name: "metrics", AppProtocol: "http"},
+		{Port: 53, TargetPort: "53", Name: "dns", Protocol: "UDP"},
+	}
+	if got := snap.Core.Services[0].Ports; !reflect.DeepEqual(got, wantPorts) {
+		t.Errorf("service ports = %+v, want %+v", got, wantPorts)
+	}
+	st := snap.BackendState.(*istiostate.State)
+	dr := st.DestinationRules[0]
+	if !reflect.DeepEqual(dr.ExportTo, []string{".", "batch"}) || dr.WorkloadSelector["app"] != "report" || dr.CreatedAt != "2026-12-01T00:00:00Z" {
+		t.Errorf("rule scope = %+v", dr)
+	}
+	// The first entry for a port wins, and it sets no TLS: "" (auto).
+	if m, ok := dr.PortTLSModes["5432"]; !ok || m != "" {
+		t.Errorf("port-level TLS = %#v", dr.PortTLSModes)
+	}
+	if dr.Subsets[0].PortTLSModes["5432"] != "SIMPLE" {
+		t.Errorf("subset port-level TLS = %#v", dr.Subsets[0].PortTLSModes)
+	}
+	r := st.AuthorizationPolicies[0].Rules[0]
+	want := istiostate.AuthzRule{
+		HTTPOnly: []string{"from.source.requestPrincipals", "to.operation.methods", "to.operation.paths", "when request.headers[x-user]", "when request.auth.claims[iss]"},
+		FromTCP:  []bool{false, true},
+		To:       []istiostate.PortCondition{{}, {Ports: []string{"8080"}, NotPorts: []string{"9090"}}},
+		WhenTCP:  []string{"source.ip"},
+		WhenPort: istiostate.PortCondition{Ports: []string{"8080"}},
+	}
+	if !reflect.DeepEqual(r, want) {
+		t.Errorf("rule = %+v\nwant   %+v", r, want)
+	}
+}

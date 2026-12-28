@@ -1,0 +1,58 @@
+# Scenario: warehouse lets shop read it over HTTP with an ALLOW rule that
+# names methods: [GET]. That rule can't apply to TCP, so istiod skips it on
+# the TCP port (9000, named tcp-), and with no other ALLOW rule there, shop's
+# TCP connections are refused.
+# Real symptom: http GET 200, but connections to port 9000 are reset.
+# deny-admin is a trap: its path rule is limited to port 80, so it doesn't
+# touch TCP and isn't reported.
+# Expect: istio.authz.http-rule-on-tcp (Warning) on
+# AuthorizationPolicy warehouse/allow-shop-reads only.
+# Fix: add a rule without HTTP-only attributes for the TCP port.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: warehouse
+  labels: { istio-injection: enabled }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: warehouse, namespace: warehouse }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: warehouse } }
+  template:
+    metadata: { labels: { app: warehouse } }
+    spec:
+      containers:
+        - name: warehouse
+          image: docker.io/kong/httpbin:0.1.0
+          command: ["gunicorn", "-b", "0.0.0.0:80", "-b", "0.0.0.0:9000", "httpbin:app", "-k", "gevent"]
+          ports: [{ containerPort: 80 }, { containerPort: 9000 }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: warehouse, namespace: warehouse }
+spec:
+  selector: { app: warehouse }
+  ports:
+    - { name: http, port: 8000, targetPort: 80 }
+    - { name: tcp-sync, port: 9000, targetPort: 9000 }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: allow-shop-reads, namespace: warehouse }
+spec:
+  selector: { matchLabels: { app: warehouse } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { namespaces: [shop] } }]
+      to: [{ operation: { methods: [GET] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: deny-admin, namespace: warehouse }
+spec:
+  selector: { matchLabels: { app: warehouse } }
+  action: DENY
+  rules:
+    - to: [{ operation: { paths: ["/admin*"], ports: ["80"] } }]

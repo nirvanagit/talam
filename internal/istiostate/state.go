@@ -26,8 +26,18 @@ type DestinationRule struct {
 	// originate TLS (ISTIO_MUTUAL, DISABLE, SIMPLE, MUTUAL), or "" if unset.
 	TLSMode string `json:"tlsMode,omitempty"`
 	// PortTLSModes is trafficPolicy.portLevelSettings[].tls.mode by port
-	// number, overriding TLSMode for that port.
+	// number (the first entry for a port, as istiod uses). An entry for a
+	// port replaces TLSMode there even when it sets no TLS: istiod doesn't
+	// inherit rule-level settings into port-level ones, so "" means "auto".
 	PortTLSModes map[string]string `json:"portTlsModes,omitempty"`
+	// ExportTo is spec.exportTo as written; empty means exported everywhere.
+	ExportTo []string `json:"exportTo,omitempty"`
+	// WorkloadSelector is spec.workloadSelector.matchLabels: the rule then
+	// applies only to those client workloads in its own namespace.
+	WorkloadSelector map[string]string `json:"workloadSelector,omitempty"`
+	// CreatedAt is metadata.creationTimestamp (RFC 3339): istiod merges
+	// rules for one host in creation order.
+	CreatedAt string `json:"createdAt,omitempty"`
 	// ResourceVersion is carried into evidence so a remediation proposal can
 	// be gated on it at apply time: if the live object has moved on since the
 	// proposal was generated, the applier refuses to apply an index-based
@@ -42,6 +52,10 @@ type Subset struct {
 	// TLSMode is the subset's own trafficPolicy.tls.mode, overriding the
 	// rule's for traffic routed to this subset.
 	TLSMode string `json:"tlsMode,omitempty"`
+	// PortTLSModes is the subset's own trafficPolicy.portLevelSettings,
+	// with the same meaning as DestinationRule.PortTLSModes; for its port
+	// it overrides everything else.
+	PortTLSModes map[string]string `json:"portTlsModes,omitempty"`
 }
 
 // VirtualService is a minimal view of networking.istio.io/v1 VirtualService.
@@ -64,7 +78,6 @@ type VirtualService struct {
 	ResourceVersion string        `json:"resourceVersion"`
 }
 
-// Gateway is a minimal view of networking.istio.io/v1 Gateway.
 // Destination is one route destination of a VirtualService.
 type Destination struct {
 	Host   string `json:"host"`
@@ -72,6 +85,7 @@ type Destination struct {
 	Port   int64  `json:"port,omitempty"`
 }
 
+// Gateway is a minimal view of networking.istio.io/v1 Gateway.
 type Gateway struct {
 	Namespace       string            `json:"namespace"`
 	Name            string            `json:"name"`
@@ -127,6 +141,55 @@ type AuthorizationPolicy struct {
 	Action string `json:"action,omitempty"`
 	// RuleCount is len(spec.rules). An ALLOW policy with no rules matches
 	// nothing, so it denies every request it applies to ("allow-nothing").
-	RuleCount       int    `json:"ruleCount"`
-	ResourceVersion string `json:"resourceVersion"`
+	RuleCount int `json:"ruleCount"`
+	// Rules summarizes each spec.rules entry by what still applies to TCP
+	// traffic, where Istio can't evaluate HTTP attributes.
+	Rules           []AuthzRule `json:"rules,omitempty"`
+	ResourceVersion string      `json:"resourceVersion"`
+}
+
+// AuthzRule is one AuthorizationPolicy rule, reduced to what decides how
+// istiod builds it for a TCP filter chain: the HTTP-only attributes it
+// uses, and its conditions that also apply to TCP. Values aren't kept,
+// except ports.
+type AuthzRule struct {
+	// HTTPOnly lists the HTTP-only attributes the rule sets, values or
+	// notValues (e.g. "to.operation.paths", "when request.headers[x-user]").
+	// On a TCP filter chain istiod drops them from a DENY or AUDIT rule
+	// and skips an ALLOW rule that has any.
+	HTTPOnly []string `json:"httpOnly,omitempty"`
+	// FromTCP has one entry per from[]: whether that source sets any
+	// attribute that applies to TCP (namespaces, principals, ipBlocks...).
+	FromTCP []bool `json:"fromTcp,omitempty"`
+	// To has one entry per to[]: its operation's ports and notPorts, the
+	// only operation fields that apply to TCP.
+	To []PortCondition `json:"to,omitempty"`
+	// WhenTCP lists the when keys, other than destination.port, that
+	// apply to TCP (e.g. source.namespace, destination.ip).
+	WhenTCP []string `json:"whenTcp,omitempty"`
+	// WhenPort is the when condition on destination.port, if any.
+	WhenPort PortCondition `json:"whenPort,omitempty"`
+}
+
+// PortCondition is a ports / notPorts pair; empty matches every port.
+type PortCondition struct {
+	Ports    []string `json:"ports,omitempty"`
+	NotPorts []string `json:"notPorts,omitempty"`
+}
+
+// Matches reports whether a request to port passes the condition.
+func (c PortCondition) Matches(port string) bool {
+	if len(c.Ports) > 0 && !contains(c.Ports, port) {
+		return false
+	}
+	return !contains(c.NotPorts, port)
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
 }

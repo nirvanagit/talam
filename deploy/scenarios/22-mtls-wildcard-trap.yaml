@@ -1,0 +1,55 @@
+# Scenario (not broken, a trap): fulfil is STRICT. An old wildcard rule
+# "*.svc.cluster.local" disables mTLS, but a more specific wildcard rule,
+# "*.fulfil.svc.cluster.local", sets ISTIO_MUTUAL, and istiod applies the
+# most specific match. Both are exported to shop only, so fulfil's own
+# sidecar doesn't use them. Real behaviour: shop -> fulfil returns 200.
+# Expect: no finding. Deleting fulfil-mtls breaks it (connection reset), and
+# then istio.peerauth.mtls-mismatch reports fulfil/legacy-plaintext.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fulfil
+  labels: { istio-injection: enabled }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: fulfil, namespace: fulfil }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: fulfil } }
+  template:
+    metadata: { labels: { app: fulfil } }
+    spec:
+      containers:
+        - { name: fulfil, image: docker.io/kong/httpbin:0.1.0, ports: [{ containerPort: 80 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: fulfil, namespace: fulfil }
+spec:
+  selector: { app: fulfil }
+  ports: [{ name: http, port: 8000, targetPort: 80 }]
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata: { name: strict, namespace: fulfil }
+spec:
+  mtls: { mode: STRICT }
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: { name: legacy-plaintext, namespace: fulfil }
+spec:
+  host: "*.svc.cluster.local"
+  exportTo: [shop]
+  trafficPolicy:
+    tls: { mode: DISABLE }
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: { name: fulfil-mtls, namespace: fulfil }
+spec:
+  host: "*.fulfil.svc.cluster.local"
+  exportTo: [shop]
+  trafficPolicy:
+    tls: { mode: ISTIO_MUTUAL }

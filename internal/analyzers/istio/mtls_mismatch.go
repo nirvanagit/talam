@@ -19,11 +19,15 @@ import (
 // out over an old DestinationRule written to turn mTLS off, often a
 // wildcard one such as host "*.local".
 //
-// The client mode is worked out per Service port (port-level settings,
-// then a subset's own TLS, then the rule's), and the server mode per pod at
-// that port's targetPort, which is what PeerAuthentication port-level
-// settings are keyed by. Gateway pods are skipped: PeerAuthentication
-// doesn't govern their listeners.
+// The client mode is worked out per Service port the way istiod merges
+// traffic policies (a subset's port-level settings, then its own TLS, then
+// the rule's port-level settings, then the rule's TLS; a matching
+// port-level entry replaces TLS even when it sets none), and the server
+// mode per pod at that port's targetPort, resolved through the pod's named
+// container ports when the Service names it, which is what
+// PeerAuthentication port-level settings are keyed by. Of several wildcard
+// rules matching a Service, only the most specific applies. Gateway pods
+// are skipped: PeerAuthentication doesn't govern their listeners.
 type MTLSMismatch struct{}
 
 func (MTLSMismatch) ID() string                { return "istio.peerauth.mtls-mismatch" }
@@ -51,7 +55,7 @@ func (a MTLSMismatch) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]mes
 			// subset with its own TLS setting covers the pods it selects.
 			clusters := []istiostate.Subset{{}}
 			for _, s := range dr.Subsets {
-				if s.TLSMode != "" {
+				if s.TLSMode != "" || len(s.PortTLSModes) > 0 {
 					clusters = append(clusters, s)
 				}
 			}
@@ -65,7 +69,7 @@ func (a MTLSMismatch) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]mes
 					if mode == "" || mode == "ISTIO_MUTUAL" {
 						continue
 					}
-					pods, source := strictPods(st, &snap.Core, svc.Namespace, selector, sp.TargetPort)
+					pods, source := strictPods(st, &snap.Core, svc.Namespace, selector, sp)
 					if len(pods) == 0 {
 						continue
 					}
@@ -112,12 +116,17 @@ func (a MTLSMismatch) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]mes
 
 // clientTLS returns the TLS mode a client uses toward one Service port
 // through cluster c (the rule itself when c.Name is ""), and which field set
-// it. "" means the rule doesn't set TLS, so Istio's auto mTLS applies.
+// it, following istiod's MergeSubsetTrafficPolicy. "" means no TLS is set
+// for that port, so Istio's auto mTLS applies.
 func clientTLS(dr istiostate.DestinationRule, c istiostate.Subset, port int32) (mode, setting string) {
+	key := fmt.Sprint(port)
+	if m, ok := c.PortTLSModes[key]; c.Name != "" && port != 0 && ok {
+		return strings.ToUpper(m), fmt.Sprintf("subsets[%s].trafficPolicy.portLevelSettings[port %d].tls", c.Name, port)
+	}
 	if c.Name != "" && c.TLSMode != "" {
 		return strings.ToUpper(c.TLSMode), "subsets[" + c.Name + "].trafficPolicy.tls"
 	}
-	if m := dr.PortTLSModes[fmt.Sprint(port)]; port != 0 && m != "" {
+	if m, ok := dr.PortTLSModes[key]; port != 0 && ok {
 		return strings.ToUpper(m), fmt.Sprintf("trafficPolicy.portLevelSettings[port %d].tls", port)
 	}
 	if dr.TLSMode != "" {
@@ -129,7 +138,11 @@ func clientTLS(dr istiostate.DestinationRule, c istiostate.Subset, port int32) (
 // ruleTargets returns the in-cluster Services a DestinationRule configures:
 // the one its host names, or for a wildcard host ("*.local",
 // "*.shop.svc.cluster.local", "*") every matching Service that no rule
-// names exactly, since Istio uses the most specific host match.
+// names exactly and no longer wildcard matches, since Istio uses the most
+// specific host match. A wildcard rule outside the root namespace reaches
+// only Services in its own namespace, unless sidecar clients in its
+// namespace use it (exportTo keeps it local), in which case it applies to
+// whatever they call.
 func ruleTargets(st *istiostate.State, core *mesh.CoreState, dr istiostate.DestinationRule) []*mesh.Service {
 	if !strings.HasPrefix(dr.Host, "*") {
 		name, ns, ok := parseHost(dr.Host, dr.Namespace)
@@ -142,10 +155,16 @@ func ruleTargets(st *istiostate.State, core *mesh.CoreState, dr istiostate.Desti
 		return nil
 	}
 	suffix := strings.ToLower(strings.TrimPrefix(dr.Host, "*"))
+	meshWide := dr.Namespace == istiostate.DefaultRootNamespace ||
+		(localToNamespace(dr) && len(sidecarPods(core, dr.Namespace)) > 0)
 	var out []*mesh.Service
 	for i := range core.Services {
 		svc := &core.Services[i]
-		if len(svc.Selector) == 0 || !strings.HasSuffix(svc.Name+"."+svc.Namespace+".svc.cluster.local", suffix) || namedExactly(st, svc) {
+		fqdn := svc.Name + "." + svc.Namespace + ".svc.cluster.local"
+		if len(svc.Selector) == 0 || !strings.HasSuffix(fqdn, suffix) || namedExactly(st, svc) || moreSpecificWildcard(st, fqdn, dr.Host) {
+			continue
+		}
+		if !meshWide && svc.Namespace != dr.Namespace {
 			continue
 		}
 		out = append(out, svc)
@@ -165,15 +184,48 @@ func namedExactly(st *istiostate.State, svc *mesh.Service) bool {
 	return false
 }
 
+// localToNamespace: clients in the rule's own namespace consider it (istiod's
+// namespace-local index), i.e. exportTo is unset or includes "*", "." or
+// the namespace itself.
+func localToNamespace(dr istiostate.DestinationRule) bool {
+	if len(dr.ExportTo) == 0 || len(dr.WorkloadSelector) > 0 {
+		return true
+	}
+	for _, e := range dr.ExportTo {
+		if e == "*" || e == "." || e == dr.Namespace {
+			return true
+		}
+	}
+	return false
+}
+
+// moreSpecificWildcard reports whether some wildcard rule other than host
+// matches fqdn with a longer suffix, which istiod would pick instead.
+func moreSpecificWildcard(st *istiostate.State, fqdn, host string) bool {
+	for _, dr := range st.DestinationRules {
+		h := dr.Host
+		if strings.HasPrefix(h, "*") && len(h) > len(host) && strings.HasSuffix(fqdn, strings.ToLower(h[1:])) {
+			return true
+		}
+	}
+	return false
+}
+
 // strictPods returns the running sidecar pods in ns matching selector whose
-// inbound mTLS at targetPort resolves to STRICT, and what decided it for the
-// first one. Pods without a sidecar, and gateways, don't enforce
-// PeerAuthentication on these ports, so this mismatch doesn't affect them.
-func strictPods(st *istiostate.State, core *mesh.CoreState, ns string, selector map[string]string, targetPort string) ([]string, string) {
+// inbound mTLS at the Service port's targetPort resolves to STRICT, and
+// what decided it for the first one. A named targetPort is resolved per
+// pod; a pod without that port gets no traffic on it and is skipped. Pods
+// without a sidecar, and gateways, don't enforce PeerAuthentication on
+// these ports, so this mismatch doesn't affect them.
+func strictPods(st *istiostate.State, core *mesh.CoreState, ns string, selector map[string]string, sp mesh.ServicePort) ([]string, string) {
 	var names []string
 	var source string
 	for _, p := range core.Pods {
 		if p.Namespace != ns || p.Phase != "Running" || !labelsMatch(selector, p.Labels) || !hasProxy(p) || isGateway(p) {
+			continue
+		}
+		targetPort, ok := podPort(p, sp)
+		if !ok {
 			continue
 		}
 		mode, src := st.EffectiveMTLS(istiostate.DefaultRootNamespace, ns, p.Labels, targetPort)
