@@ -1,19 +1,13 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"log/slog"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/nirvanagit/talam/internal/server/llm"
 	"github.com/nirvanagit/talam/pkg/api"
 	"github.com/nirvanagit/talam/pkg/mesh"
 	"github.com/nirvanagit/talam/pkg/policy"
@@ -25,7 +19,11 @@ func complianceReport(cluster, setVersion string, results ...policy.Result) poli
 	for _, res := range results {
 		s := byPolicy[res.Policy]
 		if s == nil {
-			s = &policy.PolicySummary{Policy: res.Policy, Status: policy.StatusCompliant}
+			sev := res.Severity
+			if sev == "" {
+				sev = mesh.SeverityWarning
+			}
+			s = &policy.PolicySummary{Policy: res.Policy, Status: policy.StatusCompliant, Severity: sev}
 			byPolicy[res.Policy] = s
 		}
 		switch res.Status {
@@ -65,12 +63,12 @@ func TestPolicyIncidentsResolveOnlyFromComplianceReports(t *testing.T) {
 	id := news[0].ID
 
 	// An empty findings report must not resolve a policy incident…
-	s.Ingest(api.ReportRequest{Cluster: "c1"})
+	ingest(s, "c1", nil)
 	if inc, _ := s.GetIncident(id); inc.State != api.IncidentOpen {
 		t.Fatal("findings report resolved a policy incident")
 	}
 	// …nor can an agent create one through the findings path.
-	if news := s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{policyFinding("c1", "spoofed", "x")}}); len(news) != 0 {
+	if news := ingest(s, "c1", []mesh.Finding{policyFinding("c1", "spoofed", "x")}); len(news) != 0 {
 		t.Fatal("findings report created a policy incident")
 	}
 
@@ -90,7 +88,7 @@ func TestPolicyIncidentsResolveOnlyFromComplianceReports(t *testing.T) {
 
 func TestAnalyzerIncidentsIgnoreComplianceReports(t *testing.T) {
 	s, _ := NewStore("")
-	news := s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{finding("c1", "a", "x", time.Now())}})
+	news := ingest(s, "c1", []mesh.Finding{finding("c1", "a", "x", time.Now())})
 	set := policy.NewPolicySet(nil)
 	s.IngestCompliance(complianceReport("c1", set.Version), true, nil)
 	if inc, _ := s.GetIncident(news[0].ID); inc.State != api.IncidentOpen {
@@ -110,7 +108,7 @@ func TestComplianceStatusMarksStaleReports(t *testing.T) {
 
 func TestTraceRecordsLifecycleAndIsBounded(t *testing.T) {
 	s, _ := NewStore("")
-	news := s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{finding("c1", "a", "x", time.Now())}})
+	news := ingest(s, "c1", []mesh.Finding{finding("c1", "a", "x", time.Now())})
 	id := news[0].ID
 	s.Record(id, api.TraceEvent{Kind: api.TraceLLMExplain, Detail: map[string]any{"response": strings.Repeat("x", maxTraceStringBytes+10)}})
 	s.Record("inc-unknown", api.TraceEvent{Kind: api.TraceLLMExplain})
@@ -171,65 +169,6 @@ func TestParsePolicyValidation(t *testing.T) {
 	}
 }
 
-func TestComplianceHTTPRoundTrip(t *testing.T) {
-	store, _ := NewStore("")
-	reg := NewPolicyRegistry(nil, "", slog.New(slog.NewTextHandler(io.Discard, nil)))
-	reg.Set([]policy.Policy{
-		{Name: "everywhere", Check: policy.CheckRef{ID: "istio.mtls.strict"}},
-		{Name: "only-c2", Check: policy.CheckRef{ID: "istio.mtls.strict"}, Clusters: policy.ClusterSelector{Names: []string{"c2"}}},
-	})
-	srv := &Server{Store: store, Policies: reg, Orchestrator: &Orchestrator{Store: store}}
-	ts := httptest.NewServer(srv.Routes())
-	defer ts.Close()
-
-	resp, err := http.Get(ts.URL + "/v1/policysets/c1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var set policy.PolicySet
-	_ = json.NewDecoder(resp.Body).Decode(&set)
-	resp.Body.Close()
-	if len(set.Policies) != 1 || set.Policies[0].Name != "everywhere" {
-		t.Fatalf("c1 got policies %+v", set.Policies)
-	}
-
-	body, _ := json.Marshal(complianceReport("c1", set.Version, policy.Result{Policy: "everywhere", Status: policy.StatusCompliant}))
-	resp, err = http.Post(ts.URL+"/v1/compliance", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("POST /v1/compliance: %s", resp.Status)
-	}
-
-	resp, _ = http.Get(ts.URL + "/v1/compliance")
-	var statuses []api.ComplianceStatus
-	_ = json.NewDecoder(resp.Body).Decode(&statuses)
-	resp.Body.Close()
-	if len(statuses) != 1 || statuses[0].Stale || statuses[0].Report.Cluster != "c1" {
-		t.Fatalf("statuses = %+v", statuses)
-	}
-
-	resp, _ = http.Post(ts.URL+"/v1/compliance", "application/json", strings.NewReader(`{"results":[]}`))
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("report without cluster: %s", resp.Status)
-	}
-}
-
-func newTestServer(t *testing.T, reg *PolicyRegistry) (*Store, *httptest.Server) {
-	t.Helper()
-	store, _ := NewStore("")
-	gw := &llm.Gateway{ProviderFunc: func() llm.Provider { return offlineProvider{} }}
-	srv := &Server{Store: store, Policies: reg, Orchestrator: &Orchestrator{
-		Store: store, Gateway: gw, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}}
-	ts := httptest.NewServer(srv.Routes())
-	t.Cleanup(ts.Close)
-	return store, ts
-}
-
 // offlineProvider fails every LLM call, so incidents opened by these tests
 // go through the orchestrator without network access.
 type offlineProvider struct{}
@@ -239,87 +178,9 @@ func (offlineProvider) Complete(context.Context, string, string) (string, error)
 	return "", errors.New("offline")
 }
 
-// postReport posts a report and checks the status: 200 when the server acts
-// on it, 202 when it only stores it.
-func postReport(t *testing.T, ts *httptest.Server, r policy.ComplianceReport, wantStatus int) {
-	t.Helper()
-	body, _ := json.Marshal(r)
-	resp, err := http.Post(ts.URL+"/v1/compliance", "application/json", bytes.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != wantStatus {
-		t.Fatalf("POST /v1/compliance: %s, want %d", resp.Status, wantStatus)
-	}
-}
-
-// Before the registry has read TalamPolicy objects it doesn't know the
-// policies, which is not the same as there being none.
-func TestUnloadedRegistryServesNoSetAndResolvesNothing(t *testing.T) {
-	reg := NewPolicyRegistry(nil, "", slog.New(slog.NewTextHandler(io.Discard, nil)))
-	store, ts := newTestServer(t, reg)
-	news := store.IngestCompliance(complianceReport("c1", "v1"), true, []mesh.Finding{policyFinding("c1", "mtls", "shop")})
-
-	resp, err := http.Get(ts.URL + "/v1/policysets/c1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusServiceUnavailable {
-		t.Fatalf("unloaded registry answered %s, want 503", resp.Status)
-	}
-
-	// An empty report posted meanwhile must not close the incident.
-	postReport(t, ts, complianceReport("c1", policy.NewPolicySet(nil).Version), http.StatusAccepted)
-	if inc, _ := store.GetIncident(news[0].ID); inc.State != api.IncidentOpen {
-		t.Fatal("report ingested before policies were loaded resolved a policy incident")
-	}
-
-	resp, _ = http.Get(ts.URL + "/v1/compliance")
-	var statuses []api.ComplianceStatus
-	_ = json.NewDecoder(resp.Body).Decode(&statuses)
-	resp.Body.Close()
-	if len(statuses) != 1 || !statuses[0].Stale {
-		t.Errorf("report should show as stale while policies are unknown: %+v", statuses)
-	}
-
-	resp, _ = http.Get(ts.URL + "/v1/policies")
-	var list PolicyList
-	_ = json.NewDecoder(resp.Body).Decode(&list)
-	resp.Body.Close()
-	if list.Loaded {
-		t.Error("policy list claims loaded")
-	}
-}
-
-func TestReportForOlderPolicySetResolvesNothing(t *testing.T) {
-	reg := NewPolicyRegistry(nil, "", slog.New(slog.NewTextHandler(io.Discard, nil)))
-	reg.Set([]policy.Policy{{Name: "mtls", Check: policy.CheckRef{ID: "istio.mtls.strict"}, RaiseIncident: true}})
-	store, ts := newTestServer(t, reg)
-	current := reg.SetFor("c1")
-
-	nc := policy.Result{Policy: "mtls", Status: policy.StatusNonCompliant, Target: mesh.ResourceRef{Kind: "Namespace", Namespace: "shop", Name: "shop"}}
-	postReport(t, ts, complianceReport("c1", current.Version, nc), http.StatusOK)
-	open := store.ListIncidents("c1")
-	if len(open) != 1 {
-		t.Fatalf("want 1 policy incident from a current report, got %d", len(open))
-	}
-
-	// A clean report that evaluated a different set version doesn't count.
-	postReport(t, ts, complianceReport("c1", "some-older-version", policy.Result{Policy: "mtls", Status: policy.StatusCompliant}), http.StatusAccepted)
-	if inc, _ := store.GetIncident(open[0].ID); inc.State != api.IncidentOpen {
-		t.Fatal("report for an older policy set resolved an incident")
-	}
-	postReport(t, ts, complianceReport("c1", current.Version, policy.Result{Policy: "mtls", Status: policy.StatusCompliant}), http.StatusOK)
-	if inc, _ := store.GetIncident(open[0].ID); inc.State != api.IncidentResolved {
-		t.Fatal("current clean report didn't resolve the incident")
-	}
-}
-
 func TestTraceEvictionKeepsAuditEvents(t *testing.T) {
 	s, _ := NewStore("")
-	news := s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{finding("c1", "a", "x", time.Now())}})
+	news := ingest(s, "c1", []mesh.Finding{finding("c1", "a", "x", time.Now())})
 	id := news[0].ID
 	s.Record(id, api.TraceEvent{Kind: api.TraceProposalDecided, Summary: "alice approved"})
 	for i := 0; i < 3*maxTraceEventsPerIncident; i++ {
@@ -337,7 +198,7 @@ func TestTraceEvictionKeepsAuditEvents(t *testing.T) {
 func TestRecordDefersPersistenceUntilFlush(t *testing.T) {
 	path := t.TempDir() + "/store.json"
 	s, _ := NewStore(path)
-	news := s.Ingest(api.ReportRequest{Cluster: "c1", Findings: []mesh.Finding{finding("c1", "a", "x", time.Now())}})
+	news := ingest(s, "c1", []mesh.Finding{finding("c1", "a", "x", time.Now())})
 	s.Record(news[0].ID, api.TraceEvent{Kind: api.TraceMCPCall, Summary: "deferred"})
 
 	reloaded, _ := NewStore(path)

@@ -8,7 +8,7 @@ The operator is deliberately dumb. It's a standard Kubernetes controller-runtime
 
 | Reconciles | Responsibility |
 |---|---|
-| [`MeshDiagnostics`](../../api/crds.md#meshdiagnostics) | Top-level CR: which server to report to, scan interval, which analyzers are enabled, resource limits for the agent. |
+| [`MeshDiagnostics`](../../api/crds.md#meshdiagnostics) | Top-level CR: which server to report to and with which Telltale credentials, scan interval, which analyzers are enabled, resource limits for the agent. The operator mounts the credentials Secret read-only into the agent, which runs as non-root with a read-only root filesystem and no capabilities. It refuses a `MeshDiagnostics` without `spec.telltale` and says so in `status.message`. |
 | Agent Deployment | Creates/updates the [talam-agent](../agent/README.md) Deployment, ServiceAccount, and RBAC (ClusterRole scoped to read-only on core + Istio API groups — see [`../../concepts/security-model.md`](../../concepts/security-model.md)). Every object it creates is owned by its `MeshDiagnostics`, so deleting that object garbage-collects them, including the cluster-wide grant. |
 | Agent health | Watches agent readiness; flips `MeshDiagnostics.status.agentHealthy`; restarts on crash-loop beyond a backoff threshold. |
 | Upgrade rollout | Bumps the agent image on a new talam release per the CR's `upgradePolicy` (`manual` / `auto-patch` / `auto-minor`). |

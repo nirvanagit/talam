@@ -10,7 +10,7 @@ LDFLAGS := -s -w -X github.com/nirvanagit/talam/internal/version.Version=$(VERSI
 # can never land in whatever cluster the current kubectl context points at.
 KUBECTL := kubectl --context kind-$(KIND_CLUSTER)
 
-.PHONY: build build-arch release-manifests test vet lint \
+.PHONY: build build-arch release-manifests test vet lint proto proto-check proto-breaking proto-tools talamctl-host \
 	kind-up kind-down istio-install \
 	deploy demo scenarios verify \
 	up down logs-server logs-agent \
@@ -27,6 +27,53 @@ build-arch:
 		echo "building $$b (linux/$(ARCH), $(VERSION))..."; \
 		GOOS=linux GOARCH=$(ARCH) CGO_ENABLED=0 go build -trimpath -ldflags "$(LDFLAGS)" -o bin/linux_$(ARCH)/$$b ./cmd/$$b; \
 	done
+
+talamctl-host: ## Build talamctl for this machine into bin-host/ (make deploy uses it for credentials)
+	@mkdir -p bin-host
+	go build -trimpath -ldflags "$(LDFLAGS)" -o bin-host/talamctl ./cmd/talamctl
+
+## --- Protocol (Telltale, ADR-0010) -------------------------------------------
+# Pinned generator versions, installed with `go install` into bin/tools.
+# Changing one changes the generated code: run `make proto` and commit it.
+BUF_VERSION := v1.76.0
+PROTOC_GEN_GO_VERSION := v1.36.12
+PROTOC_GEN_GO_GRPC_VERSION := v1.6.2
+TOOLS := $(CURDIR)/bin/tools
+
+$(TOOLS)/.buf-$(BUF_VERSION):
+	@mkdir -p $(TOOLS)
+	GOBIN=$(TOOLS) go install github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
+	@touch $@
+$(TOOLS)/.protoc-gen-go-$(PROTOC_GEN_GO_VERSION):
+	@mkdir -p $(TOOLS)
+	GOBIN=$(TOOLS) go install google.golang.org/protobuf/cmd/protoc-gen-go@$(PROTOC_GEN_GO_VERSION)
+	@touch $@
+$(TOOLS)/.protoc-gen-go-grpc-$(PROTOC_GEN_GO_GRPC_VERSION):
+	@mkdir -p $(TOOLS)
+	GOBIN=$(TOOLS) go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@$(PROTOC_GEN_GO_GRPC_VERSION)
+	@touch $@
+
+proto-tools: $(TOOLS)/.buf-$(BUF_VERSION) $(TOOLS)/.protoc-gen-go-$(PROTOC_GEN_GO_VERSION) $(TOOLS)/.protoc-gen-go-grpc-$(PROTOC_GEN_GO_GRPC_VERSION)
+
+proto: proto-tools ## Lint api/telltale/v1/telltale.proto and regenerate its Go code
+	$(TOOLS)/buf lint
+	$(TOOLS)/buf generate
+
+proto-check: proto ## Fail if the committed generated code isn't what `make proto` produces
+	@if [ -n "$$(git status --porcelain -- api/telltale)" ]; then \
+		echo "api/telltale is out of date with telltale.proto; run make proto and commit:"; \
+		git status --porcelain -- api/telltale; git diff -- api/telltale | head -50; exit 1; \
+	fi
+
+# The base may predate the protocol (nothing to compare with then).
+PROTO_BASE ?= origin/main
+proto-breaking: $(TOOLS)/.buf-$(BUF_VERSION) ## Fail if telltale.proto breaks compatibility with PROTO_BASE
+	@git rev-parse --verify --quiet "$(PROTO_BASE)^{commit}" >/dev/null || { echo "$(PROTO_BASE) not found; fetch it first"; exit 1; }
+	@if git cat-file -e "$(PROTO_BASE):api/telltale/v1/telltale.proto" 2>/dev/null; then \
+		dir=$$(mktemp -d) && trap 'rm -rf "$$dir"' EXIT && \
+		git archive "$(PROTO_BASE)" api buf.yaml | tar -x -C "$$dir" && \
+		$(TOOLS)/buf breaking --against "$$dir" && echo "telltale.proto is compatible with $(PROTO_BASE)"; \
+	else echo "$(PROTO_BASE) has no telltale.proto; nothing to compare"; fi
 
 release-manifests: ## Render dist/talam-install.yaml for VERSION (e.g. make release-manifests VERSION=v0.1.0)
 	./scripts/render-install.sh $(VERSION) dist
@@ -63,9 +110,10 @@ kind-load: build ## Build container images from bin/ and load them into kind
 	done
 	kind load docker-image $(foreach i,$(IMAGES),$(i):local) --name $(KIND_CLUSTER)
 
-deploy: kind-load ## Install CRDs and deploy operator + server + mesh-mcp (agent comes from the operator reconciling MeshDiagnostics)
+deploy: kind-load talamctl-host ## Install CRDs and deploy operator + server + mesh-mcp (agent comes from the operator reconciling MeshDiagnostics)
 	$(KUBECTL) apply -f deploy/crds/
 	$(KUBECTL) apply -f deploy/namespace.yaml
+	KIND_CLUSTER=$(KIND_CLUSTER) NAMESPACE=$(NAMESPACE) ./scripts/telltale-credentials.sh
 	$(KUBECTL) apply -f deploy/operator/rbac.yaml
 	$(KUBECTL) apply -f deploy/operator/deployment.yaml
 	$(KUBECTL) apply -f deploy/server/rbac.yaml
@@ -86,12 +134,16 @@ deploy: kind-load ## Install CRDs and deploy operator + server + mesh-mcp (agent
 		echo "!!     the talam-llm-credentials secret yourself against a running cluster."; \
 		echo ""; \
 	fi
+	@# Images are always tagged :local, so an unchanged Deployment wouldn't
+	@# run the build just loaded: restart them.
+	$(KUBECTL) -n $(NAMESPACE) rollout restart deployment/talam-server deployment/talam-operator deployment/talam-mesh-mcp
 	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/talam-server --timeout=120s
 	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/talam-operator --timeout=120s
 	$(KUBECTL) -n $(NAMESPACE) rollout status deployment/talam-mesh-mcp --timeout=120s
 	$(KUBECTL) apply -f deploy/mesh-mcp/mcpserver-sample.yaml
 	$(KUBECTL) apply -f deploy/policies/baseline.yaml
 	$(KUBECTL) apply -f deploy/operator/meshdiagnostics-sample.yaml
+	$(KUBECTL) -n $(NAMESPACE) delete pod -l talam.dev/component=agent --ignore-not-found
 
 demo: ## Deploy the intentionally-broken demo mesh (docs: orphaned subset + dangling host)
 	$(KUBECTL) apply -f deploy/demo/httpbin.yaml
@@ -120,7 +172,7 @@ port-forward: ## Expose the dashboard at http://localhost:8443
 	$(KUBECTL) -n $(NAMESPACE) port-forward svc/talam-server 8443:8443
 
 clean:
-	rm -rf bin dist talam-server-store.json
+	rm -rf bin bin-host dist talam-server-store.json
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /|/' | sort | awk -F'|' '{printf "  %-16s %s\n", $$1, $$2}'

@@ -48,12 +48,19 @@ type Store struct {
 	Compliance map[string]*ComplianceEntry `json:"compliance"`
 	// Traces is each incident's investigation trace (ADR-0012).
 	Traces map[string][]api.TraceEvent `json:"traces"`
-	seq    int
+	// Clusters is what the server knows about each cluster's agent and its
+	// Telltale stream (ADR-0010), by authenticated cluster identity.
+	Clusters map[string]*ClusterRecord `json:"clusters"`
+	seq      int
 	// dirty is set by Record, which doesn't write the file itself: trace
 	// events arrive several per LLM round, and rewriting the whole store for
 	// each would block ingest. Flush (periodic, and at shutdown) or the next
 	// mutation writes them.
 	dirty bool
+	// persistErr is the last write's error, nil once a write succeeds. A
+	// Telltale ACK promises the report is persisted, so it checks this
+	// (Durable) before acknowledging.
+	persistErr error
 	// proposing tracks incident IDs with a Propose call currently in flight —
 	// not persisted, just an in-process lock closing the gap between checking
 	// "does this incident have a proposal yet" and the LLM round-trip that
@@ -102,6 +109,9 @@ func (s *Store) initMaps() {
 	if s.Traces == nil {
 		s.Traces = map[string][]api.TraceEvent{}
 	}
+	if s.Clusters == nil {
+		s.Clusters = map[string]*ClusterRecord{}
+	}
 }
 
 func (s *Store) persistLocked() {
@@ -109,14 +119,32 @@ func (s *Store) persistLocked() {
 		return
 	}
 	raw, err := json.MarshalIndent(s, "", "  ")
+	if err == nil {
+		tmp := s.path + ".tmp"
+		if err = os.WriteFile(tmp, raw, 0o600); err == nil {
+			err = os.Rename(tmp, s.path)
+		}
+	}
 	if err != nil {
+		// Keep dirty so Flush and Durable retry.
+		s.persistErr = fmt.Errorf("writing the store: %w", err)
+		s.dirty = true
 		return
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
-		_ = os.Rename(tmp, s.path)
-	}
+	s.persistErr = nil
 	s.dirty = false
+}
+
+// Durable returns nil if everything in memory is on disk, retrying a write
+// that failed before. Telltale calls it before an ACK, which promises the
+// report is persisted.
+func (s *Store) Durable() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.persistErr != nil {
+		s.persistLocked()
+	}
+	return s.persistErr
 }
 
 // Flush writes the store if trace events are waiting to be persisted.
@@ -148,32 +176,42 @@ func (s *Store) nextIDLocked(prefix string) string {
 	return fmt.Sprintf("%s-%d-%d", prefix, time.Now().Unix(), s.seq)
 }
 
-// Ingest merges one reported batch into incident state. It returns incidents
-// newly created by this batch (candidates for the LLM gateway). Because every
-// agent reports its full current finding set each scan, any open incident for
-// that cluster whose fingerprint is absent from the batch has cleared and is
-// marked Resolved.
-func (s *Store) Ingest(req api.ReportRequest) (newIncidents []api.Incident) {
+// IngestFindings applies one findings report from cluster, the identity
+// the server authenticated (ADR-0010). The report is state of the world:
+// every current finding of the analyzers that ran. It returns incidents this
+// report opened or reopened (candidates for the LLM gateway), and whether it
+// was applied at all.
+//
+// An open incident is resolved only when the analyzer that raised it ran
+// (ran returns true) and its finding is absent. An analyzer that was
+// skipped, errored or isn't listed didn't look, which is never "clean".
+// Policy incidents belong to compliance reports: findings for them are
+// ignored here and they are never resolved here.
+//
+// A report whose version equals the last one applied for the cluster is
+// not applied again: versions are content hashes, so nothing would change.
+func (s *Store) IngestFindings(cluster, version string, findings []mesh.Finding, ran func(analyzerID string) bool) (newIncidents []api.Incident, applied bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-
-	failed := map[string]bool{}
-	for _, id := range req.FailedAnalyzers {
-		failed[id] = true
+	rec := s.clusterLocked(cluster)
+	rec.LastSeen = time.Now().UTC()
+	if version != "" && version == rec.FindingsVersion {
+		return nil, false
 	}
-	// Policy incidents belong to compliance reports; an agent can't create
-	// or resolve them through a findings report.
-	findings := make([]mesh.Finding, 0, len(req.Findings))
-	for _, f := range req.Findings {
+	kept := make([]mesh.Finding, 0, len(findings))
+	for _, f := range findings {
 		if !strings.HasPrefix(f.AnalyzerID, policyAnalyzerPrefix) {
-			findings = append(findings, f)
+			f.Cluster = cluster
+			kept = append(kept, f)
 		}
 	}
-	newIncidents = s.ingestLocked(req.Cluster, findings, func(analyzerID string) bool {
-		return !failed[analyzerID] && !strings.HasPrefix(analyzerID, policyAnalyzerPrefix)
+	newIncidents = s.ingestLocked(cluster, kept, func(analyzerID string) bool {
+		return ran(analyzerID) && !strings.HasPrefix(analyzerID, policyAnalyzerPrefix)
 	})
+	rec.FindingsVersion = version
+	rec.FindingsAppliedAt = rec.LastSeen
 	s.persistLocked()
-	return newIncidents
+	return newIncidents, true
 }
 
 // ingestLocked merges findings for one cluster into incidents, then resolves
@@ -479,6 +517,8 @@ type Stats struct {
 	AppliedProposals  int            `json:"appliedProposals"`
 	Clusters          []string       `json:"clusters"`
 	LLMProvider       string         `json:"llmProvider"`
+	// TelltaleCertNotAfter is when the certificate served to agents expires.
+	TelltaleCertNotAfter *time.Time `json:"telltaleCertNotAfter,omitempty"`
 }
 
 func (s *Store) Stats() Stats {
@@ -622,6 +662,35 @@ type ComplianceEntry struct {
 	Report     policy.ComplianceReport `json:"report"`
 }
 
+// ComplianceAlreadyApplied reports whether report's version is the last
+// compliance report applied for its cluster. If so, the report becomes the
+// stored one again (a stale report may have replaced it meanwhile) without
+// being applied: an agent resends its unchanged report on every new stream,
+// every keepalive interval and after every policy set, and applying it again
+// would add the same findings to every policy incident's history once more.
+//
+// The applied version is kept on the cluster's record and changed only by
+// an authoritative report, so a stale report in between (for example one
+// received after a restart, before the policies loaded) can't clear it.
+func (s *Store) ComplianceAlreadyApplied(report policy.ComplianceReport) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.clusterLocked(report.Cluster)
+	if report.Version == "" || rec.ComplianceVersion != report.Version {
+		return false
+	}
+	now := time.Now().UTC()
+	rec.LastSeen = now
+	prev := s.Compliance[report.Cluster]
+	if prev == nil || prev.Report.Version != report.Version {
+		s.Compliance[report.Cluster] = &ComplianceEntry{ReceivedAt: now, Report: report}
+		s.persistLocked()
+		return true
+	}
+	prev.ReceivedAt = now
+	return true
+}
+
 // IngestCompliance stores a cluster's compliance report, replacing its last
 // one. If the report is authoritative (it evaluated the policy set the server
 // holds now), findings, the NonCompliant results of policies with
@@ -631,6 +700,7 @@ type ComplianceEntry struct {
 func (s *Store) IngestCompliance(report policy.ComplianceReport, authoritative bool, findings []mesh.Finding) (newIncidents []api.Incident) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.clusterLocked(report.Cluster).LastSeen = time.Now().UTC()
 	s.Compliance[report.Cluster] = &ComplianceEntry{ReceivedAt: time.Now().UTC(), Report: report}
 	if !authoritative {
 		s.persistLocked()
@@ -646,6 +716,7 @@ func (s *Store) IngestCompliance(report policy.ComplianceReport, authoritative b
 	newIncidents = s.ingestLocked(report.Cluster, findings, func(analyzerID string) bool {
 		return strings.HasPrefix(analyzerID, policyAnalyzerPrefix) && !errored[analyzerID]
 	})
+	s.clusterLocked(report.Cluster).ComplianceVersion = report.Version
 	s.persistLocked()
 	return newIncidents
 }

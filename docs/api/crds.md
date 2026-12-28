@@ -4,7 +4,7 @@
 
 | Resource | Owner | Purpose |
 |---|---|---|
-| `MeshDiagnostics` | [Operator](../components/operator/README.md) | Cluster-scoped config: server endpoint, enabled analyzers, scan intervals, upgrade policy. |
+| `MeshDiagnostics` | [Operator](../components/operator/README.md) | Cluster-scoped config: server endpoint, Telltale address and credentials, enabled analyzers, scan intervals, upgrade policy. |
 | `ModelBinding` | [Server](../components/server/README.md) | Namespaced config: which LLM provider/model backs the [LLM gateway](../components/server/README.md#llm-provider-interface) — the Kubernetes-native alternative to setting the provider via environment variables. |
 | `MCPServer` | [Server](../components/server/README.md) | Namespaced config: registers an MCP endpoint the deterministic [evidence-enrichment step](../components/mesh-mcp/README.md) can call — see [ADR-0006](../decisions/0006-mcp-evidence-enrichment.md). |
 | `TalamPolicy` | [Server](../components/server/README.md) | Namespaced config on the server's cluster: one control admins require, checked by every agent it selects — see [ADR-0011](../decisions/0011-mesh-policies-and-compliance.md). |
@@ -20,9 +20,13 @@ kind: MeshDiagnostics
 metadata:
   name: default
 spec:
-  serverEndpoint: talam-server.platform.svc:8443
+  serverEndpoint: http://talam-server.platform.svc:8443
   meshBackend: istio
   scanInterval: 5m
+  telltale:
+    address: talam-server.platform.svc:9443
+    credentialsSecret: talam-agent-credentials
+    # serverName: talam.example.com   # when the certificate's name differs from the address's host
   analyzers:
     enabled: ["*"]
     disabled: ["serviceentry.unused"]
@@ -30,6 +34,8 @@ spec:
 ```
 
 `analyzers.enabled` / `analyzers.disabled` reference analyzer IDs from [`analyzer-catalog.md`](analyzer-catalog.md).
+
+`telltale` is required. The agent reports findings and compliance, and receives its policy set, over [Telltale](../decisions/0010-telltale-agent-server-protocol.md) at `address`. `credentialsSecret` names a Secret in `talam-system` with two keys: `token`, the cluster's bearer token, and `ca.crt`, the CA that signed the server's certificate. The operator mounts it read-only into the agent. [Install](../install.md#2-create-the-telltale-credentials) shows how to create it. `serverEndpoint` is the server's REST API, which the agent still uses to mirror incidents into `MeshIncident` and `MeshResolution`.
 
 ## ModelBinding
 
@@ -50,6 +56,8 @@ spec:
 talam-server polls the `ModelBinding` named in its `--model-binding-name` flag (default `default`) in its own namespace every 30s and rebuilds its provider on change — editing `spec.model` or `spec.provider` live-switches the model the fleet uses, no server restart required. `provider: openai-compatible` additionally requires `spec.baseURL`, for pointing talam at a self-hosted model on air-gapped clusters. `provider: claude-cli` shells out to a local `claude` binary in talam-server's own environment and is a local-dev convenience, not a cluster deployment target (implemented in `internal/server/llm`).
 
 If no `ModelBinding` is found (e.g. no Kubernetes access, or running talam-server outside a cluster per [`../components/server/README.md`](../components/server/README.md)), the server falls back to `ANTHROPIC_API_KEY`/`TALAM_LLM_MODEL` environment variables, then to a local `claude` CLI if one is on `PATH`.
+
+talam-server's Role can read only the Secrets it names: `talam-llm-credentials` and `mesh-mcp-credentials`. For an `apiKeySecretRef` or `authSecretRef` with another name, add that name to `resourceNames` in `deploy/server/rbac.yaml`.
 
 ## MCPServer
 

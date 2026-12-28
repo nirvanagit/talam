@@ -51,7 +51,7 @@ type Check interface {
 
 Checks evaluate **effective** configuration, the way the mesh resolves it: a Compliant result means the configuration Istio actually applies enforces the control, not that some matching object exists. Enforcement itself happens in the proxy, so a STRICT namespace still accepts plaintext on a pod with no proxy; pair `istio.mtls.strict` with `istio.workload.in-mesh`. Each check declares which resources it reads; if the agent couldn't list one this scan, the check reports `Error` instead of guessing. The built-in checks are listed in the [policy catalog](../api/policy-catalog.md).
 
-**Policy set**: every policy that selects one cluster, with a content-hash version. The server computes it; the agent fetches it before each evaluation (over Telltale, the server will push it instead).
+**Policy set**: every policy that selects one cluster, with a content-hash version. The server computes it and pushes it to the agent over Telltale, on connect and whenever it changes.
 
 **Compliance report**: one agent's evaluation of its whole policy set against one snapshot. It holds one **result** per target plus a **summary** per policy. Like a findings report, it replaces the cluster's previous report.
 
@@ -88,7 +88,7 @@ The agent keeps evaluating the last policy set it received and sends the report 
 
 An agent that has never received a set sends nothing, rather than claiming compliance with policies it hasn't seen.
 
-The server, in turn, never serves a policy set until it has read its `TalamPolicy` objects once (it answers 503 until then), and only a report that evaluated the set it holds now can open or resolve policy incidents. Other reports are kept and shown as stale. See [ADR-0011](../decisions/0011-mesh-policies-and-compliance.md#only-an-evaluation-that-looked-can-close-an-incident).
+The server, in turn, never sends a policy set until it has read its `TalamPolicy` objects once (until then it sends none, never an empty one), and only a report that evaluated the set it holds now can open or resolve policy incidents. Other reports are kept and shown as stale. See [ADR-0011](../decisions/0011-mesh-policies-and-compliance.md#only-an-evaluation-that-looked-can-close-an-incident).
 
 ## What a compliance result does not tell you
 

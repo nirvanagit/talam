@@ -18,9 +18,9 @@ spec:
       subresources:
         status: {}
       additionalPrinterColumns:
-        - name: Server
+        - name: Telltale
           type: string
-          jsonPath: .spec.serverEndpoint
+          jsonPath: .spec.telltale.address
         - name: Healthy
           type: boolean
           jsonPath: .status.agentHealthy
@@ -30,11 +30,25 @@ spec:
           properties:
             spec:
               type: object
-              required: ["serverEndpoint"]
+              required: ["serverEndpoint", "telltale"]
               properties:
                 serverEndpoint:
                   type: string
-                  description: talam-server base URL this cluster's agent reports to.
+                  description: talam-server REST base URL, used only to mirror MeshIncident/MeshResolution into this cluster.
+                telltale:
+                  type: object
+                  description: How the agent reports to talam-server over Telltale (ADR-0010).
+                  required: ["address", "credentialsSecret"]
+                  properties:
+                    address:
+                      type: string
+                      description: talam-server's Telltale host:port, e.g. talam-server.talam-system.svc:9443.
+                    credentialsSecret:
+                      type: string
+                      description: Secret in the agent's namespace with keys "token" (this cluster's bearer token) and "ca.crt" (the CA that signs the server certificate).
+                    serverName:
+                      type: string
+                      description: Name to verify on the server certificate, if not the address's host.
                 clusterName:
                   type: string
                   description: Name this cluster reports as; defaults to the MeshDiagnostics object name.

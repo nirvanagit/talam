@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"reflect"
 	"sort"
 	"sync"
 	"time"
@@ -37,6 +38,34 @@ type PolicyRegistry struct {
 	// different from knowing there are none: it serves no policy set, and
 	// compliance reports can't resolve incidents.
 	loaded bool
+	// changed is closed, and replaced, whenever the policies or loaded
+	// change, so open Telltale streams can push the new set (ADR-0011).
+	changed chan struct{}
+}
+
+// Changed returns a channel that is closed the next time the policies
+// change (or are loaded for the first time).
+func (r *PolicyRegistry) Changed() <-chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.changed == nil {
+		r.changed = make(chan struct{})
+	}
+	return r.changed
+}
+
+// replaceLocked installs a new state and wakes Changed() waiters if it
+// differs from the current one. Caller holds r.mu.
+func (r *PolicyRegistry) replaceLocked(policies []policy.Policy, invalid map[string]string) {
+	same := r.loaded && reflect.DeepEqual(r.policies, policies)
+	r.policies, r.invalid, r.loaded = policies, invalid, true
+	if same {
+		return
+	}
+	if r.changed != nil {
+		close(r.changed)
+	}
+	r.changed = make(chan struct{})
 }
 
 func NewPolicyRegistry(dyn dynamic.Interface, namespace string, log *slog.Logger) *PolicyRegistry {
@@ -48,9 +77,7 @@ func NewPolicyRegistry(dyn dynamic.Interface, namespace string, log *slog.Logger
 func (r *PolicyRegistry) Set(policies []policy.Policy) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.policies = append([]policy.Policy(nil), policies...)
-	r.invalid = map[string]string{}
-	r.loaded = true
+	r.replaceLocked(append([]policy.Policy(nil), policies...), map[string]string{})
 }
 
 // Loaded reports whether the registry has read the policies at least once.
@@ -114,7 +141,7 @@ func (r *PolicyRegistry) refresh(ctx context.Context) {
 	if apierrors.IsNotFound(err) {
 		// The CRD isn't installed, so there can't be any policies.
 		r.mu.Lock()
-		r.policies, r.invalid, r.loaded = nil, map[string]string{}, true
+		r.replaceLocked(nil, map[string]string{})
 		r.mu.Unlock()
 		return
 	}
@@ -142,7 +169,7 @@ func (r *PolicyRegistry) refresh(ctx context.Context) {
 	}
 	sort.Slice(policies, func(i, j int) bool { return policies[i].Name < policies[j].Name })
 	r.mu.Lock()
-	r.policies, r.invalid, r.loaded = policies, invalid, true
+	r.replaceLocked(policies, invalid)
 	r.mu.Unlock()
 }
 

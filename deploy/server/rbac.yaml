@@ -2,6 +2,12 @@
 # (ModelBinding, MCPServer, TalamPolicy) and the Secrets they reference, in
 # its own namespace. It never touches mesh CRDs
 # (docs/concepts/security-model.md).
+#
+# Secrets are allowed by name only: the operator puts each co-located
+# agent's plaintext token in this namespace too (talam-agent-credentials),
+# and the server must hold only its hash. If a ModelBinding's
+# apiKeySecretRef or an MCPServer's authSecretRef names another Secret, add
+# that name here. Never add talam-agent-credentials.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -19,6 +25,7 @@ rules:
     verbs: ["get", "list", "watch"]
   - apiGroups: [""]
     resources: ["secrets"]
+    resourceNames: ["talam-llm-credentials", "mesh-mcp-credentials"]
     verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
