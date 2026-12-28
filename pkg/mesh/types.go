@@ -88,7 +88,15 @@ type Service struct {
 	Namespace string            `json:"namespace"`
 	Name      string            `json:"name"`
 	Selector  map[string]string `json:"selector,omitempty"`
-	Ports     []int32           `json:"ports,omitempty"`
+	Ports     []ServicePort     `json:"ports,omitempty"`
+}
+
+// ServicePort is one Service port and the pod port it forwards to.
+// TargetPort is the number as a string, or the container port's name when
+// the Service names it (e.g. "http"); it defaults to Port, as in Kubernetes.
+type ServicePort struct {
+	Port       int32  `json:"port"`
+	TargetPort string `json:"targetPort"`
 }
 
 // Pod is a minimal view of a Pod.
@@ -103,6 +111,11 @@ type Pod struct {
 	// (including native sidecars), never their images, env or args. Mesh
 	// enrollment checks look for a proxy container by name.
 	Containers []string `json:"containers,omitempty"`
+	// InjectAnnotation is the pod's sidecar.istio.io/inject annotation, the
+	// only annotation collected ("" when absent).
+	InjectAnnotation string `json:"injectAnnotation,omitempty"`
+	// HostNetwork pods are never injected.
+	HostNetwork bool `json:"hostNetwork,omitempty"`
 }
 
 // MeshSnapshot is a point-in-time view of collected mesh state, built once per

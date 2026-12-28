@@ -13,6 +13,7 @@ import (
 	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/nirvanagit/talam/internal/istiostate"
+	"github.com/nirvanagit/talam/pkg/mesh"
 )
 
 func obj(apiVersion, kind, ns, name string, fields map[string]any) *unstructured.Unstructured {
@@ -159,11 +160,24 @@ func TestSnapshotCollectsRoutingAndTLSDetail(t *testing.T) {
 			"subsets": []any{map[string]any{"name": "v2", "labels": map[string]any{"version": "v2"}, "trafficPolicy": map[string]any{"tls": map[string]any{"mode": "ISTIO_MUTUAL"}}}},
 		}}),
 		obj("networking.istio.io/v1", "VirtualService", "shop", "web", map[string]any{"spec": map[string]any{
-			"hosts": []any{"web"},
+			"hosts":    []any{"web"},
+			"exportTo": []any{"."},
 			"http": []any{map[string]any{"route": []any{
 				map[string]any{"destination": map[string]any{"host": "web", "subset": "v2", "port": map[string]any{"number": int64(8080)}}},
 			}}},
 		}}),
+		obj("v1", "Service", "shop", "web", map[string]any{"spec": map[string]any{
+			"selector": map[string]any{"app": "web"},
+			"ports": []any{
+				map[string]any{"port": int64(80), "targetPort": int64(8080)},
+				map[string]any{"port": int64(9090), "targetPort": "metrics"},
+				map[string]any{"port": int64(443)},
+			},
+		}}),
+		obj("v1", "Pod", "shop", "agent", map[string]any{
+			"metadata": map[string]any{"annotations": map[string]any{"sidecar.istio.io/inject": "false", "other": "not collected"}},
+			"spec":     map[string]any{"hostNetwork": true, "containers": []any{map[string]any{"name": "agent"}}},
+		}),
 		obj("security.istio.io/v1", "AuthorizationPolicy", "shop", "deny-everything", map[string]any{"spec": map[string]any{
 			"action": "DENY", "rules": []any{map[string]any{}},
 		}}),
@@ -186,6 +200,16 @@ func TestSnapshotCollectsRoutingAndTLSDetail(t *testing.T) {
 	}
 	if got := st.VirtualServices[0].Destinations; len(got) != 1 || got[0] != (istiostate.Destination{Host: "web", Subset: "v2", Port: 8080}) {
 		t.Errorf("VirtualService destinations = %+v", got)
+	}
+	if got := st.VirtualServices[0].ExportTo; !reflect.DeepEqual(got, []string{"."}) {
+		t.Errorf("exportTo = %v", got)
+	}
+	wantPorts := []mesh.ServicePort{{Port: 80, TargetPort: "8080"}, {Port: 9090, TargetPort: "metrics"}, {Port: 443, TargetPort: "443"}}
+	if got := snap.Core.Services[0].Ports; !reflect.DeepEqual(got, wantPorts) {
+		t.Errorf("service ports = %+v, want %+v", got, wantPorts)
+	}
+	if p := snap.Core.Pods[0]; p.InjectAnnotation != "false" || !p.HostNetwork {
+		t.Errorf("pod injection inputs = %+v", p)
 	}
 	aps := map[string]istiostate.AuthorizationPolicy{}
 	for _, ap := range st.AuthorizationPolicies {

@@ -23,8 +23,8 @@ func fixture() *mesh.MeshSnapshot {
 				{Namespace: "demo", Name: "httpbin", Selector: map[string]string{"app": "httpbin"}},
 			},
 			Pods: []mesh.Pod{
-				{Namespace: "demo", Name: "httpbin-v1", Labels: map[string]string{"app": "httpbin", "version": "v1"}, Ready: true},
-				{Namespace: "istio-system", Name: "ingress", Labels: map[string]string{"istio": "ingressgateway"}, Ready: true},
+				{Namespace: "demo", Name: "httpbin-v1", Labels: map[string]string{"app": "httpbin", "version": "v1"}, Ready: true, Phase: "Running"},
+				{Namespace: "istio-system", Name: "ingress", Labels: map[string]string{"istio": "ingressgateway"}, Ready: true, Phase: "Running"},
 			},
 		},
 		BackendState: &istiostate.State{

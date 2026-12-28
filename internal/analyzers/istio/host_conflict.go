@@ -9,13 +9,18 @@ import (
 	"github.com/nirvanagit/talam/pkg/mesh"
 )
 
-// HostConflict detects VirtualServices that claim the same host for in-mesh
-// (sidecar) traffic. Istio applies only one of them, in practice the oldest,
-// and silently ignores the rest: routes, retries, timeouts and fault
-// injection in the ignored ones never take effect. Istio documents the
-// result as undefined. One finding per ignored VirtualService, naming the
-// one that wins. Gateway-bound VirtualServices are merged by Istio and
-// aren't affected.
+// HostConflict detects VirtualServices in one namespace, with the same
+// exportTo, that claim the same host for in-mesh (sidecar) traffic. Every
+// sidecar that sees one sees both at the same precedence, and istiod applies
+// the oldest and silently ignores the rest: routes, retries, timeouts and
+// fault injection in the ignored ones never take effect. One finding per
+// ignored VirtualService, naming the one that wins. Gateway-bound
+// VirtualServices are merged by Istio and aren't affected.
+//
+// Not reported: VirtualServices in different namespaces, or with different
+// exportTo, for one host. istiod prefers a client's own namespace (and
+// private over exported over public), so each one applies to some clients
+// and which wins depends on where the client runs.
 type HostConflict struct{}
 
 func (HostConflict) ID() string                { return "istio.virtualservice.host-conflict" }
@@ -50,8 +55,8 @@ func (a HostConflict) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]mes
 }
 
 type hostClaim struct {
-	host     string
-	services []*istiostate.VirtualService // oldest first: [0] is applied
+	key, host string
+	services  []*istiostate.VirtualService // oldest first: [0] is applied
 }
 
 // meshHostClaims groups mesh-bound VirtualServices by the fully qualified
@@ -65,15 +70,16 @@ func meshHostClaims(st *istiostate.State) []hostClaim {
 		}
 		seen := map[string]bool{}
 		for _, h := range vs.Hosts {
-			fq := fqdn(h, vs.Namespace)
-			if !seen[fq] {
-				seen[fq] = true
-				byHost[fq] = append(byHost[fq], vs)
+			k := claimKey(vs, h)
+			if !seen[k] {
+				seen[k] = true
+				byHost[k] = append(byHost[k], vs)
 			}
 		}
 	}
 	var claims []hostClaim
-	for host, vss := range byHost {
+	for key, vss := range byHost {
+		host := key[strings.LastIndex(key, "|")+1:]
 		if len(vss) < 2 {
 			continue
 		}
@@ -83,10 +89,27 @@ func meshHostClaims(st *istiostate.State) []hostClaim {
 			}
 			return vss[i].Namespace+"/"+vss[i].Name < vss[j].Namespace+"/"+vss[j].Name
 		})
-		claims = append(claims, hostClaim{host: host, services: vss})
+		claims = append(claims, hostClaim{key: key, host: host, services: vss})
 	}
-	sort.Slice(claims, func(i, j int) bool { return claims[i].host < claims[j].host })
+	sort.Slice(claims, func(i, j int) bool { return claims[i].key < claims[j].key })
 	return claims
+}
+
+// claimKey groups claims that compete at the same precedence for every
+// client: same namespace, same exportTo, same fully qualified host.
+func claimKey(vs *istiostate.VirtualService, host string) string {
+	export := "*"
+	if len(vs.ExportTo) > 0 {
+		e := append([]string(nil), vs.ExportTo...)
+		sort.Strings(e)
+		export = strings.Join(e, ",")
+		for _, x := range e {
+			if x == "*" {
+				export = "*"
+			}
+		}
+	}
+	return vs.Namespace + "|" + export + "|" + fqdn(host, vs.Namespace)
 }
 
 // ignoredForMesh returns the VirtualServices that lose every host they
@@ -113,10 +136,10 @@ func ignoredForMesh(st *istiostate.State) map[*istiostate.VirtualService]bool {
 func claimsUncontestedHost(st *istiostate.State, vs *istiostate.VirtualService) bool {
 	contested := map[string]bool{}
 	for _, c := range meshHostClaims(st) {
-		contested[c.host] = true
+		contested[c.key] = true
 	}
 	for _, h := range vs.Hosts {
-		if !contested[fqdn(h, vs.Namespace)] {
+		if !contested[claimKey(vs, h)] {
 			return true
 		}
 	}

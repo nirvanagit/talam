@@ -51,9 +51,12 @@ type VirtualService struct {
 	// CreatedAt is metadata.creationTimestamp (RFC 3339). When several
 	// VirtualServices claim one host for in-mesh traffic, Istio uses one,
 	// in practice the oldest, and ignores the others.
-	CreatedAt        string   `json:"createdAt,omitempty"`
-	Hosts            []string `json:"hosts,omitempty"`
-	Gateways         []string `json:"gateways,omitempty"`
+	CreatedAt string   `json:"createdAt,omitempty"`
+	Hosts     []string `json:"hosts,omitempty"`
+	Gateways  []string `json:"gateways,omitempty"`
+	// ExportTo is spec.exportTo as written; empty means exported everywhere
+	// (unless meshConfig changes the default).
+	ExportTo         []string `json:"exportTo,omitempty"`
 	DestinationHosts []string `json:"destinationHosts,omitempty"`
 	// Destinations are the route destinations across http, tcp and tls
 	// routes, with the subset and port each one names.

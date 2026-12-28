@@ -66,6 +66,7 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		selector, _, _ := unstructured.NestedStringMap(u.Object, "spec", "selector")
 		snap.Core.Services = append(snap.Core.Services, mesh.Service{
 			Namespace: u.GetNamespace(), Name: u.GetName(), Selector: selector,
+			Ports: servicePorts(u),
 		})
 	}); err != nil {
 		return nil, err
@@ -75,8 +76,10 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		snap.Core.Pods = append(snap.Core.Pods, mesh.Pod{
 			Namespace: u.GetNamespace(), Name: u.GetName(),
 			Labels: u.GetLabels(), Ready: podReady(u),
-			Phase:      podPhase(u),
-			Containers: containerNames(u),
+			Phase:            podPhase(u),
+			Containers:       containerNames(u),
+			InjectAnnotation: u.GetAnnotations()["sidecar.istio.io/inject"],
+			HostNetwork:      hostNetwork(u),
 		})
 	}); err != nil {
 		return nil, err
@@ -125,6 +128,7 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		}
 		vs.Hosts, _, _ = unstructured.NestedStringSlice(u.Object, "spec", "hosts")
 		vs.Gateways, _, _ = unstructured.NestedStringSlice(u.Object, "spec", "gateways")
+		vs.ExportTo, _, _ = unstructured.NestedStringSlice(u.Object, "spec", "exportTo")
 		for _, proto := range []string{"http", "tcp", "tls"} {
 			routes, _, _ := unstructured.NestedSlice(u.Object, "spec", proto)
 			for _, r := range routes {
@@ -261,6 +265,36 @@ func podPhase(u *unstructured.Unstructured) string {
 
 // containerNames returns container and init-container names only — never
 // images, env or args, per the security model.
+func servicePorts(u *unstructured.Unstructured) []mesh.ServicePort {
+	list, _, _ := unstructured.NestedSlice(u.Object, "spec", "ports")
+	var out []mesh.ServicePort
+	for _, p := range list {
+		pm, ok := p.(map[string]any)
+		if !ok {
+			continue
+		}
+		port, _, _ := unstructured.NestedInt64(pm, "port")
+		sp := mesh.ServicePort{Port: int32(port), TargetPort: fmt.Sprint(port)}
+		switch t := pm["targetPort"].(type) {
+		case int64:
+			sp.TargetPort = fmt.Sprint(t)
+		case float64:
+			sp.TargetPort = fmt.Sprint(int64(t))
+		case string:
+			if t != "" {
+				sp.TargetPort = t
+			}
+		}
+		out = append(out, sp)
+	}
+	return out
+}
+
+func hostNetwork(u *unstructured.Unstructured) bool {
+	v, _, _ := unstructured.NestedBool(u.Object, "spec", "hostNetwork")
+	return v
+}
+
 func containerNames(u *unstructured.Unstructured) []string {
 	var names []string
 	for _, field := range []string{"initContainers", "containers"} {

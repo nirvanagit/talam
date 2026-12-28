@@ -1,6 +1,6 @@
 # Scenario: a canary route for subset v2 was added to the api VirtualService
 # before anyone added v2 to the DestinationRule. Real symptom: requests with
-# x-canary: true fail with 503 (NR), everything else works.
+# x-canary: true fail with 503 (Envoy flag NC, cluster_not_found), everything else works.
 # Expect: istio.virtualservice.missing-subset on VirtualService shop/api.
 apiVersion: networking.istio.io/v1
 kind: VirtualService

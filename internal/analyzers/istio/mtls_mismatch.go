@@ -2,6 +2,7 @@ package istio
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
@@ -10,12 +11,19 @@ import (
 )
 
 // MTLSMismatch detects DestinationRules that make clients send something
-// other than Istio mTLS (tls.mode DISABLE, SIMPLE or MUTUAL) to workloads
-// whose PeerAuthentication resolves to STRICT. The server-side proxy only
-// accepts Istio mTLS, so those connections are reset: clients see 503s with
-// "upstream connect error or disconnect/reset before headers" while both
-// sides look healthy. It typically appears when STRICT is rolled out
-// mesh-wide over an old DestinationRule written to turn mTLS off.
+// other than Istio mTLS (tls.mode DISABLE, SIMPLE or MUTUAL) to sidecar
+// workloads whose PeerAuthentication resolves to STRICT. The server-side
+// proxy only accepts Istio mTLS, so those connections are reset: clients see
+// 503s with "upstream connect error or disconnect/reset before headers"
+// while both sides look healthy. It typically appears when STRICT is rolled
+// out over an old DestinationRule written to turn mTLS off, often a
+// wildcard one such as host "*.local".
+//
+// The client mode is worked out per Service port (port-level settings,
+// then a subset's own TLS, then the rule's), and the server mode per pod at
+// that port's targetPort, which is what PeerAuthentication port-level
+// settings are keyed by. Gateway pods are skipped: PeerAuthentication
+// doesn't govern their listeners.
 type MTLSMismatch struct{}
 
 func (MTLSMismatch) ID() string                { return "istio.peerauth.mtls-mismatch" }
@@ -29,73 +37,146 @@ func (a MTLSMismatch) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]mes
 	}
 	var findings []mesh.Finding
 	for _, dr := range st.DestinationRules {
-		svcName, svcNS, ok := parseHost(dr.Host, dr.Namespace)
-		if !ok {
-			continue
-		}
-		svc := findService(&snap.Core, svcName, svcNS)
-		if svc == nil || len(svc.Selector) == 0 {
-			continue
-		}
-		// Each (TLS setting, pods it applies to) pair: the rule-level mode
-		// and per-port overrides for all the service's pods, and each
-		// subset's own mode for the pods that subset selects.
-		type scope struct {
-			where, mode, port string
-			selector          map[string]string
-		}
-		var scopes []scope
-		if dr.TLSMode != "" {
-			scopes = append(scopes, scope{"trafficPolicy.tls", dr.TLSMode, "", svc.Selector})
-		}
-		for port, mode := range dr.PortTLSModes {
-			scopes = append(scopes, scope{"portLevelSettings[port " + port + "].tls", mode, port, svc.Selector})
-		}
-		for _, s := range dr.Subsets {
-			if s.TLSMode != "" {
-				scopes = append(scopes, scope{"subsets[" + s.Name + "].trafficPolicy.tls", s.TLSMode, "", merged(svc.Selector, s.Labels)})
+		for _, svc := range ruleTargets(st, &snap.Core, dr) {
+			type hit struct {
+				setting, mode, source string
+				ports, pods           []string
 			}
-		}
-		sort.Slice(scopes, func(i, j int) bool { return scopes[i].where < scopes[j].where })
-		for _, sc := range scopes {
-			mode := strings.ToUpper(sc.mode)
-			if mode == "ISTIO_MUTUAL" {
-				continue
+			hits := map[string]*hit{}
+			ports := svc.Ports
+			if len(ports) == 0 {
+				ports = []mesh.ServicePort{{}}
 			}
-			strict, source := strictPods(st, &snap.Core, svcNS, sc.selector, sc.port)
-			if len(strict) == 0 {
-				continue
+			// The rule's own clusters cover every pod of the service; a
+			// subset with its own TLS setting covers the pods it selects.
+			clusters := []istiostate.Subset{{}}
+			for _, s := range dr.Subsets {
+				if s.TLSMode != "" {
+					clusters = append(clusters, s)
+				}
 			}
-			findings = append(findings, mesh.Finding{
-				AnalyzerID:  a.ID(),
-				Severity:    mesh.SeverityCritical,
-				Resource:    mesh.ResourceRef{Kind: "DestinationRule", Namespace: dr.Namespace, Name: dr.Name},
-				RelatedRefs: []mesh.ResourceRef{{Kind: "Service", Namespace: svcNS, Name: svcName}},
-				RawEvidence: map[string]any{
-					"host": dr.Host, "setting": sc.where, "clientTlsMode": mode,
-					"serverMode": "STRICT", "decidedBy": source, "strictPods": strict,
-					"resourceVersion": dr.ResourceVersion,
-				},
-				DetectedAt: snap.CollectedAt,
-				Cluster:    snap.Cluster,
-			})
+			for _, c := range clusters {
+				selector := svc.Selector
+				if c.Name != "" {
+					selector = merged(svc.Selector, c.Labels)
+				}
+				for _, sp := range ports {
+					mode, setting := clientTLS(dr, c, sp.Port)
+					if mode == "" || mode == "ISTIO_MUTUAL" {
+						continue
+					}
+					pods, source := strictPods(st, &snap.Core, svc.Namespace, selector, sp.TargetPort)
+					if len(pods) == 0 {
+						continue
+					}
+					h := hits[setting]
+					if h == nil {
+						h = &hit{setting: setting, mode: mode, source: source}
+						hits[setting] = h
+					}
+					if sp.Port != 0 {
+						h.ports = appendNew(h.ports, fmt.Sprintf("%d->%s", sp.Port, sp.TargetPort))
+					}
+					for _, p := range pods {
+						h.pods = appendNew(h.pods, p)
+					}
+				}
+			}
+			settings := make([]string, 0, len(hits))
+			for s := range hits {
+				settings = append(settings, s)
+			}
+			sort.Strings(settings)
+			for _, s := range settings {
+				h := hits[s]
+				findings = append(findings, mesh.Finding{
+					AnalyzerID:  a.ID(),
+					Severity:    mesh.SeverityCritical,
+					Resource:    mesh.ResourceRef{Kind: "DestinationRule", Namespace: dr.Namespace, Name: dr.Name},
+					RelatedRefs: []mesh.ResourceRef{{Kind: "Service", Namespace: svc.Namespace, Name: svc.Name}},
+					RawEvidence: map[string]any{
+						"host": dr.Host, "service": svc.Namespace + "/" + svc.Name,
+						"setting": h.setting, "clientTlsMode": h.mode,
+						"serverMode": "STRICT", "decidedBy": h.source,
+						"servicePorts": h.ports, "strictPods": h.pods,
+						"resourceVersion": dr.ResourceVersion,
+					},
+					DetectedAt: snap.CollectedAt,
+					Cluster:    snap.Cluster,
+				})
+			}
 		}
 	}
 	return findings, nil
 }
 
-// strictPods returns the running, sidecar-injected pods in ns matching
-// selector whose inbound mTLS resolves to STRICT, and what decided it for
-// the first one. Pods without a proxy don't enforce STRICT, so they're not
-// affected by this mismatch.
-func strictPods(st *istiostate.State, core *mesh.CoreState, ns string, selector map[string]string, port string) ([]string, string) {
+// clientTLS returns the TLS mode a client uses toward one Service port
+// through cluster c (the rule itself when c.Name is ""), and which field set
+// it. "" means the rule doesn't set TLS, so Istio's auto mTLS applies.
+func clientTLS(dr istiostate.DestinationRule, c istiostate.Subset, port int32) (mode, setting string) {
+	if c.Name != "" && c.TLSMode != "" {
+		return strings.ToUpper(c.TLSMode), "subsets[" + c.Name + "].trafficPolicy.tls"
+	}
+	if m := dr.PortTLSModes[fmt.Sprint(port)]; port != 0 && m != "" {
+		return strings.ToUpper(m), fmt.Sprintf("trafficPolicy.portLevelSettings[port %d].tls", port)
+	}
+	if dr.TLSMode != "" {
+		return strings.ToUpper(dr.TLSMode), "trafficPolicy.tls"
+	}
+	return "", ""
+}
+
+// ruleTargets returns the in-cluster Services a DestinationRule configures:
+// the one its host names, or for a wildcard host ("*.local",
+// "*.shop.svc.cluster.local", "*") every matching Service that no rule
+// names exactly, since Istio uses the most specific host match.
+func ruleTargets(st *istiostate.State, core *mesh.CoreState, dr istiostate.DestinationRule) []*mesh.Service {
+	if !strings.HasPrefix(dr.Host, "*") {
+		name, ns, ok := parseHost(dr.Host, dr.Namespace)
+		if !ok {
+			return nil
+		}
+		if svc := findService(core, name, ns); svc != nil && len(svc.Selector) > 0 {
+			return []*mesh.Service{svc}
+		}
+		return nil
+	}
+	suffix := strings.ToLower(strings.TrimPrefix(dr.Host, "*"))
+	var out []*mesh.Service
+	for i := range core.Services {
+		svc := &core.Services[i]
+		if len(svc.Selector) == 0 || !strings.HasSuffix(svc.Name+"."+svc.Namespace+".svc.cluster.local", suffix) || namedExactly(st, svc) {
+			continue
+		}
+		out = append(out, svc)
+	}
+	return out
+}
+
+func namedExactly(st *istiostate.State, svc *mesh.Service) bool {
+	for _, dr := range st.DestinationRules {
+		if strings.HasPrefix(dr.Host, "*") {
+			continue
+		}
+		if name, ns, ok := parseHost(dr.Host, dr.Namespace); ok && name == svc.Name && ns == svc.Namespace {
+			return true
+		}
+	}
+	return false
+}
+
+// strictPods returns the running sidecar pods in ns matching selector whose
+// inbound mTLS at targetPort resolves to STRICT, and what decided it for the
+// first one. Pods without a sidecar, and gateways, don't enforce
+// PeerAuthentication on these ports, so this mismatch doesn't affect them.
+func strictPods(st *istiostate.State, core *mesh.CoreState, ns string, selector map[string]string, targetPort string) ([]string, string) {
 	var names []string
 	var source string
 	for _, p := range core.Pods {
-		if p.Namespace != ns || p.Phase != "Running" || !labelsMatch(selector, p.Labels) || !hasProxy(p) {
+		if p.Namespace != ns || p.Phase != "Running" || !labelsMatch(selector, p.Labels) || !hasProxy(p) || isGateway(p) {
 			continue
 		}
-		mode, src := st.EffectiveMTLS(istiostate.DefaultRootNamespace, ns, p.Labels, port)
+		mode, src := st.EffectiveMTLS(istiostate.DefaultRootNamespace, ns, p.Labels, targetPort)
 		if mode == "STRICT" {
 			names = append(names, p.Name)
 			if source == "" {
@@ -113,4 +194,26 @@ func hasProxy(p mesh.Pod) bool {
 		}
 	}
 	return false
+}
+
+// isGateway: a gateway pod runs the proxy as its only container, or carries
+// the labels Istio's gateway installs and Gateway API deployments use.
+func isGateway(p mesh.Pod) bool {
+	if len(p.Containers) == 1 && p.Containers[0] == "istio-proxy" {
+		return true
+	}
+	switch p.Labels["istio"] {
+	case "ingressgateway", "egressgateway", "eastwestgateway":
+		return true
+	}
+	return p.Labels["gateway.networking.k8s.io/gateway-name"] != ""
+}
+
+func appendNew(list []string, s string) []string {
+	for _, x := range list {
+		if x == s {
+			return list
+		}
+	}
+	return append(list, s)
 }

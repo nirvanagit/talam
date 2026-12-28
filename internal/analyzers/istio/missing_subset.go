@@ -8,10 +8,16 @@ import (
 	"github.com/nirvanagit/talam/pkg/mesh"
 )
 
-// MissingSubset detects VirtualService routes to a subset that no
-// DestinationRule for that host defines. Envoy has no cluster for the
-// subset, so every request on the route fails with 503 and the NR
-// ("no route") response flag, while the Service and its pods look healthy.
+// MissingSubset detects VirtualService routes to a subset that the
+// DestinationRule in effect for that host doesn't define. Envoy has no
+// cluster for the subset, so every request on the route fails with 503 and
+// the NC ("cluster_not_found") response flag, while the Service and its pods
+// look healthy.
+//
+// The rule in effect is chosen the way istiod does for a client in the
+// VirtualService's namespace: rules there first, then in the Service's
+// namespace, then in the root namespace. So a subset-less rule in the
+// client namespace that shadows the real one is caught.
 // It's the most common cause of Istio 503s after a rollout, typically from
 // adding a subset to a route before (or without) adding it to the rule.
 type MissingSubset struct{}
@@ -67,22 +73,30 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 	return findings, nil
 }
 
-// subsetDefined returns the DestinationRules whose host is the same service
-// as host (resolved relative to the VirtualService's namespace) and whether
-// any of them defines subset.
+// subsetDefined returns the DestinationRules in effect for host (resolved
+// relative to the VirtualService's namespace) and whether they define
+// subset. Rules for one host in one namespace are merged by istiod, so any
+// of them may define it.
 func subsetDefined(st *istiostate.State, host, vsNamespace, subset string) ([]istiostate.DestinationRule, bool) {
 	svc, ns, inCluster := parseHost(host, vsNamespace)
-	var rules []istiostate.DestinationRule
+	byNS := map[string][]istiostate.DestinationRule{}
 	for _, dr := range st.DestinationRules {
 		same := dr.Host == host
 		if inCluster {
 			s, n, ok := parseHost(dr.Host, dr.Namespace)
 			same = ok && s == svc && n == ns
 		}
-		if !same {
-			continue
+		if same {
+			byNS[dr.Namespace] = append(byNS[dr.Namespace], dr)
 		}
-		rules = append(rules, dr)
+	}
+	var rules []istiostate.DestinationRule
+	for _, tier := range []string{vsNamespace, ns, istiostate.DefaultRootNamespace} {
+		if rules = byNS[tier]; len(rules) > 0 {
+			break
+		}
+	}
+	for _, dr := range rules {
 		for _, s := range dr.Subsets {
 			if s.Name == subset {
 				return rules, true

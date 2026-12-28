@@ -2,6 +2,7 @@ package istio
 
 import (
 	"context"
+	"sort"
 
 	"github.com/nirvanagit/talam/internal/istiostate"
 	"github.com/nirvanagit/talam/pkg/mesh"
@@ -9,10 +10,15 @@ import (
 
 // DenyAllShadow detects an enforced DENY AuthorizationPolicy with a rule
 // that has no conditions (no from, to or when). Such a rule matches every
-// request, and Istio evaluates DENY before ALLOW, so every ALLOW policy for
-// the same workloads is dead: requests get 403 "RBAC: access denied" no
-// matter what the ALLOW policies say. A common cause is an empty rule left
-// in a list ("rules: [{}]") while editing a narrower DENY.
+// request, and Istio evaluates DENY before ALLOW, so ALLOW policies for the
+// same workloads are dead: requests get 403 "RBAC: access denied" no matter
+// what the ALLOW policies say. A common cause is an empty rule left in a
+// list ("rules: [{}]") while editing a narrower DENY.
+//
+// It reports only when a running sidecar pod is actually covered by both
+// policies. Policies in the root namespace apply mesh-wide (with or without
+// a selector). A lone deny-everything policy isn't reported, since it may
+// be deliberate.
 type DenyAllShadow struct{}
 
 func (DenyAllShadow) ID() string                { return "istio.authz.deny-all-shadow" }
@@ -30,25 +36,39 @@ func (a DenyAllShadow) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 			continue
 		}
 		var shadowed []mesh.ResourceRef
+		affected := map[string]bool{}
 		for _, allow := range st.AuthorizationPolicies {
 			if (allow.Action != "" && allow.Action != "ALLOW") || allow.DryRun || allow.RuleCount == 0 || unresolvableScope(allow) {
 				continue
 			}
-			if scopesOverlap(deny, allow) {
+			both := false
+			for _, p := range snap.Core.Pods {
+				if p.Phase == "Running" && hasProxy(p) && covers(deny, p) && covers(allow, p) {
+					both = true
+					affected[p.Namespace+"/"+p.Name] = true
+				}
+			}
+			if both {
 				shadowed = append(shadowed, mesh.ResourceRef{Kind: "AuthorizationPolicy", Namespace: allow.Namespace, Name: allow.Name})
 			}
 		}
 		if len(shadowed) == 0 {
-			continue // a lone deny-everything policy may be deliberate
+			continue
 		}
+		pods := make([]string, 0, len(affected))
+		for p := range affected {
+			pods = append(pods, p)
+		}
+		sort.Strings(pods)
 		findings = append(findings, mesh.Finding{
 			AnalyzerID:  a.ID(),
 			Severity:    mesh.SeverityCritical,
 			Resource:    mesh.ResourceRef{Kind: "AuthorizationPolicy", Namespace: deny.Namespace, Name: deny.Name},
 			RelatedRefs: shadowed,
 			RawEvidence: map[string]any{
-				"selector": deny.Selector, "meshWide": deny.Namespace == istiostate.DefaultRootNamespace && len(deny.Selector) == 0,
-				"shadowedAllowPolicies": len(shadowed), "resourceVersion": deny.ResourceVersion,
+				"selector": deny.Selector, "meshWide": deny.Namespace == istiostate.DefaultRootNamespace,
+				"shadowedAllowPolicies": len(shadowed), "affectedPods": pods,
+				"resourceVersion": deny.ResourceVersion,
 			},
 			DetectedAt: snap.CollectedAt,
 			Cluster:    snap.Cluster,
@@ -64,17 +84,15 @@ func unresolvableScope(ap istiostate.AuthorizationPolicy) bool {
 	return ap.Targeted && len(ap.Selector) == 0
 }
 
-// scopesOverlap reports whether some workload could be covered by both
-// policies. A selectorless policy in the root namespace covers the mesh; a
-// selectorless policy covers its namespace; two selectors can both match a
-// workload unless they require different values for the same label.
-func scopesOverlap(deny, allow istiostate.AuthorizationPolicy) bool {
-	denyMesh := deny.Namespace == istiostate.DefaultRootNamespace && len(deny.Selector) == 0
-	if !denyMesh && deny.Namespace != allow.Namespace {
+// covers reports whether an AuthorizationPolicy applies to a pod: same
+// namespace, or any namespace for root-namespace policies, and a selector
+// that matches (an empty selector matches every pod in scope).
+func covers(ap istiostate.AuthorizationPolicy, p mesh.Pod) bool {
+	if ap.Namespace != p.Namespace && ap.Namespace != istiostate.DefaultRootNamespace {
 		return false
 	}
-	for k, v := range deny.Selector {
-		if w, ok := allow.Selector[k]; ok && w != v {
+	for k, v := range ap.Selector {
+		if p.Labels[k] != v {
 			return false
 		}
 	}
