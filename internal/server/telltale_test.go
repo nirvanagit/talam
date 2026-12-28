@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -508,6 +509,61 @@ func TestTelltaleRevokedTokenEndsTheStream(t *testing.T) {
 	again.expectCode(codes.Unauthenticated)
 }
 
+// A stream authenticates when it opens but registers only at Hello. A
+// token revoked in between must not register: TokensChanged only ends
+// registered streams, so without the check in register such a stream would
+// supersede the real agent and run until its maximum age.
+func TestTelltaleTokenRevokedDuringTheHandshakeIsRefused(t *testing.T) {
+	h := newHarness(t, TelltaleConfig{}, "", nil)
+	agent, _ := h.connect("c1")
+	pending := h.open(h.token("c1")) // authenticated, no Hello yet
+	time.Sleep(50 * time.Millisecond)
+	h.pki.Revoke(t, "c1")
+	h.tt.Tokens.Load()
+	agent.expectCode(codes.Unauthenticated)
+
+	pending.hello()
+	pending.expectCode(codes.Unauthenticated)
+	if c := h.tt.Connected(); len(c) != 0 {
+		t.Fatalf("a stream with a revoked token registered: %v", c)
+	}
+	if len(h.store.ListIncidents("c1")) != 0 {
+		t.Fatal("state changed")
+	}
+}
+
+// An ACK promises the report is persisted. If the store can't be written
+// the stream ends with UNAVAILABLE instead; the resend on the next stream
+// is acknowledged once the write succeeds, and isn't applied twice.
+func TestTelltaleDoesNotAcknowledgeWhatItCannotPersist(t *testing.T) {
+	dir := t.TempDir()
+	h := newHarness(t, TelltaleConfig{}, filepath.Join(dir, "store.json"), nil)
+	a, _ := h.connect("c1")
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	r := findingsReport(t, ranAll("a"), finding("", "a", "x", time.Now()))
+	a.send(reportMsg(r))
+	a.expectCode(codes.Unavailable)
+
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := h.connect("c1")
+	resend := proto.Clone(r).(*pb.FindingsReport)
+	resend.Nonce = telltale.NewNonce()
+	b.send(reportMsg(resend))
+	b.expectAck(resend.Nonce, resend.Version)
+	if inc := h.store.ListIncidents("c1"); len(inc) != 1 || len(inc[0].Findings) != 1 {
+		t.Fatalf("incidents after the retry: %+v", inc)
+	}
+	reloaded, err := NewStore(filepath.Join(dir, "store.json"))
+	if err != nil || len(reloaded.ListIncidents("c1")) != 1 {
+		t.Fatalf("the acknowledged report isn't on disk: %v", err)
+	}
+}
+
 func TestTelltaleStreamsEndAtMaxAgeWithGoodbye(t *testing.T) {
 	h := newHarness(t, TelltaleConfig{MaxStreamAge: 300 * time.Millisecond}, "", nil)
 	a, _ := h.connect("c1")
@@ -668,6 +724,50 @@ func TestTelltaleAppliesAnUnchangedComplianceReportOnce(t *testing.T) {
 	a.expectAck(m.Nonce, m.Version)
 	if n := len(h.store.ListIncidents("c1")[0].Findings); n != 2 {
 		t.Fatalf("changed report not applied: %d findings", n)
+	}
+}
+
+// After a restart the agent may reconnect before the server has read its
+// policies. Its resend is then stored as stale; that must not make the
+// server forget the version it already applied, or the resend after the
+// policies load would add every finding to the incidents' history again.
+func TestTelltaleComplianceAppliedOnceAcrossARestartBeforePoliciesLoad(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store.json")
+	pki := telltaletest.New(t)
+	policies := []policy.Policy{{Name: "mtls", Severity: mesh.SeverityCritical, Check: policy.CheckRef{ID: "istio.mtls.strict"}, RaiseIncident: true}}
+	nc := policy.Result{Policy: "mtls", Status: policy.StatusNonCompliant, Severity: mesh.SeverityCritical, Target: mesh.ResourceRef{Kind: "Namespace", Namespace: "shop", Name: "shop"}}
+
+	h1 := newHarness(t, TelltaleConfig{}, path, pki)
+	h1.reg.Set(policies)
+	a, _ := h1.connect("c1")
+	ps := a.expect().GetPolicies()
+	report := complianceReport("c1", ps.Version, nc)
+	msg, m := complianceMsg(t, report)
+	a.send(msg)
+	a.expectAck(m.Nonce, m.Version)
+	h1.stop()
+
+	h2 := newHarness(t, TelltaleConfig{}, path, pki) // policies not loaded yet
+	h2.tokens = h1.tokens
+	h2.tt.Tokens.Load()
+	b, _ := h2.connect("c1")
+	msg, m = complianceMsg(t, report)
+	b.send(msg)
+	b.expectAck(m.Nonce, m.Version) // stored as stale
+	h2.reg.Set(policies)
+	if ps2 := b.expect().GetPolicies(); ps2.GetVersion() != ps.Version {
+		t.Fatalf("pushed %v", ps2)
+	}
+	msg, m = complianceMsg(t, report)
+	b.send(msg)
+	b.expectAck(m.Nonce, m.Version)
+
+	inc := h2.store.ListIncidents("c1")
+	if len(inc) != 1 || len(inc[0].Findings) != 1 {
+		t.Fatalf("applied again after the restart: %d incidents, %d findings", len(inc), len(inc[0].Findings))
+	}
+	if st := h2.store.ComplianceStatuses(func(string) string { return ps.Version }); st[0].Stale {
+		t.Fatal("the current report is shown as stale")
 	}
 }
 

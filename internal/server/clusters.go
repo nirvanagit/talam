@@ -19,6 +19,9 @@ type ClusterRecord struct {
 	// report is acknowledged without being applied again.
 	FindingsVersion   string    `json:"findingsVersion,omitempty"`
 	FindingsAppliedAt time.Time `json:"findingsAppliedAt,omitempty"`
+	// ComplianceVersion is the last compliance report applied (one that
+	// evaluated the policy set the server held), set only by such a report.
+	ComplianceVersion string    `json:"complianceVersion,omitempty"`
 	PolicySetSent     string    `json:"policySetSent,omitempty"`
 	PolicySetAcked    string    `json:"policySetAcked,omitempty"`
 	LastNack          *api.Nack `json:"lastNack,omitempty"`

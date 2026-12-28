@@ -212,9 +212,18 @@ func (t *Telltale) Connected() map[string]time.Time {
 
 // register makes s the cluster's stream, superseding any older one: one
 // agent per cluster (ADR-0010).
-func (t *Telltale) register(s *reportStream) {
+//
+// It checks the token again: the stream was authenticated when it opened,
+// but the token may have been revoked while it waited for Hello, and
+// TokensChanged only ends registered streams. TokenWatcher publishes a new
+// set before calling TokensChanged, and both run under t.mu, so either
+// TokensChanged sees this stream or this check sees the new set.
+func (t *Telltale) register(s *reportStream) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.Tokens == nil || !t.Tokens.Current().Valid(s.tokenHash, s.cluster) {
+		return status.Error(codes.Unauthenticated, "token revoked")
+	}
 	t.nextID++
 	s.id = t.nextID
 	if old, ok := t.streams[s.cluster]; ok {
@@ -222,6 +231,7 @@ func (t *Telltale) register(s *reportStream) {
 		old.end(status.Error(codes.AlreadyExists, "superseded: a newer stream for this cluster connected"))
 	}
 	t.streams[s.cluster] = s
+	return nil
 }
 
 // unregister removes s if it is still the cluster's stream, and reports
@@ -327,7 +337,10 @@ func (t *Telltale) Report(stream pb.Telltale_ReportServer) error {
 	}
 
 	rs := &reportStream{cluster: id.cluster, tokenHash: id.tokenHash, since: time.Now().UTC(), cancel: cancel}
-	t.register(rs)
+	if err := t.register(rs); err != nil {
+		t.Log.Info("telltale: refusing stream: its token was revoked during the handshake", "cluster", id.cluster)
+		return err
+	}
 	defer func() {
 		if t.unregister(rs) {
 			t.Store.ClusterDisconnected(rs.cluster)
@@ -347,7 +360,7 @@ func (t *Telltale) Report(stream pb.Telltale_ReportServer) error {
 	t.Store.ClusterConnected(id.cluster, hello.GetAgentVersion(), hello.GetMeshBackend(), checks)
 	log.Info("telltale: agent connected", "agentVersion", hello.GetAgentVersion(), "capabilities", accepted)
 
-	sess := &session{t: t, stream: stream, rs: rs, log: log, policies: slices.Contains(accepted, telltale.CapPolicy)}
+	sess := &session{t: t, ctx: ctx, stream: stream, rs: rs, log: log, policies: slices.Contains(accepted, telltale.CapPolicy)}
 	return sess.run(ctx, in)
 }
 
@@ -388,6 +401,7 @@ func acceptedCapabilities(offered []string) []string {
 // goroutine sends on the stream.
 type session struct {
 	t        *Telltale
+	ctx      context.Context // ended by supersede, revocation, max age or drain
 	stream   pb.Telltale_ReportServer
 	rs       *reportStream
 	log      *slog.Logger
@@ -507,6 +521,15 @@ func (s *session) apply(fn func()) error {
 	mu := s.t.clusterLock(s.rs.cluster)
 	mu.Lock()
 	defer mu.Unlock()
+	// An ended stream applies nothing, even a report it received before it
+	// was ended: run's select may pick that report over ctx.Done(), and the
+	// stream stays registered until its handler returns.
+	if err := s.ctx.Err(); err != nil {
+		if cause := context.Cause(s.ctx); cause != nil {
+			return cause
+		}
+		return err
+	}
 	if !s.t.current(s.rs) {
 		return status.Error(codes.AlreadyExists, "superseded: a newer stream for this cluster connected")
 	}
@@ -522,6 +545,19 @@ func (s *session) nack(kind, nonce, version, reason string) error {
 
 func (s *session) ack(nonce, version string) error {
 	return s.send(&pb.ServerMessage{Msg: &pb.ServerMessage_Ack{Ack: &pb.Ack{Nonce: nonce, Version: version}}})
+}
+
+// ackDurable ACKs a report only once the store is on disk: an ACK means
+// "applied and persisted", and the agent won't send that version again on
+// this stream. If the write failed, the stream ends with UNAVAILABLE instead.
+// The agent reconnects and resends; the server recognizes the version
+// (it is applied in memory), retries the write, and ACKs once it succeeds.
+func (s *session) ackDurable(nonce, version string) error {
+	if err := s.t.Store.Durable(); err != nil {
+		s.log.Error("telltale: not acknowledging a report: the store can't be written", "version", version, "err", err)
+		return status.Error(codes.Unavailable, "the server can't persist its state; retry later")
+	}
+	return s.ack(nonce, version)
 }
 
 // applyFindings applies a findings report, then ACKs it: an ACK means the
@@ -544,7 +580,7 @@ func (s *session) applyFindings(r *pb.FindingsReport) error {
 	if len(news) > 0 && s.t.OnNewIncidents != nil {
 		go s.t.OnNewIncidents(news)
 	}
-	return s.ack(r.GetNonce(), r.GetVersion())
+	return s.ackDurable(r.GetNonce(), r.GetVersion())
 }
 
 // applyCompliance stores a compliance report. Incidents are opened and
@@ -565,7 +601,7 @@ func (s *session) applyCompliance(m *pb.ComplianceReport) error {
 	if err := s.apply(func() {
 		set := s.t.Policies.SetFor(s.rs.cluster)
 		authoritative = s.t.Policies.Loaded() && report.PolicySetVersion == set.Version
-		if authoritative && s.t.Store.ComplianceAlreadyApplied(s.rs.cluster, report.Version) {
+		if authoritative && s.t.Store.ComplianceAlreadyApplied(report) {
 			unchanged = true
 			return
 		}
@@ -575,13 +611,13 @@ func (s *session) applyCompliance(m *pb.ComplianceReport) error {
 	}
 	if unchanged {
 		s.log.Debug("telltale: compliance report unchanged; already applied", "version", m.GetVersion())
-		return s.ack(m.GetNonce(), m.GetVersion())
+		return s.ackDurable(m.GetNonce(), m.GetVersion())
 	}
 	s.log.Info("telltale: compliance report stored", "version", m.GetVersion(), "policySet", report.PolicySetVersion, "results", len(report.Results), "applied", authoritative)
 	if len(news) > 0 && s.t.OnNewIncidents != nil {
 		go s.t.OnNewIncidents(news)
 	}
-	return s.ack(m.GetNonce(), m.GetVersion())
+	return s.ackDurable(m.GetNonce(), m.GetVersion())
 }
 
 // jitter returns d varied by up to ±frac of itself.

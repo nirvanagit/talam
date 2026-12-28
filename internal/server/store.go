@@ -57,6 +57,10 @@ type Store struct {
 	// each would block ingest. Flush (periodic, and at shutdown) or the next
 	// mutation writes them.
 	dirty bool
+	// persistErr is the last write's error, nil once a write succeeds. A
+	// Telltale ACK promises the report is persisted, so it checks this
+	// (Durable) before acknowledging.
+	persistErr error
 	// proposing tracks incident IDs with a Propose call currently in flight —
 	// not persisted, just an in-process lock closing the gap between checking
 	// "does this incident have a proposal yet" and the LLM round-trip that
@@ -115,14 +119,32 @@ func (s *Store) persistLocked() {
 		return
 	}
 	raw, err := json.MarshalIndent(s, "", "  ")
+	if err == nil {
+		tmp := s.path + ".tmp"
+		if err = os.WriteFile(tmp, raw, 0o600); err == nil {
+			err = os.Rename(tmp, s.path)
+		}
+	}
 	if err != nil {
+		// Keep dirty so Flush and Durable retry.
+		s.persistErr = fmt.Errorf("writing the store: %w", err)
+		s.dirty = true
 		return
 	}
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err == nil {
-		_ = os.Rename(tmp, s.path)
-	}
+	s.persistErr = nil
 	s.dirty = false
+}
+
+// Durable returns nil if everything in memory is on disk, retrying a write
+// that failed before. Telltale calls it before an ACK, which promises the
+// report is persisted.
+func (s *Store) Durable() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.persistErr != nil {
+		s.persistLocked()
+	}
+	return s.persistErr
 }
 
 // Flush writes the store if trace events are waiting to be persisted.
@@ -636,26 +658,34 @@ func truncateString(s string) string {
 type ComplianceEntry struct {
 	ReceivedAt time.Time               `json:"receivedAt"`
 	Report     policy.ComplianceReport `json:"report"`
-	// Applied is set when the report opened and resolved incidents (it
-	// evaluated the policy set the server held when it arrived).
-	Applied bool `json:"applied,omitempty"`
 }
 
-// ComplianceAlreadyApplied reports whether version is the cluster's stored
-// report and was applied. If so it only refreshes when the report was last
-// received: an agent resends its unchanged report on every new stream and
-// every keepalive interval, and applying it again would add the same
-// findings to every policy incident's history once more.
-func (s *Store) ComplianceAlreadyApplied(cluster, version string) bool {
+// ComplianceAlreadyApplied reports whether report's version is the last
+// compliance report applied for its cluster. If so, the report becomes the
+// stored one again (a stale report may have replaced it meanwhile) without
+// being applied: an agent resends its unchanged report on every new stream,
+// every keepalive interval and after every policy set, and applying it again
+// would add the same findings to every policy incident's history once more.
+//
+// The applied version is kept on the cluster's record and changed only by
+// an authoritative report, so a stale report in between (for example one
+// received after a restart, before the policies loaded) can't clear it.
+func (s *Store) ComplianceAlreadyApplied(report policy.ComplianceReport) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	prev := s.Compliance[cluster]
-	if prev == nil || !prev.Applied || version == "" || prev.Report.Version != version {
+	rec := s.clusterLocked(report.Cluster)
+	if report.Version == "" || rec.ComplianceVersion != report.Version {
 		return false
 	}
 	now := time.Now().UTC()
+	rec.LastSeen = now
+	prev := s.Compliance[report.Cluster]
+	if prev == nil || prev.Report.Version != report.Version {
+		s.Compliance[report.Cluster] = &ComplianceEntry{ReceivedAt: now, Report: report}
+		s.persistLocked()
+		return true
+	}
 	prev.ReceivedAt = now
-	s.clusterLocked(cluster).LastSeen = now
 	return true
 }
 
@@ -669,7 +699,7 @@ func (s *Store) IngestCompliance(report policy.ComplianceReport, authoritative b
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.clusterLocked(report.Cluster).LastSeen = time.Now().UTC()
-	s.Compliance[report.Cluster] = &ComplianceEntry{ReceivedAt: time.Now().UTC(), Report: report, Applied: authoritative}
+	s.Compliance[report.Cluster] = &ComplianceEntry{ReceivedAt: time.Now().UTC(), Report: report}
 	if !authoritative {
 		s.persistLocked()
 		return nil
@@ -684,6 +714,7 @@ func (s *Store) IngestCompliance(report policy.ComplianceReport, authoritative b
 	newIncidents = s.ingestLocked(report.Cluster, findings, func(analyzerID string) bool {
 		return strings.HasPrefix(analyzerID, policyAnalyzerPrefix) && !errored[analyzerID]
 	})
+	s.clusterLocked(report.Cluster).ComplianceVersion = report.Version
 	s.persistLocked()
 	return newIncidents
 }
