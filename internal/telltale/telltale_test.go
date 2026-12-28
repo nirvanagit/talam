@@ -184,7 +184,7 @@ func TestCertReloaderPicksUpARotatedCertificate(t *testing.T) {
 
 func sampleFindings(now time.Time) []mesh.Finding {
 	return []mesh.Finding{
-		{AnalyzerID: "b", Severity: mesh.SeverityCritical, Resource: mesh.ResourceRef{Kind: "Service", Namespace: "n", Name: "s"},
+		{AnalyzerID: "b", Severity: mesh.SeverityCritical, Resource: mesh.ResourceRef{Group: "networking.istio.io", Kind: "Gateway", Namespace: "n", Name: "s"},
 			RawEvidence: map[string]any{"ports": []int32{80, 443}, "nested": map[string]string{"k": "v"}}, DetectedAt: now, Cluster: "ignored"},
 		{AnalyzerID: "a", Severity: mesh.SeverityWarning, Resource: mesh.ResourceRef{Kind: "Pod", Namespace: "n", Name: "p"},
 			RelatedRefs: []mesh.ResourceRef{{Kind: "Service", Namespace: "n", Name: "s"}}, DetectedAt: now},
@@ -248,7 +248,7 @@ func TestFindingsRoundTripStampsTheAuthenticatedCluster(t *testing.T) {
 	if ev := got[1].RawEvidence; !reflect.DeepEqual(ev["ports"], []any{80.0, 443.0}) || ev["nested"].(map[string]any)["k"] != "v" {
 		t.Errorf("evidence = %#v", ev)
 	}
-	if got[0].RelatedRefs[0].Name != "s" {
+	if got[0].RelatedRefs[0].Name != "s" || got[1].Resource.Group != "networking.istio.io" {
 		t.Errorf("related refs lost: %+v", got[0].RelatedRefs)
 	}
 }
@@ -269,11 +269,17 @@ func TestMalformedFindingsReportsAreRefused(t *testing.T) {
 			r.Findings[0].AnalyzerId = "policy/x"
 			r.Analyzers = append(r.Analyzers, &pb.AnalyzerStatus{Id: "policy/x", State: pb.AnalyzerStatus_STATE_RAN})
 		},
-		"no severity":          func(r *pb.FindingsReport) { r.Findings[0].Severity = pb.Severity_SEVERITY_UNSPECIFIED },
-		"no resource":          func(r *pb.FindingsReport) { r.Findings[0].Resource = nil },
-		"duplicate status":     func(r *pb.FindingsReport) { r.Analyzers = append(r.Analyzers, r.Analyzers[0]) },
-		"anonymous status":     func(r *pb.FindingsReport) { r.Analyzers[0].Id = "" },
-		"finding no id":        func(r *pb.FindingsReport) { r.Findings[0].AnalyzerId = "" },
+		"no severity":      func(r *pb.FindingsReport) { r.Findings[0].Severity = pb.Severity_SEVERITY_UNSPECIFIED },
+		"no resource":      func(r *pb.FindingsReport) { r.Findings[0].Resource = nil },
+		"duplicate status": func(r *pb.FindingsReport) { r.Analyzers = append(r.Analyzers, r.Analyzers[0]) },
+		"anonymous status": func(r *pb.FindingsReport) { r.Analyzers[0].Id = "" },
+		"finding no id":    func(r *pb.FindingsReport) { r.Findings[0].AnalyzerId = "" },
+		"unspecified state without findings": func(r *pb.FindingsReport) {
+			r.Analyzers = append(r.Analyzers, &pb.AnalyzerStatus{Id: "quiet"})
+		},
+		"unknown state": func(r *pb.FindingsReport) {
+			r.Analyzers = append(r.Analyzers, &pb.AnalyzerStatus{Id: "quiet", State: 42})
+		},
 		"finding from errored": func(r *pb.FindingsReport) { r.Analyzers[1].State = pb.AnalyzerStatus_STATE_ERROR },
 	}
 	if _, _, err := FindingsFromProto(ok(), "c"); err != nil {

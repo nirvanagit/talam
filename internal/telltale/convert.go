@@ -103,14 +103,14 @@ func fromStruct(s *structpb.Struct) map[string]any {
 }
 
 func refToProto(r mesh.ResourceRef) *pb.ResourceRef {
-	return &pb.ResourceRef{Kind: r.Kind, Namespace: r.Namespace, Name: r.Name}
+	return &pb.ResourceRef{Group: r.Group, Kind: r.Kind, Namespace: r.Namespace, Name: r.Name}
 }
 
 func refFromProto(r *pb.ResourceRef) mesh.ResourceRef {
 	if r == nil {
 		return mesh.ResourceRef{}
 	}
-	return mesh.ResourceRef{Kind: r.GetKind(), Namespace: r.GetNamespace(), Name: r.GetName()}
+	return mesh.ResourceRef{Group: r.GetGroup(), Kind: r.GetKind(), Namespace: r.GetNamespace(), Name: r.GetName()}
 }
 
 func tsFromProto(t *timestamppb.Timestamp) time.Time {
@@ -196,6 +196,13 @@ func FindingsFromProto(r *pb.FindingsReport, cluster string) ([]mesh.Finding, An
 		}
 		if _, dup := states[a.GetId()]; dup {
 			return nil, nil, fmt.Errorf("analyzer %q listed twice", a.GetId())
+		}
+		switch a.GetState() {
+		case pb.AnalyzerStatus_STATE_RAN, pb.AnalyzerStatus_STATE_SKIPPED, pb.AnalyzerStatus_STATE_ERROR:
+		default:
+			// An unset or unknown state is an agent bug: refuse it so it is
+			// seen, rather than quietly never resolving that analyzer.
+			return nil, nil, fmt.Errorf("analyzer %q has state %v; want RAN, SKIPPED or ERROR", a.GetId(), a.GetState())
 		}
 		states[a.GetId()] = a.GetState()
 	}

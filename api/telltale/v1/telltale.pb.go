@@ -147,7 +147,8 @@ func (ComplianceStatus) EnumDescriptor() ([]byte, []int) {
 type AnalyzerStatus_State int32
 
 const (
-	// Treated like SKIPPED: the server never resolves on an unknown state.
+	// Never valid: the server NACKs a report with an unset or unknown
+	// state, so an agent bug is visible instead of silently never resolving.
 	AnalyzerStatus_STATE_UNSPECIFIED AnalyzerStatus_State = 0
 	AnalyzerStatus_STATE_RAN         AnalyzerStatus_State = 1 // ran to completion; absent findings are resolved
 	AnalyzerStatus_STATE_SKIPPED     AnalyzerStatus_State = 2 // didn't run (e.g. another mesh backend)
@@ -774,10 +775,14 @@ func (x *AnalyzerStatus) GetMessage() string {
 }
 
 type ResourceRef struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Kind          string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Namespace     string                 `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
-	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Kind      string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
+	Namespace string                 `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	Name      string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	// API group, e.g. "networking.istio.io" vs "gateway.networking.k8s.io"
+	// for two kinds named Gateway. Empty for the core group, and from agents
+	// that don't set it.
+	Group         string `protobuf:"bytes,4,opt,name=group,proto3" json:"group,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -829,6 +834,13 @@ func (x *ResourceRef) GetNamespace() string {
 func (x *ResourceRef) GetName() string {
 	if x != nil {
 		return x.Name
+	}
+	return ""
+}
+
+func (x *ResourceRef) GetGroup() string {
+	if x != nil {
+		return x.Group
 	}
 	return ""
 }
@@ -1890,11 +1902,12 @@ const file_telltale_v1_telltale_proto_rawDesc = "" +
 	"\x11STATE_UNSPECIFIED\x10\x00\x12\r\n" +
 	"\tSTATE_RAN\x10\x01\x12\x11\n" +
 	"\rSTATE_SKIPPED\x10\x02\x12\x0f\n" +
-	"\vSTATE_ERROR\x10\x03\"S\n" +
+	"\vSTATE_ERROR\x10\x03\"i\n" +
 	"\vResourceRef\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1c\n" +
 	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12\x12\n" +
-	"\x04name\x18\x03 \x01(\tR\x04name\"\xc9\x02\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x14\n" +
+	"\x05group\x18\x04 \x01(\tR\x05group\"\xc9\x02\n" +
 	"\aFinding\x12\x1f\n" +
 	"\vanalyzer_id\x18\x01 \x01(\tR\n" +
 	"analyzerId\x121\n" +

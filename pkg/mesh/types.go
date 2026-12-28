@@ -39,12 +39,20 @@ const (
 
 // ResourceRef identifies a Kubernetes resource a finding is about.
 type ResourceRef struct {
+	// Group is the API group, set where a kind is ambiguous without it
+	// (Istio's and Gateway API's Gateway). Empty for the core group.
+	Group     string `json:"group,omitempty"`
 	Kind      string `json:"kind"`
 	Namespace string `json:"namespace"`
 	Name      string `json:"name"`
 }
 
+// String is the reference's identity, used in finding fingerprints. The
+// group is included only when set, so existing fingerprints don't change.
 func (r ResourceRef) String() string {
+	if r.Group != "" {
+		return fmt.Sprintf("%s.%s/%s/%s", r.Kind, r.Group, r.Namespace, r.Name)
+	}
 	return fmt.Sprintf("%s/%s/%s", r.Kind, r.Namespace, r.Name)
 }
 
