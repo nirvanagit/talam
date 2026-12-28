@@ -18,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/nirvanagit/talam/internal/meshmcp"
+	"github.com/nirvanagit/talam/internal/version"
 )
 
 func main() {
@@ -41,7 +42,7 @@ func main() {
 	server := meshmcp.New(dyn)
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
 
-	log.Info("talam-mesh-mcp listening", "addr", *addr)
+	log.Info("talam-mesh-mcp listening", "version", version.Version, "addr", *addr)
 	if err := http.ListenAndServe(*addr, handler); err != nil {
 		log.Error("http server failed", "err", err)
 		os.Exit(1)

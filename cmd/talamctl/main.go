@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+
+	"github.com/nirvanagit/talam/internal/version"
 )
 
 func main() {
@@ -23,6 +25,9 @@ func main() {
 	}
 
 	switch args[0] {
+	case "version":
+		fmt.Println(version.Version)
+		return
 	case "incidents":
 		get(*server, "/v1/incidents")
 	case "proposals":
@@ -57,7 +62,8 @@ Commands:
   proposals [state]                  list remediation proposals, optionally filtered (Pending|Approved|Rejected|Applied|Failed)
   stats                              fleet summary
   approve <id> <decided-by> [reason] approve a pending proposal
-  reject  <id> <decided-by> [reason] reject a pending proposal`)
+  reject  <id> <decided-by> [reason] reject a pending proposal
+  version                            print talamctl's version`)
 }
 
 func get(server, path string) {

@@ -24,6 +24,7 @@ import (
 	collectistio "github.com/nirvanagit/talam/internal/collect/istio"
 	ipolicy "github.com/nirvanagit/talam/internal/policy"
 	policyistio "github.com/nirvanagit/talam/internal/policy/istio"
+	"github.com/nirvanagit/talam/internal/version"
 )
 
 func main() {
@@ -94,7 +95,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	log.Info("talam-agent starting", "cluster", *cluster, "server", *serverURL, "namespace", *namespace, "scanInterval", *scanInterval)
+	log.Info("talam-agent starting", "version", version.Version, "cluster", *cluster, "server", *serverURL, "namespace", *namespace, "scanInterval", *scanInterval)
 	go sync.Run(ctx, *syncInterval)
 	go resolutions.Run(ctx, *reconcileInterval)
 	go incidents.Run(ctx, *reconcileInterval)

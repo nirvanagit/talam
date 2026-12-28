@@ -1,0 +1,43 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l $(git ls-files '*.go'))
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed on:"; echo "$unformatted"; exit 1
+          fi
+      - name: vet
+        run: go vet ./...
+      - name: test
+        run: go test -race ./...
+      - name: build (linux/amd64, linux/arm64)
+        run: |
+          make build-arch ARCH=amd64
+          make build-arch ARCH=arm64
+      - name: render install bundle
+        run: ./scripts/render-install.sh v0.0.0-ci dist
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: images build
+        run: |
+          for b in talam-agent talam-server talam-operator talam-mesh-mcp; do
+            docker buildx build --platform linux/amd64,linux/arm64 \
+              -f docker/Dockerfile --build-arg BINARY=$b .
+          done

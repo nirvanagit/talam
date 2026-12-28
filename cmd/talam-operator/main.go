@@ -17,6 +17,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/nirvanagit/talam/internal/operator"
+	"github.com/nirvanagit/talam/internal/version"
 )
 
 func main() {
@@ -48,7 +49,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	log.Info("talam-operator starting", "namespace", *namespace, "reconcileInterval", *interval)
+	log.Info("talam-operator starting", "version", version.Version, "namespace", *namespace, "reconcileInterval", *interval)
 	rec.Run(ctx, *interval)
 }
 

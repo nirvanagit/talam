@@ -4,6 +4,20 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ## [Unreleased]
 
+## [v0.1.0] — 2026-12-28
+
+**First tagged release, a preview.** It's the first version with published images, an install bundle and a license. The entry further down titled "Untagged development build" describes earlier work that was never tagged or published. The "Breaking" items below are relative to that build and matter only if you ran it from source.
+
+**Use it on a trusted network only.** The REST API and console have no authentication yet (planned in [ADR-0010](decisions/0010-telltale-agent-server-protocol.md)), and the investigation trace stores LLM prompts and MCP tool results.
+
+### Release
+
+- **License:** Apache-2.0.
+- **Images:** `ghcr.io/nirvanagit/talam-{agent,server,operator,mesh-mcp}:v0.1.0`, for linux/amd64 and linux/arm64.
+- **Install bundle:** `talam-crds.yaml`, then `talam-install.yaml` (namespace, operator, server, mesh-mcp, with images pinned by digest), and `baseline-policies.yaml` on the GitHub release, plus `talamctl` for Linux and macOS, with SHA256 checksums. Images carry build provenance and an SBOM. See [install.md](install.md).
+- **Versioned binaries:** every component logs its version at startup, and `talamctl version` prints it. A release operator deploys the agent image from the same release when `MeshDiagnostics` leaves `agentImage` unset.
+- **CI:** pull requests and `main` run gofmt, vet, race-enabled tests, both architecture builds, the bundle render and image builds. Pushing a `v*` tag publishes the release.
+
 ### Changed — Breaking
 
 - **talam-agent no longer applies remediation.** Per [ADR-0007](decisions/0007-agent-never-applies-remediation.md), `Applier` is removed and the agent's `ClusterRole` is now read-only against every mesh resource — no write verb on any Istio CRD, in any cluster. `MeshResolution` is now the artifact an **external system** (a GitOps controller, an existing config pipeline, or a human via `kubectl`) subscribes to and acts on; talam only relays whatever outcome that system reports back onto the object.
@@ -39,6 +53,7 @@ All notable changes to talam are documented here. This project follows [semantic
 - **Console.** The dashboard is now a three-view console: incidents with their trace, proposals, and per-cluster compliance. Fixes applied without approval are flagged instead of shown as a plain "Applied".
 - **Agent RBAC:** `get`/`list`/`watch` on `namespaces`, for policy namespace scoping. The collector now also reads PeerAuthentication and AuthorizationPolicy (already permitted) and pod container names (never images, env or args).
 - **Server RBAC:** read access to `talampolicies`, and to `mcpservers`, which the server already polled but the manifest didn't grant.
+- **Persistent server store.** talam-server keeps its state on a 1 GiB PersistentVolumeClaim (`talam-server-data`) instead of an `emptyDir`, so incidents, decisions and traces survive pod restarts. It uses the default StorageClass, and the Deployment now uses the `Recreate` strategy.
 - **Upgrading:** apply `deploy/operator/rbac.yaml` and `deploy/server/rbac.yaml` before rolling out the new images. The operator can only grant the agent `namespaces` access once it holds that access itself. If the RBAC lags, nothing breaks: the analyzers keep scanning, policy checks report `Error` ("could not list namespaces") until the agent can read namespaces, and the server serves no policy set (503) until it can read `TalamPolicy` objects.
 
 ### Security
@@ -48,14 +63,17 @@ All notable changes to talam are documented here. This project follows [semantic
 ### Fixed
 
 - The agent's outcome-relay retry state no longer keeps entries for deleted `MeshResolution` objects.
+- **Agent RBAC outlived its agent.** The ClusterRole and ClusterRoleBinding the operator creates for each `MeshDiagnostics` were never deleted, so a cluster-wide read grant survived uninstall. Every object the operator creates is now owned by its `MeshDiagnostics`, and Kubernetes garbage-collects them when it's deleted. Objects created by older operators gain an owner only where the operator updates them (the Deployment and Role, ClusterRole); [install.md](install.md#uninstall) shows how to remove the rest.
+- `make deploy`, `make demo` and `make verify` now always target the kind cluster's context. Before, they applied to whatever cluster the current kubectl context pointed at.
+- The server component doc described the store as Postgres. In v0.1 it's a JSON file.
 
 ### Proposed, not implemented
 
 - [ADR-0010](decisions/0010-telltale-agent-server-protocol.md) (**Telltale**): the agent and server would talk over one agent-initiated gRPC connection with TLS and per-cluster tokens. `MeshIncident` and `MeshResolution` are removed (incident state lives only on the server), `MeshDiagnostics` is renamed `TalamAgent`, and `talam-mesh-mcp`'s tools move into the agent, which the server calls over the stream. Replaces ADR-0008, which is withdrawn.
 
-## [v0.1.0] — 2026-09-17
+## Untagged development build — 2026-09-17
 
-**Initial release.** talam ships with core functionality for Istio mesh diagnostics.
+Never tagged or published. Kept for history; entries above supersede it where they differ.
 
 ### Added
 
@@ -126,9 +144,9 @@ None (initial release).
 
 - [ ] Analyzer support for Linkerd, Amazon Mesh
 - [ ] Auto-*approval* policies (`spec.approved` set automatically for allowlisted low-risk classes — still never applied by talam itself, see [ADR-0007](decisions/0007-agent-never-applies-remediation.md)); GitOps-native mode (proposals rendered as PRs)
-- [ ] WebUI for incident triage and resolution approval
 - [ ] Cluster federation (multi-cluster incident correlation)
-- [ ] Policy engine (which checks to run, which clusters, time-based)
+- [ ] Authenticated agent↔server transport and console ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md))
+- [ ] More policy checks, admin-written CEL checks, compliance history
 - [ ] Slack/email notifications
 - [ ] Prometheus metrics (scan latency, proposal quality, apply success rate)
 
@@ -138,17 +156,10 @@ See [GitHub Issues](https://github.com/nirvanagit/talam/issues) for detailed tra
 
 ## How to Report Security Issues
 
-Do **not** open a public issue for security vulnerabilities. Email security@example.com with:
-
-1. Description of the vulnerability
-2. Steps to reproduce (if applicable)
-3. Potential impact
-4. Suggested fix (optional)
-
-We will acknowledge within 48 hours and aim to release a patch within 7 days.
+Do **not** open a public issue for security vulnerabilities. See [SECURITY.md](../SECURITY.md).
 
 ---
 
 ## Feedback
 
-Have thoughts on this release? [Join the discussion](https://github.com/nirvanagit/talam/discussions) or [open an issue](https://github.com/nirvanagit/talam/issues).
+Have thoughts on this release? [Open an issue](https://github.com/nirvanagit/talam/issues).

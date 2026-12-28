@@ -1,0 +1,138 @@
+name: release
+
+# Pushing a tag like v0.1.0:
+#   1. release: tests, builds every artifact, pushes multi-arch images to
+#      ghcr.io/nirvanagit/talam-*:<tag> (with provenance and an SBOM), and
+#      creates a DRAFT GitHub release with the install bundle pinned to the
+#      pushed image digests.
+#   2. publish: checks every image can be pulled without credentials, then
+#      publishes the draft. New GHCR packages start private; if this job
+#      fails, make each talam-* package public (package settings on GitHub)
+#      and use "Re-run failed jobs", which re-runs only this job.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions: {}
+
+env:
+  VERSION: ${{ github.ref_name }}
+  REGISTRY: ghcr.io/nirvanagit
+  IMAGES: talam-agent talam-server talam-operator talam-mesh-mcp
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the draft release
+      packages: write # push images to GHCR
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false # no write token in .git/config while tests run
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+
+      - name: test
+        run: go vet ./... && go test -race ./...
+
+      # Everything that can fail is built before anything is published.
+      - name: build cluster binaries
+        run: |
+          make build-arch ARCH=amd64 VERSION="$VERSION"
+          make build-arch ARCH=arm64 VERSION="$VERSION"
+
+      - name: build talamctl
+        run: |
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os=${target%/*}; arch=${target#*/}
+            dir=$(mktemp -d)
+            GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath \
+              -ldflags "-s -w -X github.com/nirvanagit/talam/internal/version.Version=$VERSION" \
+              -o "$dir/talamctl" ./cmd/talamctl
+            cp LICENSE "$dir/"
+            tar -C "$dir" -czf "dist/talamctl_${VERSION}_${os}_${arch}.tar.gz" talamctl LICENSE
+          done
+
+      - name: render install bundle
+        run: ./scripts/render-install.sh "$VERSION" dist
+
+      - name: release notes
+        run: |
+          # The changelog section for this version, up to the next "## [".
+          awk -v v="[$VERSION]" 'index($0, "## " v) == 1 {on=1; next} on && /^## \[/ {exit} on' \
+            docs/changelog.md > notes.md
+          test -s notes.md || { echo "no changelog section for $VERSION"; exit 1; }
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: build and push images
+        run: |
+          for b in $IMAGES; do
+            docker buildx build --platform linux/amd64,linux/arm64 \
+              -f docker/Dockerfile --build-arg BINARY=$b \
+              --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
+              --label org.opencontainers.image.version="$VERSION" \
+              --label org.opencontainers.image.licenses=Apache-2.0 \
+              --provenance=mode=max --sbom=true \
+              --metadata-file "meta-$b.json" \
+              -t "$REGISTRY/$b:$VERSION" --push .
+          done
+
+      - name: pin image digests in the bundle
+        run: |
+          for b in $IMAGES; do
+            digest=$(jq -r '."containerimage.digest"' "meta-$b.json")
+            case "$digest" in sha256:*) ;; *) echo "no digest for $b"; exit 1 ;; esac
+            sed -i "s#image: $REGISTRY/$b:$VERSION\$#image: $REGISTRY/$b:$VERSION@$digest#" dist/talam-install.yaml
+          done
+          grep -n 'image:' dist/talam-install.yaml
+          if grep 'image: ' dist/talam-install.yaml | grep -v '@sha256:'; then
+            echo "unpinned image in the bundle"; exit 1
+          fi
+
+      - name: checksums
+        run: cd dist && sha256sum talam-crds.yaml talam-install.yaml baseline-policies.yaml talamctl_*.tar.gz > SHA256SUMS
+
+      - name: create draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          prerelease=""
+          case "$VERSION" in v0.*|*-*) prerelease="--prerelease" ;; esac
+          gh release create "$VERSION" --repo "${{ github.repository }}" --draft \
+            --title "talam $VERSION" --notes-file notes.md $prerelease \
+            dist/talam-crds.yaml dist/talam-install.yaml dist/baseline-policies.yaml \
+            dist/talamctl_*.tar.gz dist/SHA256SUMS
+
+  publish:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # publish the draft release
+    steps:
+      - name: images are pullable without credentials
+        run: |
+          failed=0
+          for b in $IMAGES; do
+            if docker manifest inspect "$REGISTRY/$b:$VERSION" > /dev/null; then
+              echo "ok: $REGISTRY/$b:$VERSION"
+            else
+              echo "::error::$REGISTRY/$b:$VERSION can't be pulled anonymously. Make the $b package public on GitHub, then re-run failed jobs."
+              failed=1
+            fi
+          done
+          exit $failed
+
+      - name: publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$VERSION" --repo "${{ github.repository }}" --draft=false

@@ -1,6 +1,6 @@
 # Getting Started
 
-talam detects mesh misconfigurations automatically and proposes fixes. This guide walks you through a local setup.
+talam detects mesh misconfigurations automatically and proposes fixes. This guide walks you through a local setup built from source. To install a published release on your own cluster, see [Install a release](install.md).
 
 This describes v0.1 as implemented. [ADR-0010](decisions/0010-telltale-agent-server-protocol.md) (the Telltale protocol, which removes `MeshIncident`/`MeshResolution` and renames `MeshDiagnostics` to `TalamAgent`) is proposed but not built, so the steps below use the current CRDs.
 

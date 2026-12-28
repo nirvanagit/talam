@@ -22,6 +22,7 @@ import (
 	"github.com/nirvanagit/talam/internal/server/enrich"
 	"github.com/nirvanagit/talam/internal/server/llm"
 	"github.com/nirvanagit/talam/internal/server/mcp"
+	"github.com/nirvanagit/talam/internal/version"
 )
 
 func main() {
@@ -33,6 +34,7 @@ func main() {
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	log.Info("talam-server starting", "version", version.Version)
 
 	store, err := server.NewStore(*storePath)
 	if err != nil {

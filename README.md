@@ -11,6 +11,10 @@ This repository is organized as a **documentation graph**, not a flat wiki. Ever
 - **Why was X built this way?** [`docs/decisions/`](docs/decisions/) holds the ADRs — each one links to the components and concepts it affects.
 - **What does term Y mean here?** [`docs/glossary/README.md`](docs/glossary/README.md) is the shared vocabulary every other doc links back to.
 
+## Install a release
+
+Apply `talam-crds.yaml`, then `talam-install.yaml`, from the [release](https://github.com/nirvanagit/talam/releases), add an LLM credential, and create a `MeshDiagnostics` for the cluster. [`docs/install.md`](docs/install.md) has the commands. v0.1.0 is a preview without authentication, so keep talam on a trusted network ([SECURITY.md](SECURITY.md)).
+
 ## Run it locally
 
 Requires Go, Docker, [kind](https://kind.sigs.k8s.io/), and [istioctl](https://istio.io/latest/docs/setup/getting-started/) on your `PATH`.
@@ -38,8 +42,8 @@ talam-server itself can run in or out of the cluster either way — see [`docs/c
 
 ## Status
 
-v0.1 in progress: talam-agent, talam-server, and talam-operator are implemented per the architecture below, with an initial 3-analyzer slice ([`docs/api/analyzer-catalog.md`](docs/api/analyzer-catalog.md) lists 8; the remaining 5 are tracked follow-up work) — see the [roadmap](docs/architecture/overview.md#roadmap).
+v0.1.0 is the first release, a preview: talam-agent, talam-server, talam-operator and talam-mesh-mcp, an initial 3-analyzer slice ([`docs/api/analyzer-catalog.md`](docs/api/analyzer-catalog.md) lists 8; the remaining 5 are tracked follow-up work), three built-in policy checks, and the console. No authentication yet. See the [changelog](docs/changelog.md) and [roadmap](docs/roadmap.md).
 
 ## License
 
-TBD.
+[Apache-2.0](LICENSE).

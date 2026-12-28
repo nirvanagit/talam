@@ -8,20 +8,22 @@
 set -euo pipefail
 
 NAMESPACE="${NAMESPACE:-talam-system}"
+# Name the kind context explicitly rather than trusting the current one.
+KUBECTL="kubectl --context kind-${KIND_CLUSTER:-talam-demo}"
 LOCAL_PORT="${LOCAL_PORT:-8443}"
 TIMEOUT_SECS="${TIMEOUT_SECS:-180}"
 
 echo "==> Waiting for talam-agent to be deployed by the operator..."
 for i in $(seq 1 30); do
-  if kubectl -n "$NAMESPACE" get deploy -l talam.dev/component=agent 2>/dev/null | grep -q talam-agent; then
+  if $KUBECTL -n "$NAMESPACE" get deploy -l talam.dev/component=agent 2>/dev/null | grep -q talam-agent; then
     break
   fi
   sleep 2
 done
-kubectl -n "$NAMESPACE" wait --for=condition=available --timeout=120s deploy -l talam.dev/component=agent
+$KUBECTL -n "$NAMESPACE" wait --for=condition=available --timeout=120s deploy -l talam.dev/component=agent
 
 echo "==> Port-forwarding talam-server:${LOCAL_PORT}..."
-kubectl -n "$NAMESPACE" port-forward svc/talam-server "${LOCAL_PORT}:8443" >/tmp/talam-port-forward.log 2>&1 &
+$KUBECTL -n "$NAMESPACE" port-forward svc/talam-server "${LOCAL_PORT}:8443" >/tmp/talam-port-forward.log 2>&1 &
 PF_PID=$!
 trap 'kill $PF_PID 2>/dev/null || true' EXIT
 
@@ -60,7 +62,7 @@ if [ "$explained_count" -lt 1 ]; then
   echo "--- last /v1/incidents response ---" >&2
   echo "$incidents_json" >&2
   echo "--- talam-server logs ---" >&2
-  kubectl -n "$NAMESPACE" logs deploy/talam-server --tail=100 >&2 || true
+  $KUBECTL -n "$NAMESPACE" logs deploy/talam-server --tail=100 >&2 || true
   exit 1
 fi
 

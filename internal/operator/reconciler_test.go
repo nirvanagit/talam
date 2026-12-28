@@ -24,7 +24,7 @@ func newTestMeshDiagnostics(name string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "talam.dev/v1alpha1",
 		"kind":       "MeshDiagnostics",
-		"metadata":   map[string]any{"name": name},
+		"metadata":   map[string]any{"name": name, "uid": "uid-" + name},
 		"spec":       map[string]any{"serverEndpoint": "http://talam-server:8443", "clusterName": name},
 	}}
 }
@@ -142,5 +142,42 @@ func TestAgentDeploymentNeverRunsTwoAgents(t *testing.T) {
 	// rolling update briefly runs) would race each other.
 	if dep.Spec.Strategy.Type != appsv1.RecreateDeploymentStrategyType || *dep.Spec.Replicas != 1 {
 		t.Fatalf("agent must run as one replica with the Recreate strategy, got %s x%d", dep.Spec.Strategy.Type, *dep.Spec.Replicas)
+	}
+}
+
+// Deleting a MeshDiagnostics must take its cluster-wide grant with it: every
+// object the operator creates is owned by the MeshDiagnostics, so the
+// garbage collector removes them.
+func TestCreatedObjectsAreOwnedByMeshDiagnostics(t *testing.T) {
+	rec, core := newTestReconciler(t)
+	if err := rec.reconcileOne(context.Background(), newTestMeshDiagnostics("kind-local")); err != nil {
+		t.Fatal(err)
+	}
+	ctx, name, ns := context.Background(), "talam-agent-kind-local", "talam-system"
+	objs := map[string]func() (metav1.Object, error){
+		"ServiceAccount": func() (metav1.Object, error) {
+			return core.CoreV1().ServiceAccounts(ns).Get(ctx, name, metav1.GetOptions{})
+		},
+		"ClusterRole": func() (metav1.Object, error) { return core.RbacV1().ClusterRoles().Get(ctx, name, metav1.GetOptions{}) },
+		"ClusterRoleBinding": func() (metav1.Object, error) {
+			return core.RbacV1().ClusterRoleBindings().Get(ctx, name, metav1.GetOptions{})
+		},
+		"Role": func() (metav1.Object, error) { return core.RbacV1().Roles(ns).Get(ctx, name, metav1.GetOptions{}) },
+		"RoleBinding": func() (metav1.Object, error) {
+			return core.RbacV1().RoleBindings(ns).Get(ctx, name, metav1.GetOptions{})
+		},
+		"Deployment": func() (metav1.Object, error) {
+			return core.AppsV1().Deployments(ns).Get(ctx, name, metav1.GetOptions{})
+		},
+	}
+	for kind, get := range objs {
+		o, err := get()
+		if err != nil {
+			t.Fatalf("%s: %v", kind, err)
+		}
+		refs := o.GetOwnerReferences()
+		if len(refs) != 1 || refs[0].Kind != "MeshDiagnostics" || refs[0].Name != "kind-local" || refs[0].UID != "uid-kind-local" {
+			t.Errorf("%s owner references = %+v", kind, refs)
+		}
 	}
 }

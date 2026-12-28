@@ -2,3 +2,4 @@
 /bin-host/
 *.local
 talam-server-store.json*
+/dist/

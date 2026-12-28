@@ -2,7 +2,7 @@
 
 talam is in active development. Here's what's planned.
 
-## v0.1 (Released 2026-09-17)
+## v0.1 (v0.1.0, released 2026-12-28)
 
 **Core functionality for Istio mesh diagnostics.**
 
@@ -13,14 +13,17 @@ talam is in active development. Here's what's planned.
 - ✅ Human-in-the-loop approval workflow
 - ✅ talam-agent never applies remediation — proposals are exposed via `MeshResolution` for an external system (GitOps controller, config pipeline, `kubectl`) to subscribe to and act on ([ADR-0007](decisions/0007-agent-never-applies-remediation.md))
 - ✅ MCP-backed evidence enrichment
-- ✅ Full audit trail (all state in CRDs)
+- ✅ Audit trail: the investigation trace, decisions and outcomes in talam-server's store (a JSON file on a PersistentVolumeClaim in v0.1); `MeshIncident`/`MeshResolution` mirror state into each cluster
 - ✅ Kubernetes-native configuration (MeshDiagnostics, MCPServer, ModelBinding)
+- ✅ Policies and compliance reports, and the console with the investigation trace (listed under v0.2 below, shipped early in v0.1.0)
+- ✅ Published multi-arch images, an install bundle, CI, and an Apache-2.0 license
 
 **Known limitations:**
 - Istio only (other meshes supported in v0.2+)
 - Manual approval required, and closing the loop needs an external system subscribed to `MeshResolution` in-cluster — no such system, no automatic apply, only the `kubectl` escape hatch
 - Single cluster per agent (federation in v0.2)
-- Agent↔server transport is plain HTTP with no authentication — [ADR-0010](decisions/0010-telltale-agent-server-protocol.md) replaces it with an authenticated gRPC stream (Telltale), not yet implemented
+- Agent↔server transport and the console are plain HTTP with no authentication — [ADR-0010](decisions/0010-telltale-agent-server-protocol.md) replaces it with an authenticated gRPC stream (Telltale), not yet implemented. Run talam on a trusted network.
+- talam-server is a single replica with a JSON file store on one PersistentVolumeClaim; no backup or retention until the Postgres store
 
 ---
 
