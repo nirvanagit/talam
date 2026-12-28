@@ -105,6 +105,12 @@ type Service struct {
 type ServicePort struct {
 	Port       int32  `json:"port"`
 	TargetPort string `json:"targetPort"`
+	// Name and AppProtocol are what Istio derives the port's protocol from
+	// (appProtocol first, then the name's prefix, e.g. "tcp-db" or "http").
+	Name        string `json:"name,omitempty"`
+	AppProtocol string `json:"appProtocol,omitempty"`
+	// Protocol is the L4 protocol, "" meaning TCP (the Kubernetes default).
+	Protocol string `json:"protocol,omitempty"`
 }
 
 // Pod is a minimal view of a Pod.
@@ -124,6 +130,18 @@ type Pod struct {
 	InjectAnnotation string `json:"injectAnnotation,omitempty"`
 	// HostNetwork pods are never injected.
 	HostNetwork bool `json:"hostNetwork,omitempty"`
+	// NamedPorts maps the pod's named container ports to their numbers, to
+	// resolve a Service targetPort given by name, as Kubernetes does per pod.
+	NamedPorts map[string]int32 `json:"namedPorts,omitempty"`
+	// CreatedAt is metadata.creationTimestamp and StartedAt status.startTime
+	// (RFC 3339, "" when unknown).
+	CreatedAt string `json:"createdAt,omitempty"`
+	StartedAt string `json:"startedAt,omitempty"`
+	// ReadyChangedAt is the Ready condition's lastTransitionTime: with Ready
+	// false, how long the pod has been continuously not ready.
+	ReadyChangedAt string `json:"readyChangedAt,omitempty"`
+	// Terminating is true once the pod has a deletionTimestamp.
+	Terminating bool `json:"terminating,omitempty"`
 }
 
 // MeshSnapshot is a point-in-time view of collected mesh state, built once per

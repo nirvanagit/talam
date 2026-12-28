@@ -1,0 +1,48 @@
+# Scenario: inventory serves HTTP on 80 and a legacy sync protocol on 9000
+# (Service port named tcp-, so Istio proxies it as plain TCP). Someone denies
+# /admin* with a path-only DENY rule. A TCP filter chain can't match paths,
+# so istiod drops them and the rule denies every TCP connection.
+# Real symptom: http /get 200, /admin 403 as intended, but every connection
+# to port 9000 is closed at once (curl "(52) Empty reply from server", or
+# "(56) Connection reset by peer"). `kubectl apply` printed a warning; nothing since.
+# Expect: istio.authz.http-rule-on-tcp (Critical) on
+# AuthorizationPolicy inventory/deny-admin.
+# Fix: limit the operation to the HTTP port (ports: ["80"]).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: inventory
+  labels: { istio-injection: enabled }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: inventory, namespace: inventory }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: inventory } }
+  template:
+    metadata: { labels: { app: inventory } }
+    spec:
+      containers:
+        - name: inventory
+          image: docker.io/kong/httpbin:0.1.0
+          command: ["gunicorn", "-b", "0.0.0.0:80", "-b", "0.0.0.0:9000", "httpbin:app", "-k", "gevent"]
+          ports: [{ containerPort: 80 }, { containerPort: 9000 }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: inventory, namespace: inventory }
+spec:
+  selector: { app: inventory }
+  ports:
+    - { name: http, port: 8000, targetPort: 80 }
+    - { name: tcp-sync, port: 9000, targetPort: 9000 }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: deny-admin, namespace: inventory }
+spec:
+  selector: { matchLabels: { app: inventory } }
+  action: DENY
+  rules:
+    - to: [{ operation: { paths: ["/admin*"] } }]

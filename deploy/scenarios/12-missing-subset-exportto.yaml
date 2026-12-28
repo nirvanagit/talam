@@ -1,0 +1,49 @@
+# Scenario: the reviews team defines subset v1 in their DestinationRule but
+# keeps it private (exportTo: ["."]). A VirtualService in shop routes to
+# subset v1, so shop's sidecars never see a rule for reviews at all.
+# Real symptom: shop -> reviews fails with 503 (Envoy flag NC,
+# cluster_not_found), though the rule defining v1 exists.
+# Expect: istio.virtualservice.missing-subset on VirtualService shop/reviews.
+# Fix: export the rule to shop (exportTo: [".", "shop"]).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: reviews
+  labels: { istio-injection: enabled }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: reviews-v1, namespace: reviews }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: reviews, version: v1 } }
+  template:
+    metadata: { labels: { app: reviews, version: v1 } }
+    spec:
+      containers:
+        - { name: reviews, image: docker.io/kong/httpbin:0.1.0, ports: [{ containerPort: 80 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: reviews, namespace: reviews }
+spec:
+  selector: { app: reviews }
+  ports: [{ name: http, port: 8000, targetPort: 80 }]
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: { name: reviews, namespace: reviews }
+spec:
+  host: reviews
+  exportTo: ["."]
+  subsets:
+    - { name: v1, labels: { version: v1 } }
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: { name: reviews, namespace: shop }
+spec:
+  hosts: [reviews.reviews.svc.cluster.local]
+  http:
+    - route:
+        - destination: { host: reviews.reviews.svc.cluster.local, subset: v1 }
