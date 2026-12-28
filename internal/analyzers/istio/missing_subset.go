@@ -3,6 +3,7 @@ package istio
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/nirvanagit/talam/internal/istiostate"
 	"github.com/nirvanagit/talam/pkg/mesh"
@@ -23,7 +24,10 @@ import (
 // only to the clients it selects. So a subset-less rule in the client
 // namespace that shadows the real one is caught, and so is one that only
 // some clients get. With no sidecar clients in the namespace, it evaluates
-// a client that no workloadSelector selects.
+// a client that no workloadSelector selects. For a VirtualService bound to
+// gateways, the gateway pods its Gateways select are the clients, each in
+// its own namespace (usually the root namespace, where istiod looks at the
+// root's private rules first); sidecars count only when "mesh" is listed.
 // It's the most common cause of Istio 503s after a rollout, typically from
 // adding a subset to a route before (or without) adding it to the rule.
 type MissingSubset struct{}
@@ -45,7 +49,7 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 		if ignored[vs] {
 			continue // Istio doesn't apply it; host-conflict reports that
 		}
-		clients := sidecarClients(&snap.Core, vs.Namespace)
+		clients := vsClients(st, &snap.Core, vs)
 		seen := map[string]bool{}
 		for _, d := range vs.Destinations {
 			if d.Subset == "" || seen[d.Host+"/"+d.Subset] {
@@ -53,12 +57,12 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 			}
 			seen[d.Host+"/"+d.Subset] = true
 			_, svcNS, _ := parseHost(d.Host, vs.Namespace)
-			list := idx.rulesFor(vs.Namespace, svcNS, resolvedHost(d.Host, vs.Namespace))
+			host := resolvedHost(d.Host, vs.Namespace)
 			var affected []string
 			var rules []istiostate.DestinationRule
 			seenRule := map[*consolidatedRule]bool{}
 			for _, c := range clients {
-				rule := ruleFor(list, vs.Namespace, c.labels)
+				rule := ruleFor(idx.rulesFor(c.namespace, svcNS, host), c.namespace, c.labels)
 				if rule != nil && rule.subsets[d.Subset] {
 					continue
 				}
@@ -98,8 +102,41 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 }
 
 type client struct {
-	name   string
-	labels map[string]string
+	name      string
+	namespace string
+	labels    map[string]string
+}
+
+// vsClients returns the proxies that apply a VirtualService's routes: the
+// sidecars in its namespace when it's bound to the mesh (no gateways, or
+// "mesh" listed), and the pods selected by each Gateway it names.
+func vsClients(st *istiostate.State, core *mesh.CoreState, vs *istiostate.VirtualService) []client {
+	var out []client
+	sidecars := len(vs.Gateways) == 0
+	for _, g := range vs.Gateways {
+		if g == "mesh" {
+			sidecars = true
+			continue
+		}
+		ns, name, ok := strings.Cut(g, "/")
+		if !ok {
+			ns, name = vs.Namespace, g
+		}
+		for _, gw := range st.Gateways {
+			if gw.Namespace != ns || gw.Name != name {
+				continue
+			}
+			for _, p := range core.Pods {
+				if p.Phase == "Running" && !p.Terminating && labelsMatch(gw.Selector, p.Labels) {
+					out = append(out, client{name: p.Namespace + "/" + p.Name, namespace: p.Namespace, labels: p.Labels})
+				}
+			}
+		}
+	}
+	if sidecars {
+		out = append(out, sidecarClients(core, vs.Namespace)...)
+	}
+	return out
 }
 
 // sidecarClients returns the running pods with a sidecar in ns, or, when
@@ -108,10 +145,10 @@ type client struct {
 func sidecarClients(core *mesh.CoreState, ns string) []client {
 	var out []client
 	for _, p := range sidecarPods(core, ns) {
-		out = append(out, client{name: p.Namespace + "/" + p.Name, labels: p.Labels})
+		out = append(out, client{name: p.Namespace + "/" + p.Name, namespace: ns, labels: p.Labels})
 	}
 	if len(out) == 0 {
-		out = append(out, client{name: "any sidecar in namespace " + ns})
+		out = append(out, client{name: "any sidecar in namespace " + ns, namespace: ns})
 	}
 	return out
 }

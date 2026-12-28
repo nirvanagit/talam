@@ -20,15 +20,21 @@ import (
 const DefaultReadyGrace = 10 * time.Minute
 
 // NoReadyEndpoints detects a Service, or a DestinationRule subset that a
-// VirtualService routes to, whose pods all exist and are Running but none
-// has been ready for longer than the grace period (crash loops, failing
-// readiness probes, a dependency that's down). Envoy has no healthy
-// endpoint for the cluster, so clients get 503 "no healthy upstream" with
-// the UH response flag, while the routing config itself is fine.
+// VirtualService routes to, whose pods all exist but none has been ready
+// for longer than the grace period: failing readiness probes, crash loops
+// whose probe never passes, a dependency that's down, or pods stuck Pending
+// (unschedulable, image pull failures). Envoy has no healthy endpoint for
+// the cluster, so clients get 503 "no healthy upstream" with the UH
+// response flag, while the routing config itself is fine.
 //
-// It's quiet while any matching pod is Pending or was ready within the
-// grace period, so rollouts and first deploys don't open incidents;
-// terminating pods are ignored. Subsets are reported only when the
+// A Running pod counts from its Ready condition's last transition, a
+// Pending pod from its creation. It's quiet while any matching pod is
+// ready, or became not ready (or was created) within the grace period, so
+// rollouts and first deploys don't open incidents, while a rollout that is
+// still stuck after Kubernetes' own deadline is reported as the outage it
+// is. Terminating pods are ignored. A crash loop whose probe passes between
+// crashes resets the Ready transition every cycle and isn't reported:
+// telling it from a recovered pod needs restart history across scans. Subsets are reported only when the
 // Service as a whole still has ready pods (otherwise the Service finding
 // covers them), only when some VirtualService routes to them, and once per
 // subset even when several rules define it. Services
@@ -146,16 +152,16 @@ func podsFor(core *mesh.CoreState, ns string, selector map[string]string) []mesh
 	return out
 }
 
-// notReadyThroughout reports whether there is at least one pod, all of them
-// Running, none ready, and each not ready since before cutoff; since is the
-// most recent of those times. Any Pending pod, or a pod whose timing isn't
-// known, means a change may be in progress, so it reports false.
+// notReadyThroughout reports whether there is at least one pod, none ready,
+// and each not ready since before cutoff; since is the most recent of those
+// times. A pod whose timing isn't known means talam can't tell, so it
+// reports false.
 func notReadyThroughout(pods []mesh.Pod, cutoff time.Time) (since time.Time, ok bool) {
 	if len(pods) == 0 {
 		return time.Time{}, false
 	}
 	for _, p := range pods {
-		if p.Phase != "Running" || p.Ready {
+		if p.Ready {
 			return time.Time{}, false
 		}
 		t, known := notReadySince(p)
@@ -169,11 +175,15 @@ func notReadyThroughout(pods []mesh.Pod, cutoff time.Time) (since time.Time, ok 
 	return since, true
 }
 
-// notReadySince is when the pod last became not ready: the Ready
-// condition's last transition, else when it started, else when it was
-// created.
+// notReadySince is when the pod last became not ready. For a Running pod:
+// the Ready condition's last transition, else when it started, else when
+// it was created. A Pending pod has never run, so: when it was created.
 func notReadySince(p mesh.Pod) (time.Time, bool) {
-	for _, s := range []string{p.ReadyChangedAt, p.StartedAt, p.CreatedAt} {
+	order := []string{p.ReadyChangedAt, p.StartedAt, p.CreatedAt}
+	if p.Phase == "Pending" {
+		order = []string{p.CreatedAt, p.StartedAt}
+	}
+	for _, s := range order {
 		if t, err := time.Parse(time.RFC3339, s); err == nil {
 			return t, true
 		}

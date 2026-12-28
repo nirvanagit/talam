@@ -158,9 +158,10 @@ type AuthzRule struct {
 	// On a TCP filter chain istiod drops them from a DENY or AUDIT rule
 	// and skips an ALLOW rule that has any.
 	HTTPOnly []string `json:"httpOnly,omitempty"`
-	// FromTCP has one entry per from[]: whether that source sets any
-	// attribute that applies to TCP (namespaces, principals, ipBlocks...).
-	FromTCP []bool `json:"fromTcp,omitempty"`
+	// FromTCP has one entry per from[]: the attributes of that source that
+	// apply to TCP (e.g. "from.source.notNamespaces"); empty when it sets
+	// none, i.e. on TCP it matches every peer.
+	FromTCP [][]string `json:"fromTcp,omitempty"`
 	// To has one entry per to[]: its operation's ports and notPorts, the
 	// only operation fields that apply to TCP.
 	To []PortCondition `json:"to,omitempty"`

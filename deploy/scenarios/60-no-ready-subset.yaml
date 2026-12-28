@@ -30,6 +30,9 @@ kind: Deployment
 metadata: { name: catalog-v2, namespace: catalog }
 spec:
   replicas: 1
+  # Recreate, so re-applying this over a fixed lab replaces the ready pod
+  # instead of leaving a stuck rolling update that still serves.
+  strategy: { type: Recreate }
   selector: { matchLabels: { app: catalog, version: v2 } }
   template:
     metadata: { labels: { app: catalog, version: v2 } }

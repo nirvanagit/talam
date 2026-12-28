@@ -322,7 +322,7 @@ func TestSnapshotCollectsRound2Inputs(t *testing.T) {
 	r := st.AuthorizationPolicies[0].Rules[0]
 	want := istiostate.AuthzRule{
 		HTTPOnly: []string{"from.source.requestPrincipals", "to.operation.methods", "to.operation.paths", "when request.headers[x-user]", "when request.auth.claims[iss]"},
-		FromTCP:  []bool{false, true},
+		FromTCP:  [][]string{{}, {"from.source.namespaces"}},
 		To:       []istiostate.PortCondition{{}, {Ports: []string{"8080"}, NotPorts: []string{"9090"}}},
 		WhenTCP:  []string{"source.ip"},
 		WhenPort: istiostate.PortCondition{Ports: []string{"8080"}},

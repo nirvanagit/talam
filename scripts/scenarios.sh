@@ -6,10 +6,10 @@ set -euo pipefail
 KUBECTL="kubectl --context kind-${KIND_CLUSTER:-talam-demo}"
 cd "$(dirname "$0")/../deploy/scenarios"
 
-$KUBECTL apply -f 00-healthy.yaml -f 10-missing-subset.yaml -f 12-missing-subset-exportto.yaml -f 13-missing-subset-selector.yaml -f 15-host-conflict.yaml \
+$KUBECTL apply -f 00-healthy.yaml -f 10-missing-subset.yaml -f 12-missing-subset-exportto.yaml -f 13-missing-subset-selector.yaml -f 14-missing-subset-gateway.yaml -f 15-host-conflict.yaml \
   -f 20-mtls-mismatch.yaml -f 22-mtls-wildcard-trap.yaml -f 25-mtls-target-port.yaml -f 30-deny-all-shadow.yaml \
   -f 40-injection-skew.yaml -f 50-authz-http-deny-on-tcp.yaml -f 51-authz-http-allow-on-tcp.yaml -f 60-no-ready-subset.yaml
-for ns in shop payments billing ledger legacy reviews ratings fulfil inventory warehouse; do
+for ns in shop payments billing ledger legacy reviews ratings profiles fulfil inventory warehouse; do
   $KUBECTL -n "$ns" wait --for=condition=Available --timeout=180s deploy --all
 done
 # catalog-v2 never becomes ready: that's the scenario.
@@ -28,6 +28,7 @@ echo "  conflict api with x-chaos (ignored 418)  -> $(client -H 'x-chaos: true' 
 echo "  mtls     payments (DISABLE vs STRICT)   -> $(client http://payments.payments:8000/get)"
 echo "  export   reviews (rule private to reviews) -> $(client http://reviews.reviews:8000/get)"
 echo "  selector ratings (shop rule for app=report only) -> $(client http://ratings.ratings:8000/get)"
+echo "  gateway  profiles via ingress (rule private to profiles) -> $(client -H 'Host: profiles.example.com' http://istio-ingressgateway.istio-system/get)"
 echo "  wildcard fulfil (specific wildcard wins)  -> $(client http://fulfil.fulfil:8000/get)"
 echo "  port     billing (DISABLE, pod port PERMISSIVE) -> $(client http://billing.billing/get)"
 echo "  port     billing-named (named targetPort)   -> $(client http://billing-named.billing/get)"

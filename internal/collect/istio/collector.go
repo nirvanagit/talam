@@ -452,9 +452,11 @@ func authzRule(rm map[string]any) istiostate.AuthzRule {
 				httpOnly("from.source." + k)
 			}
 		}
-		tcp := false
+		tcp := []string{}
 		for _, k := range tcpSource {
-			tcp = tcp || !isEmptyList(src[k])
+			if !isEmptyList(src[k]) {
+				tcp = append(tcp, "from.source."+k)
+			}
 		}
 		r.FromTCP = append(r.FromTCP, tcp)
 	}

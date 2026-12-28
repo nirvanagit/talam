@@ -39,7 +39,7 @@ func TestHTTPRuleOnTCP(t *testing.T) {
 	}{
 		{"DENY on paths only", []istiostate.AuthorizationPolicy{deny(paths())}, nil, 1},
 		{"DENY on a header only", []istiostate.AuthorizationPolicy{deny(istiostate.AuthzRule{HTTPOnly: []string{"when request.headers[x-user]"}})}, nil, 1},
-		{"DENY on requestPrincipals only", []istiostate.AuthorizationPolicy{deny(istiostate.AuthzRule{HTTPOnly: []string{"from.source.requestPrincipals"}, FromTCP: []bool{false}})}, nil, 1},
+		{"DENY on requestPrincipals only", []istiostate.AuthorizationPolicy{deny(istiostate.AuthzRule{HTTPOnly: []string{"from.source.requestPrincipals"}, FromTCP: [][]string{{}}})}, nil, 1},
 		{"DENY limited to the HTTP port", []istiostate.AuthorizationPolicy{deny(with(paths(), func(r *istiostate.AuthzRule) {
 			r.To[0].Ports = []string{"80"}
 		}))}, nil, 0},
@@ -53,18 +53,18 @@ func TestHTTPRuleOnTCP(t *testing.T) {
 			r.To[0].Ports = []string{"80", "9000"}
 		}))}, nil, 1},
 		{"DENY narrowed by a TCP-capable source", []istiostate.AuthorizationPolicy{deny(with(paths(), func(r *istiostate.AuthzRule) {
-			r.FromTCP = []bool{true}
-		}))}, nil, 0},
+			r.FromTCP = [][]string{{"from.source.namespaces"}}
+		}))}, nil, 1},
 		{"DENY narrowed by a TCP-capable when", []istiostate.AuthorizationPolicy{deny(with(paths(), func(r *istiostate.AuthzRule) {
 			r.WhenTCP = []string{"source.namespace"}
-		}))}, nil, 0},
+		}))}, nil, 1},
 		{"DENY where one of two sources is HTTP-only", []istiostate.AuthorizationPolicy{deny(with(paths(), func(r *istiostate.AuthzRule) {
-			r.FromTCP = []bool{true, false}
+			r.FromTCP = [][]string{{"from.source.namespaces"}, {}}
 		}))}, nil, 1},
 		{"DENY where one to[] entry is port-limited and the other isn't", []istiostate.AuthorizationPolicy{deny(with(paths(), func(r *istiostate.AuthzRule) {
 			r.To = []istiostate.PortCondition{{Ports: []string{"80"}}, {}}
 		}))}, nil, 1},
-		{"DENY without HTTP-only attributes", []istiostate.AuthorizationPolicy{deny(istiostate.AuthzRule{FromTCP: []bool{true}})}, nil, 0},
+		{"DENY without HTTP-only attributes", []istiostate.AuthorizationPolicy{deny(istiostate.AuthzRule{FromTCP: [][]string{{"from.source.namespaces"}}})}, nil, 0},
 		{"dry-run DENY", []istiostate.AuthorizationPolicy{func() istiostate.AuthorizationPolicy { p := deny(paths()); p.DryRun = true; return p }()}, nil, 0},
 		{"AUDIT", []istiostate.AuthorizationPolicy{func() istiostate.AuthorizationPolicy { p := deny(paths()); p.Action = "AUDIT"; return p }()}, nil, 0},
 		{"DENY in another namespace", []istiostate.AuthorizationPolicy{func() istiostate.AuthorizationPolicy { p := deny(paths()); p.Namespace = "other"; return p }()}, nil, 0},
@@ -99,9 +99,9 @@ func TestHTTPRuleOnTCP(t *testing.T) {
 		}, 0},
 
 		{"ALLOW with methods only", []istiostate.AuthorizationPolicy{{Namespace: "demo", Name: "allow-get", Action: "ALLOW", RuleCount: 1,
-			Rules: []istiostate.AuthzRule{{HTTPOnly: []string{"to.operation.methods"}, FromTCP: []bool{true}, To: []istiostate.PortCondition{{}}}}}}, nil, 1},
+			Rules: []istiostate.AuthzRule{{HTTPOnly: []string{"to.operation.methods"}, FromTCP: [][]string{{"from.source.namespaces"}}, To: []istiostate.PortCondition{{}}}}}}, nil, 1},
 		{"ALLOW with methods, plus a TCP rule", []istiostate.AuthorizationPolicy{{Namespace: "demo", Name: "allow-get", Action: "ALLOW", RuleCount: 2,
-			Rules: []istiostate.AuthzRule{{HTTPOnly: []string{"to.operation.methods"}, To: []istiostate.PortCondition{{}}}, {FromTCP: []bool{true}}}}}, nil, 0},
+			Rules: []istiostate.AuthzRule{{HTTPOnly: []string{"to.operation.methods"}, To: []istiostate.PortCondition{{}}}, {FromTCP: [][]string{{"from.source.namespaces"}}}}}}, nil, 0},
 		{"ALLOW with methods, plus another policy's TCP rule", []istiostate.AuthorizationPolicy{
 			{Namespace: "demo", Name: "allow-get", RuleCount: 1, Rules: []istiostate.AuthzRule{{HTTPOnly: []string{"to.operation.methods"}}}},
 			{Namespace: "demo", Name: "allow-tcp", RuleCount: 1, Rules: []istiostate.AuthzRule{{To: []istiostate.PortCondition{{Ports: []string{"9000"}}}}}},
@@ -239,8 +239,28 @@ func TestNoReadyEndpoints(t *testing.T) {
 		{"a new pod is Pending next to the stuck one", func(s *mesh.MeshSnapshot) {
 			notReady(&s.Core.Pods[1], time.Hour)
 			p := s.Core.Pods[1]
-			p.Name, p.Phase, p.ReadyChangedAt = "api-v2-b", "Pending", ""
+			p.Name, p.Phase, p.ReadyChangedAt, p.StartedAt, p.CreatedAt = "api-v2-b", "Pending", "", "", ago(time.Minute)
 			s.Core.Pods = append(s.Core.Pods, p)
+		}, ""},
+		{"a pod Pending for 3h next to one not ready for 3h", func(s *mesh.MeshSnapshot) {
+			notReady(&s.Core.Pods[1], 3*time.Hour)
+			p := s.Core.Pods[1]
+			p.Name, p.Phase, p.ReadyChangedAt, p.StartedAt, p.CreatedAt = "api-v2-b", "Pending", "", "", ago(3*time.Hour)
+			s.Core.Pods = append(s.Core.Pods, p)
+		}, "DestinationRule"},
+		{"the subset's only pod Pending for 3h", func(s *mesh.MeshSnapshot) {
+			p := &s.Core.Pods[1]
+			p.Ready, p.Phase, p.ReadyChangedAt, p.StartedAt, p.CreatedAt = false, "Pending", "", "", ago(3*time.Hour)
+		}, "DestinationRule"},
+		{"every pod Pending for 3h", func(s *mesh.MeshSnapshot) {
+			for i := range s.Core.Pods {
+				p := &s.Core.Pods[i]
+				p.Ready, p.Phase, p.ReadyChangedAt, p.StartedAt, p.CreatedAt = false, "Pending", "", "", ago(3*time.Hour)
+			}
+		}, "Service"},
+		{"a Pending pod created 5m ago is still starting", func(s *mesh.MeshSnapshot) {
+			p := &s.Core.Pods[1]
+			p.Ready, p.Phase, p.ReadyChangedAt, p.StartedAt, p.CreatedAt = false, "Pending", "", "", ago(5*time.Minute)
 		}, ""},
 		{"a stuck rollout next to a ready old pod", func(s *mesh.MeshSnapshot) {
 			p := s.Core.Pods[1]
@@ -516,5 +536,53 @@ func TestMTLSMismatchWildcardNamespaceScope(t *testing.T) {
 	st.DestinationRules[0].ExportTo = []string{"demo"}
 	if got := run(t, MTLSMismatch{}, s); len(got) != 0 {
 		t.Fatalf("exported only to demo, so team's own clients don't use it: %+v", got)
+	}
+}
+
+// A DENY rule that keeps a TCP condition once its HTTP values are dropped
+// still refuses every TCP connection matching it: Warning, with what's left.
+func TestHTTPRuleOnTCPSourceScopedDeny(t *testing.T) {
+	s := tcpMesh()
+	r := paths()
+	r.FromTCP = [][]string{{"from.source.notNamespaces"}}
+	stateOf(s).AuthorizationPolicies = []istiostate.AuthorizationPolicy{{Namespace: "demo", Name: "deny-admin-outside", Action: "DENY", RuleCount: 1, Rules: []istiostate.AuthzRule{r}}}
+	got := run(t, HTTPRuleOnTCP{}, s)
+	if len(got) != 1 || got[0].Severity != mesh.SeverityWarning {
+		t.Fatalf("want one Warning: %+v", got)
+	}
+	if left := got[0].RawEvidence["remainingConditions"].([]string); len(left) != 1 || left[0] != "from.source.notNamespaces" {
+		t.Errorf("remainingConditions = %v", left)
+	}
+	// A second, unconstrained rule makes it total.
+	stateOf(s).AuthorizationPolicies[0].Rules = append(stateOf(s).AuthorizationPolicies[0].Rules, paths())
+	if got := run(t, HTTPRuleOnTCP{}, s); len(got) != 1 || got[0].Severity != mesh.SeverityCritical {
+		t.Fatalf("want Critical once some rule denies everything: %+v", got)
+	}
+}
+
+// A gateway-bound VirtualService is applied by the gateway pods, in their
+// own namespace, not by sidecars in the VirtualService's namespace.
+func TestMissingSubsetGatewayClients(t *testing.T) {
+	s := meshed() // demo/web selects the ingress pod in istio-system
+	st := stateOf(s)
+	st.DestinationRules[0].ExportTo = []string{"."} // demo's sidecars see it, the gateway doesn't
+	st.VirtualServices = []istiostate.VirtualService{{Namespace: "demo", Name: "ingress", Hosts: []string{"httpbin.example.com"}, Gateways: []string{"web"},
+		Destinations: []istiostate.Destination{{Host: "httpbin", Subset: "v1"}}}}
+	got := run(t, MissingSubset{}, s)
+	if len(got) != 1 || got[0].RawEvidence["affectedClients"].([]string)[0] != "istio-system/ingress" {
+		t.Fatalf("the gateway gets no rule for httpbin: %+v", got)
+	}
+	// With "mesh" too, demo's sidecar is evaluated but is fine.
+	st.VirtualServices[0].Gateways = []string{"demo/web", "mesh"}
+	if got := run(t, MissingSubset{}, s); len(got) != 1 || got[0].RawEvidence["affectedClientCount"] != 1 {
+		t.Fatalf("only the gateway is affected: %+v", got)
+	}
+	// Exported rule: fine for the gateway. A selector rule in demo that
+	// would break demo's sidecars doesn't matter to a gateway-only route.
+	st.DestinationRules[0].ExportTo = nil
+	st.DestinationRules = append(st.DestinationRules, istiostate.DestinationRule{Namespace: "demo", Name: "pool", Host: "httpbin", WorkloadSelector: map[string]string{"app": "batch"}})
+	st.VirtualServices[0].Gateways = []string{"web"}
+	if got := run(t, MissingSubset{}, s); len(got) != 0 {
+		t.Fatalf("gateway-only route, exported rule: %+v", got)
 	}
 }

@@ -1,0 +1,61 @@
+# Scenario: profiles is exposed through the ingress gateway with a route to
+# subset v1, and its DestinationRule is private (exportTo: ["."]). profiles'
+# own sidecars see the rule; the ingress gateway, which runs in istio-system
+# and is the proxy that applies this route, doesn't.
+# Real symptom: requests through the ingress gateway for
+# profiles.example.com fail with 503 (gateway log: NC, cluster_not_found).
+# Expect: istio.virtualservice.missing-subset on VirtualService
+# profiles/profiles, with the gateway pod as the affected client.
+# Fix: export the rule to the gateway's namespace (exportTo: [".", istio-system]).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: profiles
+  labels: { istio-injection: enabled }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: profiles-v1, namespace: profiles }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: profiles, version: v1 } }
+  template:
+    metadata: { labels: { app: profiles, version: v1 } }
+    spec:
+      containers:
+        - { name: profiles, image: docker.io/kong/httpbin:0.1.0, ports: [{ containerPort: 80 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: profiles, namespace: profiles }
+spec:
+  selector: { app: profiles }
+  ports: [{ name: http, port: 8000, targetPort: 80 }]
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata: { name: profiles, namespace: profiles }
+spec:
+  host: profiles
+  exportTo: ["."]
+  subsets:
+    - { name: v1, labels: { version: v1 } }
+---
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata: { name: profiles, namespace: profiles }
+spec:
+  selector: { istio: ingressgateway }
+  servers:
+    - port: { number: 80, name: http, protocol: HTTP }
+      hosts: [profiles.example.com]
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: { name: profiles, namespace: profiles }
+spec:
+  hosts: [profiles.example.com]
+  gateways: [profiles]
+  http:
+    - route:
+        - destination: { host: profiles, subset: v1 }

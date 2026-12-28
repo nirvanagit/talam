@@ -22,20 +22,31 @@ import (
 //     still applies (no TCP-capable source or when condition, and no port
 //     restriction that leaves the port out), the rule matches every
 //     connection: every TCP connection to that port is refused, though the
-//     rule meant to deny only some HTTP requests. Istio's validation warns
+//     rule meant to deny only some HTTP requests. Critical. When a source
+//     or when condition survives (e.g. notNamespaces: [own namespace],
+//     "deny /admin from outside"), every TCP connection matching it is
+//     refused, which usually means every real client: Warning, with the
+//     surviving conditions in the evidence. Istio's validation warns
 //     ("will deny all traffic to TCP ports under its scope"), but only at
-//     apply time. Critical.
+//     apply time.
 //   - ALLOW: a rule with any HTTP-only attribute is skipped. When no other
 //     ALLOW rule for the workload can match TCP on that port, every TCP
 //     connection to it is refused. That is how an allow-list behaves, so
 //     it may be intended. Warning.
 //
-// Clients see the connection reset right after it opens (curl: "Recv
-// failure: Connection reset by peer"), and the server sidecar's access log
-// shows the RBAC denial. HTTP ports keep working, which makes it look like
-// an application problem. Ports Istio sniffs (unnamed) aren't reported: HTTP
-// traffic on them gets the HTTP chain. Dry-run, AUDIT and CUSTOM policies,
-// gateways and policies attached with targetRef are skipped.
+// Clients see the connection closed right after it opens: curl reports
+// "(52) Empty reply from server" or "(56) Recv failure: Connection reset by
+// peer" depending on timing and protocol, and the server sidecar's access
+// log shows rbac_access_denied_matched_policy on the TCP connection. HTTP
+// ports keep working, which makes it look like an application problem.
+//
+// Ports Istio sniffs (unnamed or unrecognized names, and pod ports no
+// Service declares) aren't reported, although non-HTTP traffic on them
+// takes the TCP chain and is refused the same way: talam can't tell which
+// protocol a sniffed port carries, and most carry HTTP, which the rule
+// handles as intended. Naming the port (tcp-, postgres as tcp-postgres...)
+// makes it visible here. Dry-run, AUDIT and CUSTOM policies, gateways and
+// policies attached with targetRef are skipped.
 type HTTPRuleOnTCP struct{}
 
 func (HTTPRuleOnTCP) ID() string                { return "istio.authz.http-rule-on-tcp" }
@@ -55,6 +66,8 @@ func (a HTTPRuleOnTCP) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 		}
 		rules := map[int]bool{}
 		attrs := map[string]bool{}
+		remaining := map[string]bool{}
+		total := false
 		ports := map[string]bool{}
 		services := map[string]bool{}
 		var pods []string
@@ -68,11 +81,17 @@ func (a HTTPRuleOnTCP) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 					if len(r.HTTPOnly) == 0 || !permitsPort(r, tp.port) {
 						continue
 					}
-					if deny && (len(r.WhenTCP) > 0 || !anySourceUnconstrained(r)) {
-						continue // something that applies to TCP still narrows the rule
-					}
 					if !deny && tcpAllowed(st, p, tp.port) {
 						continue // another ALLOW rule can still let TCP in
+					}
+					if deny {
+						if left := surviving(r); len(left) > 0 {
+							for _, c := range left {
+								remaining[c] = true
+							}
+						} else {
+							total = true
+						}
 					}
 					hit = true
 					rules[i] = true
@@ -94,6 +113,9 @@ func (a HTTPRuleOnTCP) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 		}
 		sev, effect, fix := mesh.SeverityCritical, "denies every TCP connection to these ports",
 			"limit the rule to the HTTP ports with to.operation.ports, or put the TCP ports' conditions in a rule without HTTP-only attributes"
+		if deny && !total {
+			sev, effect = mesh.SeverityWarning, "denies every TCP connection to these ports that matches the rule's remaining conditions (remainingConditions)"
+		}
 		if !deny {
 			sev, effect, fix = mesh.SeverityWarning, "allows no TCP connection to these ports (no ALLOW rule without HTTP-only attributes matches them)",
 				"if TCP clients should get in, add an ALLOW rule without HTTP-only attributes for them (e.g. from.source.namespaces with to.operation.ports)"
@@ -117,7 +139,8 @@ func (a HTTPRuleOnTCP) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 				"action": strings.ToUpper(orDefault(ap.Action, "ALLOW")), "effect": effect,
 				"rules": ruleIdx, "httpOnlyAttributes": sortedKeys(attrs),
 				"tcpPorts": sortedKeys(ports), "affectedPods": capped(pods), "affectedPodCount": len(pods),
-				"fix": fix, "resourceVersion": ap.ResourceVersion,
+				"remainingConditions": sortedKeys(remaining),
+				"fix":                 fix, "resourceVersion": ap.ResourceVersion,
 			},
 			DetectedAt: snap.CollectedAt,
 			Cluster:    snap.Cluster,
@@ -186,18 +209,26 @@ func permitsPort(r istiostate.AuthzRule, port string) bool {
 	return false
 }
 
-// anySourceUnconstrained: with HTTP-only values dropped, some from[] entry
-// (or the absence of from) matches every peer.
-func anySourceUnconstrained(r istiostate.AuthzRule) bool {
-	if len(r.FromTCP) == 0 {
-		return true
+// surviving returns the conditions a DENY rule still has on a TCP chain
+// once its HTTP-only values are dropped, other than ports: the when keys
+// that apply to TCP, and the source attributes when every from[] entry
+// keeps some (one entry left with none matches every peer). Empty means
+// the rule matches every connection.
+func surviving(r istiostate.AuthzRule) []string {
+	out := append([]string(nil), r.WhenTCP...)
+	for i := range out {
+		out[i] = "when " + out[i]
 	}
-	for _, tcp := range r.FromTCP {
-		if !tcp {
-			return true
+	unconstrained := len(r.FromTCP) == 0
+	for _, attrs := range r.FromTCP {
+		unconstrained = unconstrained || len(attrs) == 0
+	}
+	if !unconstrained {
+		for _, attrs := range r.FromTCP {
+			out = append(out, attrs...)
 		}
 	}
-	return false
+	return out
 }
 
 // tcpAllowed reports whether some enforced ALLOW rule covering the pod
