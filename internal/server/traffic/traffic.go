@@ -234,11 +234,13 @@ func (st *State) record(kind Kind, p mesh.TrafficPair, count uint64, now time.Ti
 		Targets: []string{target}, Count: count,
 	})
 	for len(st.Events) > maxEvents {
-		most := heaviest(st.Events, Event.reporter)
-		// The oldest with a single target first: whoever makes up callers of
-		// their own workload can't make them call others, but could push out
-		// the event about their own calls.
-		i := slices.IndexFunc(st.Events, func(e Event) bool { return e.reporter() == most && len(e.Targets) == 1 })
+		most := heaviest(st.Events)
+		// The oldest that could be a made-up caller of that workload goes
+		// first: one with a single target, inside the cluster. Otherwise
+		// making up callers would push out what the workload did itself.
+		i := slices.IndexFunc(st.Events, func(e Event) bool {
+			return e.reporter() == most && e.Kind != KindNewOutside && len(e.Targets) == 1
+		})
 		if i < 0 {
 			i = slices.IndexFunc(st.Events, func(e Event) bool { return e.reporter() == most })
 		}
@@ -255,27 +257,40 @@ func (st *State) forget(reported map[mesh.TrafficPair]bool, now time.Time) {
 	st.Edges = slices.DeleteFunc(st.Edges, func(e Edge) bool {
 		return now.Sub(e.LastSeen) > forgetAfter && !reported[e.TrafficPair]
 	})
-	for len(st.Edges) > maxEdges {
-		reporter := func(e Edge) string { return e.Reporter() }
-		from := slices.DeleteFunc(slices.Clone(st.Edges), func(e Edge) bool { return reported[e.TrafficPair] })
-		if len(from) == 0 {
-			from = st.Edges
-		}
-		most := heaviest(from, reporter)
-		var of []Edge
-		for _, e := range from {
-			if reporter(e) == most {
-				of = append(of, e)
+	over := len(st.Edges) - maxEdges
+	if over <= 0 {
+		return
+	}
+	st.DroppedAt = now
+	drop := make(map[mesh.TrafficPair]bool, over)
+	for _, listed := range []bool{false, true} {
+		groups := map[string][]Edge{} // by reporter, longest idle first
+		for _, e := range st.Edges {
+			if reported[e.TrafficPair] == listed {
+				groups[e.Reporter()] = append(groups[e.Reporter()], e)
 			}
 		}
-		slices.SortStableFunc(of, func(a, b Edge) int { return a.LastSeen.Compare(b.LastSeen) })
-		drop := map[mesh.TrafficPair]bool{}
-		for _, e := range of[:len(of)/10+1] {
-			drop[e.TrafficPair] = true
+		for _, g := range groups {
+			slices.SortStableFunc(g, func(a, b Edge) int { return a.LastSeen.Compare(b.LastSeen) })
 		}
-		st.Edges = slices.DeleteFunc(st.Edges, func(e Edge) bool { return drop[e.TrafficPair] })
-		st.DroppedAt = now
+		for len(drop) < over && len(groups) > 0 {
+			var most string
+			for r, g := range groups {
+				if len(g) > len(groups[most]) {
+					most = r
+				}
+			}
+			g := groups[most]
+			n := len(g)/10 + 1
+			for _, e := range g[:n] {
+				drop[e.TrafficPair] = true
+			}
+			if groups[most] = g[n:]; len(g) == n {
+				delete(groups, most)
+			}
+		}
 	}
+	st.Edges = slices.DeleteFunc(st.Edges, func(e Edge) bool { return drop[e.TrafficPair] })
 }
 
 // reporter is the workload whose proxy the event came from, or the first of
@@ -287,13 +302,13 @@ func (e Event) reporter() string {
 	return e.Targets[0]
 }
 
-// heaviest returns the reporter with the most items. Dropping from that one
+// heaviest returns the reporter with the most events. Dropping from that one
 // keeps a workload that makes things up from pushing out what others report.
-func heaviest[T any](items []T, reporter func(T) string) string {
+func heaviest(events []Event) string {
 	n := map[string]int{}
 	var most string
-	for _, it := range items {
-		r := reporter(it)
+	for _, e := range events {
+		r := e.reporter()
 		if n[r]++; n[r] > n[most] {
 			most = r
 		}

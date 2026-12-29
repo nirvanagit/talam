@@ -2,9 +2,9 @@ package telltale
 
 import (
 	"cmp"
-	"maps"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 

@@ -229,6 +229,7 @@ func TestNoReportsForAMonthStartsLearningAgain(t *testing.T) {
 // Someone controls the pod "evil" and what its proxy reports.
 func TestAnIntruderCantEraseTheEventAboutItself(t *testing.T) {
 	c := learned(t)
+	c.add(outside("evil", "c2.example"), mesh.TrafficCounts{Requests: 1})
 	c.add(pair("evil", "evil"), mesh.TrafficCounts{Requests: 1})
 	c.report()
 	c.add(pair("evil", "payments"), mesh.TrafficCounts{Requests: 1})
@@ -239,6 +240,9 @@ func TestAnIntruderCantEraseTheEventAboutItself(t *testing.T) {
 	c.report()
 	if !slices.ContainsFunc(c.st.Events, func(e Event) bool { return slices.Contains(e.Targets, "shop/payments") }) {
 		t.Error("the event is gone")
+	}
+	if c.st.Events[0].Kind != KindNewOutside {
+		t.Error("the event about the outside address is gone")
 	}
 }
 
