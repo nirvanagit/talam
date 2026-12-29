@@ -58,7 +58,7 @@ func (r reply) RoundTrip(*http.Request) (*http.Response, error) {
 // Half an explanation can read like a whole one.
 func TestRepliesThatWereCutOffAreNotUsed(t *testing.T) {
 	anthropic := func(stop string) Provider {
-		return &Anthropic{Client: &http.Client{Transport: reply(`{"content":[{"type":"text","text":"half"}],"stop_reason":"` + stop + `"}`)}}
+		return &Anthropic{APIKey: "k", Client: &http.Client{Transport: reply(`{"content":[{"type":"text","text":"half"}],"stop_reason":"` + stop + `"}`)}}
 	}
 	openai := func(finish string) Provider {
 		return &OpenAICompatible{BaseURL: "http://llm", Client: &http.Client{Transport: reply(`{"choices":[{"message":{"content":"half"},"finish_reason":"` + finish + `"}]}`)}}

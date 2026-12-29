@@ -140,6 +140,7 @@ func main() {
 		}
 	}
 
+	store.ResumeLLMRetries(time.Now())
 	gateway := &llm.Gateway{ProviderFunc: resolver.Current, Recorder: store}
 	enricher := &enrich.Enricher{Planner: gateway, Log: log, Recorder: store}
 	orchestrator := &server.Orchestrator{Store: store, Gateway: gateway, Enricher: enricher, Log: log}

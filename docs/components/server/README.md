@@ -53,7 +53,7 @@ If the explain or propose call fails for an open incident, talam-server tries it
 - **Retries run one at a time.** If an incident gets no reply, the others wait for the next round 15 seconds later. During an outage that is one incident per round, so with many incidents the waits are longer.
 - **A provider may bill a call that timed out,** although talam never got the reply.
 - **A changed `ModelBinding` or key starts over at once,** with all attempts. The binding is read every 30 seconds.
-- **A restart** gives each incident talam had given up on one more attempt, a minute after the start, because the restart may have brought a new key. An incident whose first explanation was cut short gets one too.
+- **A restart** gives each incident talam had given up on one more attempt, a minute after the start, because the restart may have brought a new key. An incident whose first explanation was cut short gets one too. If the first read of the `ModelBinding` after the restart fails, the next good one counts as a change, so those incidents get all their attempts.
 - **An attempt repeats the step from the latest scan.** With follow-up calls on, repeating an explanation can include up to 3 of those LLM calls. An attempt counts from its start, even if the server is killed during it.
 - **A resolved incident isn't retried.** If the problem comes back, it starts over.
 

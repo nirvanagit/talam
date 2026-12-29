@@ -6,6 +6,19 @@ All notable changes to talam are documented here. This project follows [semantic
 
 Nothing yet.
 
+## [v0.2.1] — 2026-12-29
+
+A privacy fix. Upgrade if you run talam-server without an LLM key.
+
+### Fixed
+
+- **Without an API key, talam-server no longer calls Anthropic.** v0.1.0 and v0.2.0 sent each new incident's evidence, including resource names and settings, without a key. Anthropic refused the request, but the evidence had left your network.
+- Spaces and newlines around an API key are ignored. A key stored with a trailing newline failed on every call.
+- An incident reported just as talam-server starts is no longer explained twice.
+- **Install guide:** all commands can be pasted into zsh (step 1 hung, and step 2 lost the cluster's name), the connection check no longer runs before its port-forward is ready, and step 3 says that failed explanations are retried.
+
+To upgrade from v0.2.0, apply this release's `talam-crds.yaml`, then its `talam-install.yaml`. The CRDs, the credentials and the stored data don't change.
+
 ## [v0.2.0] — 2026-12-29
 
 **Secure connections, and more to find.** The REST API, the console and agent connections are encrypted and need a token. Incidents live on the server, a second server can stand by, and the server can look at any cluster through its agent. Seven new analyzers cover common production failures, and the console shows which clusters run an Istio version with a published vulnerability.

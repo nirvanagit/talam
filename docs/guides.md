@@ -25,9 +25,13 @@ talam never applies a fix itself ([ADR-0007](decisions/0007-agent-never-applies-
 
 ```bash
 go run ./cmd/talamctl proposals Approved
-go run ./cmd/talamctl claim <proposal-id>     # yours for 15 minutes
-# apply the patch, then:
-go run ./cmd/talamctl outcome <proposal-id> applied "how"    # or: failed "why"
+go run ./cmd/talamctl claim <proposal-id>
+```
+
+The proposal is yours for 15 minutes. Apply the patch, then report `applied "how"` or `failed "why"`:
+
+```bash
+go run ./cmd/talamctl outcome <proposal-id> applied "how"
 ```
 
 To connect a GitOps controller or pipeline, see [Remediation flow](concepts/remediation-flow.md#hand-off-to-the-system-that-applies-the-fix).
@@ -65,10 +69,10 @@ kubectl get talampolicies -n talam-system
 # The REST API needs your token. This keeps it off the command line:
 api() { curl -s --cacert "$TALAM_CA_FILE" -H @<(printf 'Authorization: Bearer %s' "$(cat "$TALAM_TOKEN_FILE")") "https://localhost:8443$1"; }
 
-# Per-cluster results (also in the console's Compliance view):
+# Per-cluster results, as in the Compliance view:
 api /v1/compliance | jq '.[] | {cluster, stale, summaries: .report.summaries}'
 
-# Why is a policy failing?
+# Why a policy is failing:
 api /v1/compliance | jq '.[].report.results[] | select(.status == "NonCompliant") | {policy, target, message}'
 
 # Policies the server rejected as invalid, and why:

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 
@@ -180,5 +181,6 @@ func (r *BindingResolver) secretKey(ctx context.Context, u *unstructured.Unstruc
 	if err != nil {
 		return "", fmt.Errorf("fetching secret %s/%s: %w", u.GetNamespace(), name, err)
 	}
-	return string(sec.Data[key]), nil
+	// A Secret made with --from-file often ends in a newline.
+	return strings.TrimSpace(string(sec.Data[key])), nil
 }
