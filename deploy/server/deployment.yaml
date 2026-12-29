@@ -4,8 +4,12 @@ metadata:
   name: talam-server
   namespace: talam-system
 spec:
-  # One replica writing one JSON file on a ReadWriteOnce volume: Recreate,
-  # so a rollout never has two pods waiting on the same volume.
+  # One replica is active at a time, elected with a Lease (ADR-0010). More
+  # replicas are standbys: they serve nothing and stay not Ready, so with
+  # `replicas: 2` a healthy Deployment shows 1/2. Every replica mounts the
+  # same volume, so a standby on another node needs a ReadWriteMany volume;
+  # with ReadWriteOnce it only starts on the leader's node.
+  # Recreate, so a rollout never has two versions waiting on the volume.
   replicas: 1
   strategy:
     type: Recreate
@@ -26,8 +30,10 @@ spec:
           image: talam-server:local
           imagePullPolicy: IfNotPresent
           ports:
-            - name: http
+            - name: https
               containerPort: 8443
+            - name: health
+              containerPort: 8081
             - name: telltale
               containerPort: 9443
           args:
@@ -35,6 +41,10 @@ spec:
             - "-telltale-addr=:9443"
             - "-telltale-tls-dir=/etc/talam/telltale-tls"
             - "-agent-tokens-dir=/etc/talam/agent-tokens"
+            - "-api-tokens-dir=/etc/talam/api-tokens"
+            - "-health-addr=:8081"
+            - "-leader-elect=true"
+            - "-leader-elect-namespace=talam-system"
             - "-store=/data/talam-server-store.json"
             - "-model-binding-namespace=talam-system"
             - "-model-binding-name=default"
@@ -55,8 +65,15 @@ spec:
             - name: agent-tokens
               mountPath: /etc/talam/agent-tokens
               readOnly: true
+            - name: api-tokens
+              mountPath: /etc/talam/api-tokens
+              readOnly: true
           readinessProbe:
-            httpGet: { path: /healthz, port: 8443 }
+            httpGet: { path: /readyz, port: health }
+            periodSeconds: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: health }
+            periodSeconds: 10
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -76,6 +93,13 @@ spec:
         - name: agent-tokens
           secret:
             secretName: talam-agent-tokens
+            optional: true
+            defaultMode: 0440
+        # One key per REST API principal: its roles, clusters and token
+        # hashes. Without it every REST and console request is refused.
+        - name: api-tokens
+          secret:
+            secretName: talam-api-tokens
             optional: true
             defaultMode: 0440
 ---
@@ -101,10 +125,10 @@ metadata:
 spec:
   selector: { app: talam-server }
   ports:
-    # REST API and console.
-    - name: http
+    # REST API and console: HTTPS, with the same certificate as Telltale.
+    - name: https
       port: 8443
-      targetPort: http
+      targetPort: https
     # Telltale: agents' gRPC over TLS, terminated by talam-server itself. A
     # load balancer in front must pass TLS through (or re-encrypt) and allow
     # HTTP/2 streams that live up to 30 minutes.

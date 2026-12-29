@@ -6,7 +6,7 @@ The server/agent/operator split ([ADR-0001](../decisions/0001-server-agent-opera
 
 ## Agent RBAC
 
-The agent's `ClusterRole` is **read-only** (`get`/`list`/`watch`) on core resources and Istio API groups — full stop. Since [ADR-0007](../decisions/0007-agent-never-applies-remediation.md), the agent never applies remediation itself, so it holds no write verb on any mesh resource, not even a scoped one — never `Secret`, never RBAC objects, and now never `DestinationRule`/`VirtualService`/`Gateway`/`ServiceEntry` either. Its only write access is to talam's own CRDs (`MeshIncident`/`MeshResolution`, both status and spec, namespaced to `talam-system`). A compromised or buggy agent cannot mutate mesh configuration; the worst it can do is misreport findings or drop an outcome relay. Defined alongside the agent's Deployment; see [`../components/agent/README.md`](../components/agent/README.md).
+The agent's `ClusterRole` is **read-only** (`get`/`list`/`watch`) on core resources and Istio API groups — full stop. Since [ADR-0007](../decisions/0007-agent-never-applies-remediation.md), the agent never applies remediation itself, so it holds no write verb on any mesh resource, not even a scoped one — never `Secret`, never RBAC objects, and now never `DestinationRule`/`VirtualService`/`Gateway`/`ServiceEntry` either. Its only write access is the `status` of its own `TalamAgent`, by name. A compromised or buggy agent cannot mutate mesh configuration; the worst it can do is misreport its own cluster's findings. Defined alongside the agent's Deployment; see [`../components/agent/README.md`](../components/agent/README.md).
 
 ## Agent ↔ server transport
 
@@ -20,9 +20,24 @@ Agents report over **Telltale** ([ADR-0010](../decisions/0010-telltale-agent-ser
 
 The CA key never enters the cluster: `talamctl telltale ca` writes it to the admin's machine. The server's certificate Secret and the token-hash Secret are mounted read-only into talam-server. The server's Role reads Secrets by name only (the LLM and MCP credentials), so it can't read the plaintext token of an agent in the same namespace; if you add names to that Role, never add `talam-agent-credentials`. The agent's credentials Secret is mounted read-only into the agent, which runs as a non-root user with a read-only root filesystem and no capabilities.
 
-**The server certificate expires** (365 days by default), and no agent can connect once it has. The server logs the expiry date, warns every hour during the last 30 days, and shows it as `telltaleCertNotAfter` in `GET /v1/stats`. [Renewing it](../install.md#2-create-the-telltale-credentials) with the same CA needs no change on the agents.
+**The server certificate expires** (365 days by default), and nothing can connect once it has. The server logs the expiry date, warns every hour during the last 30 days, and shows it as `telltaleCertNotAfter` in `GET /v1/stats`. [Renewing it](../install.md#2-create-the-credentials) with the same CA needs no change on the agents.
 
-**Not yet authenticated or encrypted:** the REST API and console on port 8443, which `talamctl`, external systems and the agent's incident mirror and outcome relay use. Over that port any client can record an outcome for any cluster's proposal, so "one cluster can't act as another" holds for Telltale only. That is fixed in the next part of ADR-0010 Phase 1. Until then, keep port 8443 on a trusted network, and don't connect remote clusters: their agents would need to reach it.
+## REST API and console
+
+People, `talamctl` and the systems that apply fixes use the REST API on port 8443. It serves HTTPS only, with Telltale's certificate unless `-tls-dir` names another. Every endpoint needs a principal; only the console's static files, which hold no data, are public.
+
+- **Principals.** The `talam-api-tokens` Secret maps a name to its roles, its clusters and up to two token hashes. As for agents, the server never holds a token, rereads the Secret every 10 seconds, and refuses a malformed entry as a whole. If the Secret is missing, nobody has access.
+- **Roles.** `viewer` reads, `approver` decides, `applier` claims and reports outcomes. Give the system that applies fixes `applier` only, so it can't approve its own changes.
+- **Cluster scope.** A principal limited to some clusters gets the same `404` for another cluster's incident as for one that doesn't exist, and counts in `/v1/stats` cover its own clusters only. Policies are fleet-wide and readable by every principal.
+- **Identity comes from the token.** `decidedBy`, `claimedBy` and `appliedBy` are the principal's name. A request that tries to set them is refused.
+- **Console sessions.** Signing in exchanges the token for a random session in an `HttpOnly`, `Secure`, `SameSite=Strict` cookie, for at most 12 hours. The page never stores the token. Sessions live in the server's memory, and each request looks the principal up again, so revoking a token ends its sessions. A principal has at most 20 sessions; signing in again ends its oldest one. State-changing requests from other sites are refused.
+- **What it doesn't do.** No single sign-on, no rate limiting, and no lockout; tokens are 256 bits of randomness, so guessing isn't practical. A token never expires by itself: rotate it.
+
+Port 8081 serves `/healthz`, `/readyz` and `/metrics` over plain HTTP, without authentication, for the kubelet and Prometheus. It returns counts only, never the name of a cluster or resource. The `talam-server` Service doesn't expose it.
+
+## One active server
+
+Replicas elect a leader with a Lease, and only the leader opens the store or listens for connections. Each write goes to a temporary file first. Just before that file replaces the store, the leader checks that it renewed the lease recently enough that no other replica can have taken it. So a paused replica that wakes up stops instead of overwriting its successor's state. What remains is a pause between that check and the rename that follows it immediately; opening the store closes most of that gap too, by deleting the temporary files of earlier leaders. The server's Role allows it to read and update that one Lease by name.
 
 ## Evidence redaction
 
@@ -30,7 +45,7 @@ Collectors strip `Secret` contents and header/payload bodies before evidence eve
 
 ## Approval audit trail
 
-Every [`RemediationProposal`](remediation-flow.md), its approver identity, and the outcome reported back by whatever external system applied it are retained in the server's history store — remediation is always attributable to a person and a system, not just to "talam." Since talam never executes the apply itself ([ADR-0007](../decisions/0007-agent-never-applies-remediation.md)), a second boundary applies here too: talam's audit trail covers everything up to and including approval and the reported outcome, not the mechanics of the apply itself — that's the subscribing system's own audit responsibility.
+Every [`RemediationProposal`](remediation-flow.md), who approved it, who claimed it, and the outcome reported by whatever external system applied it are retained in the server's history store — remediation is always attributable to a person and a system, not just to "talam." Since talam never executes the apply itself ([ADR-0007](../decisions/0007-agent-never-applies-remediation.md)), a second boundary applies here too: talam's audit trail covers everything up to and including approval and the reported outcome, not the mechanics of the apply itself — that's the subscribing system's own audit responsibility.
 
 ## Policies audit, never enforce
 
@@ -40,4 +55,4 @@ A `TalamPolicy` adds no permission anywhere. The agent evaluates policies with t
 
 Resource names from clusters, MCP tool results, LLM output and typed reasons all reach the console, and any of them can be written by someone other than the viewer. The console builds the page with `textContent` only, a test forbids HTML-parsing APIs in its code, and it is served with a Content-Security-Policy that allows no inline script or style, no third-party loads and no framing ([ADR-0012](../decisions/0012-fleet-console-and-investigation-trace.md)). Injected markup is shown as text and could not run even if it reached the page.
 
-The investigation trace stores and serves the prompts and MCP tool results behind each incident, which talam previously sent to the LLM and dropped. That widens what the server holds: anything a registered `MCPServer` tool returns ends up in the store and the console. Until REST authentication arrives with [ADR-0010](../decisions/0010-telltale-agent-server-protocol.md) Phase 1, keep the console on a trusted network; after that, access is scoped per cluster.
+The investigation trace stores and serves the prompts and MCP tool results behind each incident, which talam previously sent to the LLM and dropped. That widens what the server holds: anything a registered `MCPServer` tool returns ends up in the store and the console. Anyone with the `viewer` role for a cluster can read its traces.

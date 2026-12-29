@@ -1,6 +1,6 @@
 // Package operator implements the talam-operator reconciliation loop
-// described in docs/components/operator/README.md. It is deliberately dumb:
-// it reconciles MeshDiagnostics into an agent Deployment/RBAC and watches
+// described in docs/components/operator/README.ta. It is deliberately dumb:
+// it reconciles TalamAgent into an agent Deployment/RBAC and watches
 // agent health. It imports nothing from internal/agent, internal/server, or
 // internal/server/llm — there is no code path here to mesh data or an LLM
 // provider, which is the property ADR-0001 relies on, not just a convention.
@@ -15,6 +15,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -26,11 +27,11 @@ import (
 	"github.com/nirvanagit/talam/internal/version"
 )
 
-var gvrMeshDiagnostics = schema.GroupVersionResource{
-	Group: v1alpha1.GroupName, Version: "v1alpha1", Resource: "meshdiagnostics",
+var gvrTalamAgent = schema.GroupVersionResource{
+	Group: v1alpha1.GroupName, Version: "v1alpha1", Resource: "talamagents",
 }
 
-// Reconciler polls MeshDiagnostics objects and drives cluster state to match
+// Reconciler polls TalamAgent objects and drives cluster state to match
 // them. Poll-based rather than an informer/controller-runtime manager to keep
 // the operator's dependency footprint (and its blast radius) small — see the
 // package doc.
@@ -56,33 +57,29 @@ func (r *Reconciler) Run(ctx context.Context, interval time.Duration) {
 }
 
 func (r *Reconciler) reconcileAll(ctx context.Context) {
-	list, err := r.Dynamic.Resource(gvrMeshDiagnostics).List(ctx, metav1.ListOptions{})
+	list, err := r.Dynamic.Resource(gvrTalamAgent).List(ctx, metav1.ListOptions{})
 	if err != nil {
-		r.Log.Error("listing MeshDiagnostics failed", "err", err)
+		r.Log.Error("listing TalamAgent failed", "err", err)
 		return
 	}
 	for i := range list.Items {
 		if err := r.reconcileOne(ctx, &list.Items[i]); err != nil {
-			r.Log.Error("reconcile failed", "meshdiagnostics", list.Items[i].GetName(), "err", err)
+			r.Log.Error("reconcile failed", "talamagent", list.Items[i].GetName(), "err", err)
 		}
 	}
 }
 
-func (r *Reconciler) reconcileOne(ctx context.Context, md *unstructured.Unstructured) error {
-	name := md.GetName()
-	log := r.Log.With("meshdiagnostics", name)
+func (r *Reconciler) reconcileOne(ctx context.Context, ta *unstructured.Unstructured) error {
+	name := ta.GetName()
+	log := r.Log.With("talamagent", name)
 
-	serverEndpoint, _, _ := unstructured.NestedString(md.Object, "spec", "serverEndpoint")
-	if serverEndpoint == "" {
-		return fmt.Errorf("spec.serverEndpoint is required")
-	}
-	agentImage, _, _ := unstructured.NestedString(md.Object, "spec", "agentImage")
+	agentImage, _, _ := unstructured.NestedString(ta.Object, "spec", "agentImage")
 	if agentImage == "" {
 		// The agent built with this operator: a release operator deploys
 		// the same release's agent.
 		agentImage = version.Image("talam-agent")
 	}
-	clusterName, _, _ := unstructured.NestedString(md.Object, "spec", "clusterName")
+	clusterName, _, _ := unstructured.NestedString(ta.Object, "spec", "clusterName")
 	if clusterName == "" {
 		clusterName = name
 	}
@@ -90,12 +87,12 @@ func (r *Reconciler) reconcileOne(ctx context.Context, md *unstructured.Unstruct
 	// token and the CA that signs the server's certificate. The operator
 	// only references the Secret in the pod spec; it can't read Secrets.
 	var tt telltaleSpec
-	tt.address, _, _ = unstructured.NestedString(md.Object, "spec", "telltale", "address")
-	tt.credentialsSecret, _, _ = unstructured.NestedString(md.Object, "spec", "telltale", "credentialsSecret")
-	tt.serverName, _, _ = unstructured.NestedString(md.Object, "spec", "telltale", "serverName")
+	tt.address, _, _ = unstructured.NestedString(ta.Object, "spec", "telltale", "address")
+	tt.credentialsSecret, _, _ = unstructured.NestedString(ta.Object, "spec", "telltale", "credentialsSecret")
+	tt.serverName, _, _ = unstructured.NestedString(ta.Object, "spec", "telltale", "serverName")
 	if tt.address == "" || tt.credentialsSecret == "" {
 		err := fmt.Errorf("spec.telltale.address and spec.telltale.credentialsSecret are required: agents report over Telltale in releases after v0.1.0 (see docs/install.md#upgrade-from-v010)")
-		if serr := r.setStatusMessage(ctx, md, err.Error()); serr != nil {
+		if serr := r.setStatusMessage(ctx, ta, err.Error()); serr != nil {
 			log.Warn("status update failed", "err", serr)
 		}
 		// Leave any existing agent as it is rather than deploy one that
@@ -103,124 +100,120 @@ func (r *Reconciler) reconcileOne(ctx context.Context, md *unstructured.Unstruct
 		return err
 	}
 
-	owner := ownerRef(md)
+	owner := ownerRef(ta)
 	if err := r.ensureRBAC(ctx, name, owner); err != nil {
 		return fmt.Errorf("rbac: %w", err)
 	}
-	dep, err := r.ensureDeployment(ctx, name, clusterName, serverEndpoint, agentImage, tt, owner)
+	dep, err := r.ensureDeployment(ctx, name, clusterName, agentImage, tt, owner)
 	if err != nil {
 		return fmt.Errorf("deployment: %w", err)
 	}
 
 	healthy := dep.Status.ReadyReplicas > 0 && dep.Status.ReadyReplicas == *dep.Spec.Replicas
-	if err := r.updateStatus(ctx, md, healthy); err != nil {
+	if err := r.updateStatus(ctx, ta, healthy); err != nil {
 		log.Warn("status update failed", "err", err)
 	}
 	return nil
 }
 
-// resourceNames derives object names from the MeshDiagnostics name so
-// multiple MeshDiagnostics objects (unusual, but not forbidden) don't collide.
-func resourceNames(mdName string) (sa, role, binding, deployment string) {
-	base := "talam-agent-" + mdName
+// resourceNames derives object names from the TalamAgent name so
+// multiple TalamAgent objects (unusual, but not forbidden) don't collide.
+func resourceNames(agentName string) (sa, role, binding, deployment string) {
+	base := "talam-agent-" + agentName
 	return base, base, base, base
 }
 
-// ownerRef makes the MeshDiagnostics the owner of everything the operator
-// creates for it. MeshDiagnostics is cluster-scoped, so it can own both the
+// ownerRef makes the TalamAgent the owner of everything the operator
+// creates for it. TalamAgent is cluster-scoped, so it can own both the
 // cluster-scoped ClusterRole/ClusterRoleBinding and the namespaced objects,
 // and deleting it (or its CRD) lets the garbage collector remove them all:
 // no cluster-wide grant outlives the agent it was made for.
-func ownerRef(md *unstructured.Unstructured) []metav1.OwnerReference {
+func ownerRef(ta *unstructured.Unstructured) []metav1.OwnerReference {
 	controller := true
 	return []metav1.OwnerReference{{
-		APIVersion: md.GetAPIVersion(),
-		Kind:       md.GetKind(),
-		Name:       md.GetName(),
-		UID:        md.GetUID(),
+		APIVersion: ta.GetAPIVersion(),
+		Kind:       ta.GetKind(),
+		Name:       ta.GetName(),
+		UID:        ta.GetUID(),
 		Controller: &controller,
 	}}
 }
 
-func (r *Reconciler) ensureRBAC(ctx context.Context, mdName string, owner []metav1.OwnerReference) error {
-	saName, roleName, bindingName, _ := resourceNames(mdName)
+func (r *Reconciler) ensureRBAC(ctx context.Context, agentName string, owner []metav1.OwnerReference) error {
+	saName, roleName, bindingName, _ := resourceNames(agentName)
 	meta := func(name, ns string) metav1.ObjectMeta {
 		return metav1.ObjectMeta{Name: name, Namespace: ns, Labels: map[string]string{managedByLabel: managedByValue}, OwnerReferences: owner}
 	}
 
-	sa := &corev1.ServiceAccount{ObjectMeta: meta(saName, r.Namespace)}
-	if _, err := r.Core.CoreV1().ServiceAccounts(r.Namespace).Create(ctx, sa, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+	if err := r.ensureServiceAccount(ctx, &corev1.ServiceAccount{ObjectMeta: meta(saName, r.Namespace)}); err != nil {
 		return err
 	}
 
 	// Read-only against every mesh resource, full stop (ADR-0007): the agent
 	// never writes to Secret, RBAC objects, or Istio CRDs — remediation is
-	// applied by whatever external system subscribes to MeshResolution, not
-	// by talam. See docs/concepts/security-model.md.
+	// applied by an external system that claims it over the REST API, not by
+	// talam. Its only write is the status of its own TalamAgent, where it
+	// reports the connection. See docs/concepts/security-model.ta.
 	role := &rbacv1.ClusterRole{
 		ObjectMeta: meta(roleName, ""),
 		Rules: []rbacv1.PolicyRule{
 			{APIGroups: []string{""}, Resources: []string{"namespaces", "services", "pods", "endpoints"}, Verbs: []string{"get", "list", "watch"}},
 			{APIGroups: []string{"networking.istio.io"}, Resources: []string{"*"}, Verbs: []string{"get", "list", "watch"}},
 			{APIGroups: []string{"security.istio.io"}, Resources: []string{"*"}, Verbs: []string{"get", "list", "watch"}},
+			{APIGroups: []string{v1alpha1.GroupName}, Resources: []string{"talamagents"}, ResourceNames: []string{agentName}, Verbs: []string{"get"}},
+			{APIGroups: []string{v1alpha1.GroupName}, Resources: []string{"talamagents/status"}, ResourceNames: []string{agentName}, Verbs: []string{"patch"}},
 		},
 	}
 	if err := r.applyClusterRole(ctx, role); err != nil {
 		return err
 	}
 
-	// Create-only, deliberately: this operator never updates an existing
-	// ClusterRoleBinding (see deploy/operator/rbac.yaml, which grants no
-	// "update" verb on clusterrolebindings — only what this code path uses).
 	binding := &rbacv1.ClusterRoleBinding{
 		ObjectMeta: meta(bindingName, ""),
 		RoleRef:    rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: roleName},
 		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: saName, Namespace: r.Namespace}},
 	}
-	if _, err := r.Core.RbacV1().ClusterRoleBindings().Create(ctx, binding, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		return err
-	}
-
-	// MeshIncident/MeshResolution (ADR-0005) are namespaced and only ever
-	// touched by the agent in its own namespace, so — unlike the Istio
-	// access above, which is genuinely cluster-wide — this is a namespaced
-	// Role, not a ClusterRole.
-	crdRole := &rbacv1.Role{
-		ObjectMeta: meta(roleName, r.Namespace),
-		Rules: []rbacv1.PolicyRule{
-			{APIGroups: []string{"talam.dev"}, Resources: []string{"meshincidents", "meshresolutions"}, Verbs: []string{"get", "list", "watch", "create", "update", "patch"}},
-			{APIGroups: []string{"talam.dev"}, Resources: []string{"meshincidents/status", "meshresolutions/status"}, Verbs: []string{"get", "update", "patch"}},
-		},
-	}
-	if err := r.applyRole(ctx, crdRole); err != nil {
-		return err
-	}
-	crdBinding := &rbacv1.RoleBinding{
-		ObjectMeta: meta(bindingName, r.Namespace),
-		RoleRef:    rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "Role", Name: roleName},
-		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: saName, Namespace: r.Namespace}},
-	}
-	if _, err := r.Core.RbacV1().RoleBindings(r.Namespace).Create(ctx, crdBinding, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		return err
-	}
-	return nil
+	return r.ensureClusterRoleBinding(ctx, binding)
 }
 
-func (r *Reconciler) applyRole(ctx context.Context, role *rbacv1.Role) error {
-	existing, err := r.Core.RbacV1().Roles(role.Namespace).Get(ctx, role.Name, metav1.GetOptions{})
+// Objects from a release before the MeshDiagnostics to TalamAgent rename are
+// owned by the MeshDiagnostics. These two take them over: otherwise deleting
+// the old object would garbage-collect a running agent's identity.
+
+func (r *Reconciler) ensureServiceAccount(ctx context.Context, sa *corev1.ServiceAccount) error {
+	client := r.Core.CoreV1().ServiceAccounts(sa.Namespace)
+	existing, err := client.Get(ctx, sa.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		_, err := r.Core.RbacV1().Roles(role.Namespace).Create(ctx, role, metav1.CreateOptions{})
+		_, err = client.Create(ctx, sa, metav1.CreateOptions{})
 		return err
 	}
-	if err != nil {
+	if err != nil || equality.Semantic.DeepEqual(existing.OwnerReferences, sa.OwnerReferences) {
 		return err
 	}
 	if existing.Labels[managedByLabel] != managedByValue {
-		return fmt.Errorf("Role %q in %q exists but isn't labeled %s=%s — refusing to overwrite an object this operator didn't create", role.Name, role.Namespace, managedByLabel, managedByValue)
+		return fmt.Errorf("ServiceAccount %q exists but isn't labeled %s=%s — refusing to take over an object this operator didn't create", sa.Name, managedByLabel, managedByValue)
 	}
-	existing.Rules = role.Rules
-	existing.OwnerReferences = role.OwnerReferences
-	_, err = r.Core.RbacV1().Roles(role.Namespace).Update(ctx, existing, metav1.UpdateOptions{})
+	existing.OwnerReferences = sa.OwnerReferences
+	_, err = client.Update(ctx, existing, metav1.UpdateOptions{})
+	return err
+}
+
+func (r *Reconciler) ensureClusterRoleBinding(ctx context.Context, b *rbacv1.ClusterRoleBinding) error {
+	client := r.Core.RbacV1().ClusterRoleBindings()
+	existing, err := client.Get(ctx, b.Name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		_, err = client.Create(ctx, b, metav1.CreateOptions{})
+		return err
+	}
+	if err != nil || equality.Semantic.DeepEqual(existing.OwnerReferences, b.OwnerReferences) {
+		return err
+	}
+	if existing.Labels[managedByLabel] != managedByValue {
+		return fmt.Errorf("ClusterRoleBinding %q exists but isn't labeled %s=%s — refusing to take over an object this operator didn't create", b.Name, managedByLabel, managedByValue)
+	}
+	existing.OwnerReferences = b.OwnerReferences
+	existing.Subjects = b.Subjects
+	_, err = client.Update(ctx, existing, metav1.UpdateOptions{})
 	return err
 }
 
@@ -234,7 +227,7 @@ const (
 // label — application-level defense in depth against the operator's own
 // broad update permission on the ClusterRole resource type (RBAC can't scope
 // "update" to objects it created, since child object names are derived from
-// arbitrary MeshDiagnostics names; see deploy/operator/rbac.yaml) ever
+// arbitrary TalamAgent names; see deploy/operator/rbac.yaml) ever
 // clobbering an unrelated ClusterRole that happens to collide on name.
 func (r *Reconciler) applyClusterRole(ctx context.Context, role *rbacv1.ClusterRole) error {
 	existing, err := r.Core.RbacV1().ClusterRoles().Get(ctx, role.Name, metav1.GetOptions{})
@@ -266,13 +259,13 @@ const telltaleCredentialsPath = "/etc/talam/telltale"
 // nonRootUID is distroless's "nonroot" user, which the images run as.
 const nonRootUID = 65532
 
-func (r *Reconciler) ensureDeployment(ctx context.Context, mdName, clusterName, serverEndpoint, image string, tt telltaleSpec, owner []metav1.OwnerReference) (*appsv1.Deployment, error) {
-	saName, _, _, depName := resourceNames(mdName)
+func (r *Reconciler) ensureDeployment(ctx context.Context, agentName, clusterName, image string, tt telltaleSpec, owner []metav1.OwnerReference) (*appsv1.Deployment, error) {
+	saName, _, _, depName := resourceNames(agentName)
 	replicas := int32(1)
 	labels := map[string]string{"app": depName, "talam.dev/component": "agent"}
 	args := []string{
 		"-cluster=" + clusterName,
-		"-server=" + serverEndpoint,
+		"-talamagent=" + agentName,
 		"-telltale-address=" + tt.address,
 		"-telltale-credentials=" + telltaleCredentialsPath,
 	}
@@ -334,8 +327,8 @@ func (r *Reconciler) ensureDeployment(ctx context.Context, mdName, clusterName, 
 	return r.Core.AppsV1().Deployments(r.Namespace).Update(ctx, existing, metav1.UpdateOptions{})
 }
 
-func (r *Reconciler) updateStatus(ctx context.Context, md *unstructured.Unstructured, healthy bool) error {
-	fresh, err := r.Dynamic.Resource(gvrMeshDiagnostics).Get(ctx, md.GetName(), metav1.GetOptions{})
+func (r *Reconciler) updateStatus(ctx context.Context, ta *unstructured.Unstructured, healthy bool) error {
+	fresh, err := r.Dynamic.Resource(gvrTalamAgent).Get(ctx, ta.GetName(), metav1.GetOptions{})
 	if err != nil {
 		return err
 	}
@@ -343,19 +336,36 @@ func (r *Reconciler) updateStatus(ctx context.Context, md *unstructured.Unstruct
 		return err
 	}
 	unstructured.RemoveNestedField(fresh.Object, "status", "message")
-	_, err = r.Dynamic.Resource(gvrMeshDiagnostics).UpdateStatus(ctx, fresh, metav1.UpdateOptions{})
+	if !healthy {
+		markConnectionUnknown(fresh)
+	}
+	_, err = r.Dynamic.Resource(gvrTalamAgent).UpdateStatus(ctx, fresh, metav1.UpdateOptions{})
 	return err
 }
 
-// setStatusMessage reports why a MeshDiagnostics can't be reconciled.
-func (r *Reconciler) setStatusMessage(ctx context.Context, md *unstructured.Unstructured, msg string) error {
-	fresh, err := r.Dynamic.Resource(gvrMeshDiagnostics).Get(ctx, md.GetName(), metav1.GetOptions{})
+// markConnectionUnknown replaces what the agent last said about its
+// connection. Only a running agent updates that, so without one it would stay
+// True forever. The agent writes it again once it runs.
+func markConnectionUnknown(ta *unstructured.Unstructured) {
+	conds, _, _ := unstructured.NestedSlice(ta.Object, "status", "conditions")
+	for _, c := range conds {
+		if m, ok := c.(map[string]any); ok && m["type"] == "Connected" && m["status"] != "Unknown" {
+			m["status"], m["reason"], m["message"] = "Unknown", "AgentNotReady", "the agent isn't running or ready"
+			m["lastTransitionTime"] = time.Now().UTC().Format(time.RFC3339)
+			_ = unstructured.SetNestedSlice(ta.Object, conds, "status", "conditions")
+		}
+	}
+}
+
+// setStatusMessage reports why a TalamAgent can't be reconciled.
+func (r *Reconciler) setStatusMessage(ctx context.Context, ta *unstructured.Unstructured, msg string) error {
+	fresh, err := r.Dynamic.Resource(gvrTalamAgent).Get(ctx, ta.GetName(), metav1.GetOptions{})
 	if err != nil {
 		return err
 	}
 	if err := unstructured.SetNestedField(fresh.Object, msg, "status", "message"); err != nil {
 		return err
 	}
-	_, err = r.Dynamic.Resource(gvrMeshDiagnostics).UpdateStatus(ctx, fresh, metav1.UpdateOptions{})
+	_, err = r.Dynamic.Resource(gvrTalamAgent).UpdateStatus(ctx, fresh, metav1.UpdateOptions{})
 	return err
 }

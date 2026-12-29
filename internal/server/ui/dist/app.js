@@ -40,10 +40,13 @@ const empty = (text) => h('div', { class: 'empty' }, text);
 
 async function j(url, opts) {
   const r = await fetch(url, opts);
+  if (r.status === 401 && url !== '/v1/session') showLogin();
   if (!r.ok) throw new Error(`${r.status} ${await r.text()}`);
   return r.status === 204 || r.headers.get('content-length') === '0' ? null : r.json();
 }
 
+// Who is signed in: {name, roles, clusters}, or null.
+let me = null;
 let selectedIncident = null;
 let activeTab = 'incidents';
 // Last-rendered keys: views whose data hasn't changed aren't rebuilt, so an
@@ -94,6 +97,8 @@ const traceLabels = {
   'llm.propose': 'LLM: propose fix',
   'proposal.created': 'Proposal created',
   'proposal.decided': 'Decision',
+  'proposal.claimed': 'Claimed for applying',
+  'proposal.claim_expired': 'Claim expired',
   'proposal.outcome': 'Outcome reported',
 };
 
@@ -118,7 +123,8 @@ function traceDetail(ev) {
 }
 
 async function renderIncidentDetail() {
-  if (!selectedIncident) return;
+  if (!selectedIncident) return fill('#incident-detail', empty('Select an incident to see what the agent reported, which MCP tools were called, and what the LLM was asked and answered.'));
+  const at = signedInSince;
   let inc, trace;
   try {
     [inc, trace] = await Promise.all([
@@ -126,9 +132,10 @@ async function renderIncidentDetail() {
       j(`/v1/incidents/${encodeURIComponent(selectedIncident)}/trace`),
     ]);
   } catch (e) {
+    if (at !== signedInSince) return;
     return fill('#incident-detail', h('div', { class: 'err' }, String(e)));
   }
-  if (!changed('detail', [inc, trace])) return;
+  if (at !== signedInSince || !changed('detail', [inc, trace])) return;
   const f = latestFinding(inc);
   fill('#incident-detail', [
     h('div', { class: 'top' }, badge(inc.state), h('span', { class: 'res' }, inc.id)),
@@ -161,24 +168,26 @@ function renderProposals(proposals) {
     h('div', { class: 'res' }, ref(p.target)),
     h('div', { class: 'exp' }, p.summary),
     json(p.patch),
-    p.state === 'Pending'
+    p.state === 'Pending' && me && me.roles.includes('approver')
       ? h('div', { class: 'actions' },
         h('button', { onclick: () => decide(p.id, true) }, 'Approve'),
         h('button', { class: 'reject', onclick: () => decide(p.id, false) }, 'Reject'))
       : h('div', { class: 'muted mt-s' },
-        [p.decidedBy && `decided by ${p.decidedBy}`, p.appliedBy && `applied by ${p.appliedBy}`,
+        [p.decidedBy && `decided by ${p.decidedBy}`,
+          p.claimedBy && `claimed by ${p.claimedBy} until ${fmtTime(p.claimExpires)}`, p.appliedBy && `applied by ${p.appliedBy}`,
           p.outcome, p.rejectReason && `rejected: ${p.rejectReason}`].filter(Boolean).join(' · ')))));
 }
 
 async function decide(id, approve) {
-  const decidedBy = window.prompt('Your name (for the audit trail):', '');
-  if (!decidedBy) return;
-  const reason = approve ? '' : (window.prompt('Reason for rejecting (optional):', '') || '');
+  // The server records the signed-in principal as the decider.
+  if (approve && !window.confirm(`Approve ${id} as ${me.name}?`)) return;
+  const reason = approve ? '' : window.prompt(`Reject ${id} as ${me.name}. Reason (optional):`, '');
+  if (reason === null) return;
   try {
     await j(`/v1/proposals/${encodeURIComponent(id)}/decision`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ approve, decidedBy, reason }),
+      body: JSON.stringify({ approve, reason }),
     });
   } catch (e) {
     window.alert(String(e));
@@ -247,11 +256,18 @@ function renderPolicies(list) {
 
 // --- Refresh loop -----------------------------------------------------------
 
+// Changes at every sign-in and sign-out. An answer that was asked for by the
+// previous user must not be shown to the next one.
+let signedInSince = 0;
+
 async function refresh() {
+  if (!me) return;
+  const at = signedInSince;
   try {
     const [stats, incidents, proposals, compliance, policies] = await Promise.all([
       j('/v1/stats'), j('/v1/incidents'), j('/v1/proposals'), j('/v1/compliance'), j('/v1/policies'),
     ]);
+    if (at !== signedInSince) return;
     $('#provider').textContent = 'LLM: ' + (stats.llmProvider || 'unresolved');
     const nonCompliant = compliance.reduce((n, c) => n + (c.report.summaries || []).filter((s) => s.status === 'NonCompliant').length, 0);
     fill('#stats', [
@@ -268,6 +284,7 @@ async function refresh() {
     if (changed('policies', policies)) renderPolicies(policies);
     await renderIncidentDetail();
   } catch (e) {
+    if (at !== signedInSince) return;
     fill('#stats', h('div', { class: 'err' }, 'Refresh failed: ' + e));
   }
 }
@@ -278,9 +295,55 @@ function showTab(tab) {
   document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== 'view-' + tab; });
 }
 
+// --- Signing in -------------------------------------------------------------
+
+function showLogin() {
+  me = null;
+  signedInSince++;
+  selectedIncident = null;
+  for (const k of Object.keys(rendered)) delete rendered[k];
+  // Leave no cluster data on a signed-out page.
+  ['#stats', '#incidents', '#incident-detail', '#proposals', '#compliance', '#policies'].forEach((s) => fill(s, []));
+  $('#app').hidden = true;
+  $('#user').hidden = true;
+  $('#login').hidden = false;
+}
+
+function showApp(principal) {
+  me = principal;
+  signedInSince++;
+  $('#user-name').textContent = me.name;
+  $('#login').hidden = true;
+  $('#app').hidden = false;
+  $('#user').hidden = false;
+  refresh();
+}
+
+async function signIn() {
+  const token = $('#token').value.trim();
+  $('#token').value = '';
+  $('#login-error').textContent = '';
+  if (!token) return;
+  try {
+    showApp(await j('/v1/session', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token }),
+    }));
+  } catch (e) {
+    $('#login-error').textContent = 'Sign-in failed: ' + e.message;
+  }
+}
+
+async function signOut() {
+  try { await j('/v1/session', { method: 'DELETE' }); } catch (e) { window.alert(String(e)); }
+  showLogin();
+}
+
 document.addEventListener('DOMContentLoaded', () => {
+  $('#sign-in').addEventListener('click', signIn);
+  $('#token').addEventListener('keydown', (e) => { if (e.key === 'Enter') signIn(); });
+  $('#sign-out').addEventListener('click', signOut);
   document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
   showTab(activeTab);
-  refresh();
+  j('/v1/whoami').then(showApp, showLogin);
   setInterval(refresh, 5000);
 });

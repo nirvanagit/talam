@@ -1,16 +1,16 @@
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
-  name: meshdiagnostics.talam.dev
+  name: talamagents.talam.dev
 spec:
   group: talam.dev
   scope: Cluster
   names:
-    kind: MeshDiagnostics
-    listKind: MeshDiagnosticsList
-    plural: meshdiagnostics
-    singular: meshdiagnostics
-    shortNames: ["mdiag"]
+    kind: TalamAgent
+    listKind: TalamAgentList
+    plural: talamagents
+    singular: talamagent
+    shortNames: ["tagent"]
   versions:
     - name: v1alpha1
       served: true
@@ -21,6 +21,9 @@ spec:
         - name: Telltale
           type: string
           jsonPath: .spec.telltale.address
+        - name: Connected
+          type: string
+          jsonPath: .status.conditions[?(@.type=="Connected")].status
         - name: Healthy
           type: boolean
           jsonPath: .status.agentHealthy
@@ -30,11 +33,8 @@ spec:
           properties:
             spec:
               type: object
-              required: ["serverEndpoint", "telltale"]
+              required: ["telltale"]
               properties:
-                serverEndpoint:
-                  type: string
-                  description: talam-server REST base URL, used only to mirror MeshIncident/MeshResolution into this cluster.
                 telltale:
                   type: object
                   description: How the agent reports to talam-server over Telltale (ADR-0010).
@@ -51,7 +51,7 @@ spec:
                       description: Name to verify on the server certificate, if not the address's host.
                 clusterName:
                   type: string
-                  description: Name this cluster reports as; defaults to the MeshDiagnostics object name.
+                  description: Name this cluster reports as; defaults to the TalamAgent object name.
                 meshBackend:
                   type: string
                   default: istio
@@ -82,3 +82,15 @@ spec:
                   type: integer
                 message:
                   type: string
+                conditions:
+                  type: array
+                  description: "Written by the agent: Connected, Superseded, ReportsAccepted."
+                  items:
+                    type: object
+                    required: ["type", "status", "reason", "lastTransitionTime"]
+                    properties:
+                      type: { type: string }
+                      status: { type: string, enum: ["True", "False", "Unknown"] }
+                      reason: { type: string }
+                      message: { type: string }
+                      lastTransitionTime: { type: string, format: date-time }

@@ -83,7 +83,10 @@ type ClientState struct {
 	Cluster         string // identity the server derived from our token
 	LastError       string
 	SupersededUntil time.Time
-	LastNack        string
+	LastNack        string // the latest refusal, kept after a later report is accepted
+	// Refused says why the server refuses the current report; empty when it
+	// doesn't.
+	Refused string
 }
 
 // slot holds the latest report of one kind and what the server has said
@@ -94,6 +97,7 @@ type slot struct {
 	version  string
 	acked    string // last version the server ACKed (on any stream)
 	nacked   string // last version the server NACKed: not resent on this stream
+	refusal  string // why, until a report of this kind is ACKed
 	inflight *inflight
 	lastSent time.Time
 	// resend forces the latest report out once even if already ACKed: on
@@ -157,7 +161,11 @@ func (c *TelltaleClient) poke() {
 func (c *TelltaleClient) State() ClientState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.state
+	st := c.state
+	if st.Refused = c.findings.refusal; st.Refused == "" {
+		st.Refused = c.compliance.refusal
+	}
+	return st
 }
 
 func (c *TelltaleClient) setState(f func(*ClientState)) {
@@ -583,6 +591,7 @@ func (s *clientSession) next(kind string) (*pb.AgentMessage, error) {
 		r.Nonce = nonce
 		if err := telltale.TrimComplianceReport(r, s.maxBytes-1024); err != nil {
 			sl.nacked = sl.version // can't be sent; wait for a changed report
+			sl.refusal = "compliance " + sl.version + ": " + err.Error()
 			return nil, err
 		}
 		msg = &pb.AgentMessage{Msg: &pb.AgentMessage_Compliance{Compliance: r}}
@@ -628,11 +637,12 @@ func (c *TelltaleClient) settle(nonce, version, reason string) {
 		}
 		sl.inflight = nil
 		if reason == "" {
-			sl.acked = version
+			sl.acked, sl.refusal = version, ""
 			return
 		}
 		sl.nacked = version
 		c.state.LastNack = fmt.Sprintf("%s %s: %s", kind, version, reason)
+		sl.refusal = c.state.LastNack
 		c.Log.Warn("telltale: server refused a report; it is resent only if it changes or on the next stream", "kind", kind, "version", version, "reason", reason)
 		return
 	}

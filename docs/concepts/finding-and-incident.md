@@ -1,6 +1,6 @@
 # Finding and Incident
 
-**Related:** reads [`analyzer-interface.md`](analyzer-interface.md), [`ADR-0005`](../decisions/0005-crd-native-incidents-and-resolutions.md); read by [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`remediation-flow.md`](remediation-flow.md); see also [`../glossary/README.md`](../glossary/README.md), [`../api/crds.md`](../api/crds.md#meshincident--meshresolution)
+**Related:** reads [`analyzer-interface.md`](analyzer-interface.md), [`ADR-0010`](../decisions/0010-telltale-agent-server-protocol.md); read by [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`remediation-flow.md`](remediation-flow.md); see also [`../glossary/README.md`](../glossary/README.md), [`../api/crds.md`](../api/crds.md)
 
 ## Finding
 
@@ -25,4 +25,4 @@ An Incident is the server-side correlation of one or more Findings that describe
 
 An Incident is what actually gets shown to a user and what a [`RemediationProposal`](remediation-flow.md) is generated against — proposing a fix against every duplicate Finding independently would just be noise.
 
-Per [ADR-0005](../decisions/0005-crd-native-incidents-and-resolutions.md), the agent *does* see Incidents as of v0.1: it mirrors each one relevant to its own cluster into a [`MeshIncident`](../api/crds.md#meshincident--meshresolution) CR, which is also where `Complete` — every associated remediation has a reported outcome, from whichever external system applied it ([ADR-0007](../decisions/0007-agent-never-applies-remediation.md)) — is tracked, computed locally from the `MeshResolution` objects referencing it.
+Incidents live on the server only ([ADR-0010](../decisions/0010-telltale-agent-server-protocol.md)); the agent never sees them. An incident is `Resolved` when the analyzer that raised it ran again and no longer reports the finding. It is `Complete` once every proposal for it has a reported outcome, whichever external system applied it ([ADR-0007](../decisions/0007-agent-never-applies-remediation.md)). The two are independent: a fix can be applied without resolving the problem.

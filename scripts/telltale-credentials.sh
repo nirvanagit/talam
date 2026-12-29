@@ -6,6 +6,8 @@
 #   talam-server-tls         server certificate for talam-server (+ ca.crt)
 #   talam-agent-tokens       one key per cluster: the hash of its agent token
 #   talam-agent-credentials  the agent's token and the CA bundle
+#   talam-api-tokens         REST API principals: here "admin", whose token is
+#                            written to $TELLTALE_DIR/api-admin.token
 #
 # Secrets that already exist are left alone, so re-running `make deploy`
 # rotates nothing, except a server certificate within 30 days of expiry: it
@@ -28,8 +30,12 @@ umask 077
 mkdir -p "$DIR"
 
 if exists talam-server-tls; then
+  command -v openssl >/dev/null || { echo "telltale: openssl is needed to check when talam-server-tls expires" >&2; exit 1; }
   secret_file() { $KUBECTL -n "$NS" get secret talam-server-tls -o jsonpath="{.data.$1}" | base64 -d; }
-  if secret_file 'tls\.crt' | openssl x509 -noout -checkend $((30 * 24 * 3600)) >/dev/null; then
+  # Read it first: a failed read must stop the script, not look like expiry.
+  CERT=$(secret_file 'tls\.crt')
+  openssl x509 -noout <<<"$CERT"
+  if openssl x509 -noout -checkend $((30 * 24 * 3600)) <<<"$CERT" >/dev/null; then
     echo "telltale: talam-server-tls exists; keeping it"
   elif [ -f "$DIR/ca/ca.key" ] && [ "$(secret_file 'ca\.crt')" = "$(cat "$DIR/ca/ca.crt")" ]; then
     $TALAMCTL telltale server-cert -ca "$DIR/ca" -out "$DIR/server" -hosts "$HOSTS"
@@ -51,6 +57,15 @@ fi
 # The agents' CA bundle comes from the server's Secret, so it matches even
 # if $DIR was lost since that Secret was created.
 $KUBECTL -n "$NS" get secret talam-server-tls -o jsonpath='{.data.ca\.crt}' | base64 -d > "$DIR/ca-bundle.crt"
+
+if exists talam-api-tokens; then
+  echo "telltale: talam-api-tokens exists; keeping it"
+else
+  if [ -f "$DIR/api-admin.token" ]; then mv -f "$DIR/api-admin.token" "$DIR/api-admin.token.old"; fi
+  $TALAMCTL auth token -roles approver,applier -clusters '*' -out "$DIR/api-admin.token" > "$DIR/api-admin.entry"
+  $KUBECTL -n "$NS" create secret generic talam-api-tokens --from-file=admin="$DIR/api-admin.entry"
+  echo "telltale: created API principal admin; its token is in $DIR/api-admin.token"
+fi
 
 has_hash() { [ -n "$($KUBECTL -n "$NS" get secret talam-agent-tokens -o jsonpath="{.data.${CLUSTER//./\\.}}" 2>/dev/null)" ]; }
 if exists talam-agent-credentials && has_hash; then

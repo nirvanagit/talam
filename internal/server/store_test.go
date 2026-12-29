@@ -2,6 +2,8 @@ package server
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -152,10 +154,10 @@ func TestDecideRejectsNonPending(t *testing.T) {
 	for k := range s.Proposals {
 		id = k
 	}
-	if _, err := s.Decide(id, api.DecisionRequest{Approve: true, DecidedBy: "sre"}); err != nil {
+	if _, err := s.Decide(id, "sre", api.DecisionRequest{Approve: true}); err != nil {
 		t.Fatalf("first decide should succeed: %v", err)
 	}
-	if _, err := s.Decide(id, api.DecisionRequest{Approve: true, DecidedBy: "sre"}); err == nil {
+	if _, err := s.Decide(id, "sre", api.DecisionRequest{Approve: true}); err == nil {
 		t.Fatal("deciding an already-decided proposal should error")
 	}
 }
@@ -180,13 +182,13 @@ func TestRecordOutcomeOnUnapprovedProposalIsRecordedAndFlagged(t *testing.T) {
 		s.AddProposal(&api.RemediationProposal{IncidentID: "inc-1"})
 		id := onlyProposalID(t, s)
 		if decide == "rejected" {
-			if _, err := s.Decide(id, api.DecisionRequest{Approve: false, DecidedBy: "sre", Reason: "too risky"}); err != nil {
+			if _, err := s.Decide(id, "sre", api.DecisionRequest{Approve: false, Reason: "too risky"}); err != nil {
 				t.Fatal(err)
 			}
 		}
 		// Approval is advisory, so an external system can apply anyway. The
 		// server must record that rather than refuse it and lose the event.
-		if err := s.RecordOutcome(id, api.OutcomeRequest{Success: true, AppliedBy: "argocd"}); err != nil {
+		if err := s.RecordOutcome(id, "argocd", api.OutcomeRequest{Success: true}); err != nil {
 			t.Fatalf("%s: an outcome on an unapproved proposal must be recorded, got: %v", decide, err)
 		}
 		p := s.Proposals[id]
@@ -204,7 +206,7 @@ func TestRecordOutcomeUnknownProposalIsNotFound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = s.RecordOutcome("prop-missing", api.OutcomeRequest{Success: true})
+	err = s.RecordOutcome("prop-missing", "argocd", api.OutcomeRequest{Success: true})
 	if !errors.Is(err, ErrNoSuchProposal) {
 		t.Fatalf("expected ErrNoSuchProposal, got %v", err)
 	}
@@ -314,16 +316,16 @@ func TestRecordOutcomeIsIdempotent(t *testing.T) {
 	for k := range s.Proposals {
 		id = k
 	}
-	if _, err := s.Decide(id, api.DecisionRequest{Approve: true, DecidedBy: "sre"}); err != nil {
+	if _, err := s.Decide(id, "sre", api.DecisionRequest{Approve: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordOutcome(id, api.OutcomeRequest{Success: true, Detail: "applied"}); err != nil {
+	if err := s.RecordOutcome(id, "argocd", api.OutcomeRequest{Success: true, Detail: "applied"}); err != nil {
 		t.Fatalf("first RecordOutcome should succeed: %v", err)
 	}
 	// A retry of the same outcome (e.g. the agent never saw the first ack)
 	// must succeed, not error with "not Approved" — the state transition it
 	// wanted already happened.
-	if err := s.RecordOutcome(id, api.OutcomeRequest{Success: true, Detail: "applied"}); err != nil {
+	if err := s.RecordOutcome(id, "argocd", api.OutcomeRequest{Success: true, Detail: "applied"}); err != nil {
 		t.Fatalf("retrying an already-recorded matching outcome must be idempotent, got: %v", err)
 	}
 	if s.Proposals[id].State != api.ProposalApplied {
@@ -338,15 +340,15 @@ func TestRecordOutcomeLaterReportReplacesEarlier(t *testing.T) {
 	}
 	s.AddProposal(&api.RemediationProposal{IncidentID: "inc-1"})
 	id := onlyProposalID(t, s)
-	if _, err := s.Decide(id, api.DecisionRequest{Approve: true, DecidedBy: "sre"}); err != nil {
+	if _, err := s.Decide(id, "sre", api.DecisionRequest{Approve: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordOutcome(id, api.OutcomeRequest{Success: false, Detail: "webhook denied"}); err != nil {
+	if err := s.RecordOutcome(id, "argocd", api.OutcomeRequest{Success: false, Detail: "webhook denied"}); err != nil {
 		t.Fatal(err)
 	}
 	// The external system retried and succeeded: the server must reflect
 	// that, not stay at Failed forever.
-	if err := s.RecordOutcome(id, api.OutcomeRequest{Success: true, Detail: "applied on retry"}); err != nil {
+	if err := s.RecordOutcome(id, "argocd", api.OutcomeRequest{Success: true, Detail: "applied on retry"}); err != nil {
 		t.Fatalf("a later outcome must replace an earlier one, got: %v", err)
 	}
 	p := s.Proposals[id]
@@ -416,7 +418,7 @@ func TestIncidentCompleteFalseWhenRejected(t *testing.T) {
 	for id := range s.Proposals {
 		propID = id
 	}
-	if _, err := s.Decide(propID, api.DecisionRequest{Approve: false, DecidedBy: "sre"}); err != nil {
+	if _, err := s.Decide(propID, "sre", api.DecisionRequest{Approve: false}); err != nil {
 		t.Fatal(err)
 	}
 	inc, _ := s.GetIncident(news[0].ID)
@@ -436,14 +438,70 @@ func TestIncidentCompleteTrueOnceAllPerformed(t *testing.T) {
 	for id := range s.Proposals {
 		propID = id
 	}
-	if _, err := s.Decide(propID, api.DecisionRequest{Approve: true, DecidedBy: "sre"}); err != nil {
+	if _, err := s.Decide(propID, "sre", api.DecisionRequest{Approve: true}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RecordOutcome(propID, api.OutcomeRequest{Success: true}); err != nil {
+	if err := s.RecordOutcome(propID, "argocd", api.OutcomeRequest{Success: true}); err != nil {
 		t.Fatal(err)
 	}
 	inc, _ := s.GetIncident(news[0].ID)
 	if !inc.Complete {
 		t.Fatal("an incident whose only proposal was Applied should be Complete")
+	}
+}
+
+// Losing the lease while the file is being written must not replace the
+// successor's state: the check comes after the slow part, not before.
+func TestGuardIsCheckedAfterTheDataIsWritten(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.json")
+	s, err := NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("successor"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.SetGuard(func() error {
+		if fi, err := os.Stat(s.tmp); err != nil || fi.Size() == 0 {
+			t.Errorf("the guard ran before the write: %v", err)
+		}
+		return os.ErrPermission
+	})
+	s.ClusterConnected("a", "", "", nil)
+	if got, _ := os.ReadFile(path); string(got) != "successor" {
+		t.Errorf("the file was replaced by %q", got)
+	}
+}
+
+func TestClosedStoreWritesNothingMore(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.json")
+	s, _ := NewStore(path)
+	s.ClusterConnected("a", "", "", nil)
+	s.Close()
+	before, _ := os.ReadFile(path)
+	s.ClusterConnected("b", "", "", nil)
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Error("written after Close")
+	}
+	if s.Durable() == nil {
+		t.Error("a change after Close was called durable")
+	}
+}
+
+// Opening the store removes what a crashed or paused former leader left.
+func TestOpeningTheStoreRemovesOldTemporaryFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s.json")
+	old, _ := NewStore(path)
+	for _, f := range []string{old.tmp, path + ".tmp"} {
+		if err := os.WriteFile(f, []byte("{"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next, err := NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left, _ := filepath.Glob(path + ".tmp*"); len(left) != 0 || next.tmp == old.tmp {
+		t.Errorf("left %v", left)
 	}
 }

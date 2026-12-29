@@ -16,8 +16,19 @@
     <button data-tab="compliance">Compliance</button>
   </nav>
   <div id="provider">—</div>
+  <div id="user" hidden><span id="user-name"></span> <button id="sign-out">Sign out</button></div>
 </header>
-<main>
+<main id="login" hidden>
+  <section class="login">
+    <h2>Sign in</h2>
+    <p>Paste your talam API token. It is exchanged for a session that ends after 12 hours; the browser doesn't keep the token.</p>
+    <label for="token">API token</label>
+    <input id="token" type="password" autocomplete="off" spellcheck="false">
+    <button id="sign-in">Sign in</button>
+    <div id="login-error" class="err" role="alert"></div>
+  </section>
+</main>
+<main id="app" hidden>
   <div class="stats" id="stats"></div>
   <div id="view-incidents" class="view">
     <section class="list"><h2>Incidents</h2><div id="incidents"><div class="empty">Loading…</div></div></section>

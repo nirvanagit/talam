@@ -67,7 +67,7 @@ Show the mesh state clearly. Color conveys status (green = healthy, yellow = cau
 Require explicit approval before a proposal is exposed to whatever external system applies it — talam never applies a patch itself ([ADR-0007](decisions/0007-agent-never-applies-remediation.md)). Make the review UX prominent, and make it visually obvious that "Approved" hands off to another system rather than completing the fix.
 
 ### 4. Audit Trail
-Every action leaves a trace. Logs, proposals, outcomes are all visible and searchable in CRDs.
+Every action leaves a trace. Logs, proposals, outcomes are all in the incident's trace, with the name of the person or system behind each one.
 
 ## UI Components
 

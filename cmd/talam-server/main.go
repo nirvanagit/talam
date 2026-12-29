@@ -5,6 +5,9 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/hex"
 	"flag"
 	"log/slog"
 	"net"
@@ -24,6 +27,8 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	telltalev1 "github.com/nirvanagit/talam/api/telltale/v1"
+	"github.com/nirvanagit/talam/internal/apiauth"
+	"github.com/nirvanagit/talam/internal/leader"
 	"github.com/nirvanagit/talam/internal/server"
 	"github.com/nirvanagit/talam/internal/server/enrich"
 	"github.com/nirvanagit/talam/internal/server/llm"
@@ -43,15 +48,65 @@ func main() {
 	kubeconfig := flag.String("kubeconfig", "", "path to kubeconfig for ModelBinding/Secret lookups (defaults to in-cluster, falls back to $KUBECONFIG)")
 	bindingNamespace := flag.String("model-binding-namespace", "talam-system", "namespace to look up the ModelBinding in")
 	bindingName := flag.String("model-binding-name", "default", "name of the ModelBinding to watch")
+	restTLS := flag.String("tls-dir", "", "directory holding the REST API and console certificate (tls.crt, tls.key); default: -telltale-tls-dir")
+	apiTokensDir := flag.String("api-tokens-dir", "/etc/talam/api-tokens", "directory with one file per REST API principal (roles, clusters, token hashes); re-read when it changes")
+	healthAddr := flag.String("health-addr", ":8081", "plain HTTP address for /healthz, /readyz and /metrics")
+	leaderElect := flag.Bool("leader-elect", false, "elect one active replica with a Lease; required when more than one replica shares a store")
+	leaseNamespace := flag.String("leader-elect-namespace", "talam-system", "namespace of the Lease")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	log.Info("talam-server starting", "version", version.Version)
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	kubeCfg, kubeErr := loadKubeConfig(*kubeconfig)
+
+	health := &server.Health{}
+	healthServer := &http.Server{Addr: *healthAddr, Handler: health.Routes(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := healthServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Error("health server failed", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	// Only the leader reads or writes the store and accepts connections. A
+	// standby waits here: it listens on neither port and isn't ready, so the
+	// Service sends agents and callers to the leader.
+	var elector *leader.Elector
+	if *leaderElect {
+		if kubeErr != nil {
+			log.Error("-leader-elect needs Kubernetes access", "err", kubeErr)
+			os.Exit(1)
+		}
+		elector = joinElection(kubeCfg, *leaseNamespace, log)
+		// Not ctx: the lease must be renewed until the last write is done.
+		go elector.Run(context.Background())
+		log.Info("leader election: waiting for the lease", "namespace", *leaseNamespace, "lease", leaseName)
+		select {
+		case <-elector.Won():
+			log.Info("leader election: this replica is the leader")
+		case <-ctx.Done():
+			return
+		}
+		go func() {
+			<-elector.Lost()
+			// Exit rather than clean up: another replica may already own the
+			// store. Lost isn't closed by the Release of a normal shutdown.
+			log.Error("leader election: lost the lease; exiting")
+			os.Exit(1)
+		}()
+	}
+
 	store, err := server.NewStore(*storePath)
 	if err != nil {
 		log.Error("failed to load store", "err", err)
 		os.Exit(1)
+	}
+	if elector != nil {
+		store.SetGuard(elector.Guard)
 	}
 
 	fallback := defaultFallbackProvider(log)
@@ -59,12 +114,12 @@ func main() {
 	mcpRegistry := mcp.NewRegistry(nil, nil, *bindingNamespace, log)
 	policies := server.NewPolicyRegistry(nil, *bindingNamespace, log)
 
-	if cfg, err := loadKubeConfig(*kubeconfig); err != nil {
-		log.Warn("no Kubernetes config available; ModelBinding/MCPServer/TalamPolicy CRDs disabled, using env/CLI provider only", "err", err)
+	if kubeErr != nil {
+		log.Warn("no Kubernetes config available; ModelBinding/MCPServer/TalamPolicy CRDs disabled, using env/CLI provider only", "err", kubeErr)
 		policies.Set(nil) // no Kubernetes, so no TalamPolicy objects: known to be empty
 	} else {
-		dyn, derr := dynamic.NewForConfig(cfg)
-		core, cerr := kubernetes.NewForConfig(cfg)
+		dyn, derr := dynamic.NewForConfig(kubeCfg)
+		core, cerr := kubernetes.NewForConfig(kubeCfg)
 		if derr != nil || cerr != nil {
 			log.Warn("failed to build Kubernetes clients; ModelBinding/MCPServer/TalamPolicy CRDs disabled", "err", firstErr(derr, cerr))
 			policies.Set(nil)
@@ -96,12 +151,31 @@ func main() {
 		Config:         server.TelltaleConfig{MaxStreamAge: *maxStreamAge},
 	}
 	tt.Tokens = &telltale.TokenWatcher{Dir: *tokensDir, Log: log, OnChange: tt.TokensChanged}
-	srv := &server.Server{Store: store, Orchestrator: orchestrator, Resolver: resolver, Policies: policies, Telltale: tt, Log: log}
+	principals := &apiauth.Watcher{Dir: *apiTokensDir, Log: log}
+	principals.Load()
+	go principals.Run(ctx, 10*time.Second)
+	srv := &server.Server{Store: store, Orchestrator: orchestrator, Resolver: resolver, Policies: policies, Telltale: tt, Log: log,
+		Auth: &server.Auth{Principals: principals.Current}}
 
-	httpServer := &http.Server{Addr: *addr, Handler: srv.Routes()}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	// The REST API and console are HTTPS only: callers send bearer tokens.
+	if *restTLS == "" {
+		*restTLS = *telltaleTLS
+	}
+	restCerts := &telltale.CertReloader{
+		CertPath: filepath.Join(*restTLS, telltale.TLSCertFile),
+		KeyPath:  filepath.Join(*restTLS, telltale.TLSKeyFile),
+	}
+	if _, err := restCerts.GetCertificate(nil); err != nil {
+		log.Warn("no REST API certificate yet; HTTPS handshakes fail until it exists", "err", err)
+	}
+	httpServer := &http.Server{
+		Addr: *addr, Handler: srv.Routes(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+		// Anyone who can reach the port can open a connection; none may hold a
+		// request open.
+		ReadTimeout: 30 * time.Second, WriteTimeout: time.Minute,
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: restCerts.GetCertificate},
+		ErrorLog:  slog.NewLogLogger(log.Handler(), slog.LevelDebug), // handshake noise from scanners and probes
+	}
 
 	var grpcServer *grpc.Server
 	if *telltaleAddr != "" {
@@ -142,15 +216,18 @@ func main() {
 	}()
 
 	go func() {
-		log.Info("talam-server listening", "addr", *addr, "provider", resolver.Current().Name())
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Info("talam-server listening (HTTPS only)", "addr", *addr, "provider", resolver.Current().Name())
+		if err := httpServer.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
 			log.Error("http server failed", "err", err)
 			os.Exit(1)
 		}
 	}()
 
+	health.SetLeading(store, tt)
+
 	<-ctx.Done()
 	log.Info("shutting down")
+	health.SetLeading(nil, nil)
 	if grpcServer != nil {
 		// Every stream says Goodbye, then GracefulStop sends HTTP/2 GOAWAY
 		// and waits for the handlers to return.
@@ -163,11 +240,49 @@ func main() {
 			grpcServer.Stop()
 		}
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_ = httpServer.Shutdown(shutdownCtx)
+	// A slow client must not hold up the hand-over: requests get a few
+	// seconds to finish, then their connections are cut.
+	httpCtx, httpDone := context.WithTimeout(context.Background(), 3*time.Second)
+	if err := httpServer.Shutdown(httpCtx); err != nil {
+		log.Warn("some requests didn't finish; closing their connections", "err", err)
+		_ = httpServer.Close()
+	}
+	httpDone()
 	mcpRegistry.Close()
 	<-flushed
+	// The last write. Anything still running, such as an explanation waiting
+	// for the LLM, can't write after this, so a standby may take over.
+	store.Close()
+	if elector != nil {
+		releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := elector.Release(releaseCtx); err != nil {
+			log.Warn("leader election: couldn't release the lease; a standby takes over when it expires", "err", err)
+		}
+	}
+}
+
+const leaseName = "talam-server"
+
+func joinElection(cfg *rest.Config, namespace string, log *slog.Logger) *leader.Elector {
+	client, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		log.Error("leader election: building the Kubernetes client failed", "err", err)
+		os.Exit(1)
+	}
+	host, _ := os.Hostname() // the pod's name
+	id := make([]byte, 4)
+	_, _ = rand.Read(id)
+	e, err := leader.New(leader.Config{
+		Client: client, Namespace: namespace, Name: leaseName, Log: log,
+		// A restarted container has its pod's name but isn't the same process.
+		Identity: host + "_" + hex.EncodeToString(id),
+	})
+	if err != nil {
+		log.Error("leader election: configuration refused", "err", err)
+		os.Exit(1)
+	}
+	return e
 }
 
 // defaultFallbackProvider picks claude-cli when there's no API key but a

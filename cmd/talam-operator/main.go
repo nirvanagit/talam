@@ -1,4 +1,4 @@
-// Command talam-operator reconciles MeshDiagnostics into an agent Deployment
+// Command talam-operator reconciles TalamAgent into an agent Deployment
 // and RBAC, per docs/components/operator/README.md.
 package main
 
@@ -23,7 +23,7 @@ import (
 func main() {
 	kubeconfig := flag.String("kubeconfig", "", "path to kubeconfig (defaults to in-cluster, falls back to $KUBECONFIG)")
 	namespace := flag.String("namespace", "talam-system", "namespace to create agent Deployments/RBAC in")
-	interval := flag.Duration("reconcile-interval", 15*time.Second, "how often to reconcile MeshDiagnostics")
+	interval := flag.Duration("reconcile-interval", 15*time.Second, "how often to reconcile TalamAgent")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))

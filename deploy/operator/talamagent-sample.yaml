@@ -1,13 +1,12 @@
 # Applying this is what causes talam-operator to deploy talam-agent — see
-# docs/api/crds.md#meshdiagnostics. The talam-agent-credentials Secret
+# docs/api/crds.md#talamagent. The talam-agent-credentials Secret
 # (token, ca.crt) is created by `make deploy` (scripts/telltale-credentials.sh);
 # see docs/install.md for a real cluster.
 apiVersion: talam.dev/v1alpha1
-kind: MeshDiagnostics
+kind: TalamAgent
 metadata:
   name: kind-local
 spec:
-  serverEndpoint: http://talam-server.talam-system.svc:8443
   telltale:
     address: talam-server.talam-system.svc:9443
     credentialsSecret: talam-agent-credentials

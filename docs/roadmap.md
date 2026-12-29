@@ -22,14 +22,22 @@ talam is in active development. Here's what's planned.
 - Istio only (other meshes supported in v0.2+)
 - Manual approval required, and closing the loop needs an external system subscribed to `MeshResolution` in-cluster — no such system, no automatic apply, only the `kubectl` escape hatch
 - Single cluster per agent (federation in v0.2)
-- Agent↔server transport and the console are plain HTTP with no authentication — [ADR-0010](decisions/0010-telltale-agent-server-protocol.md) replaces it with an authenticated gRPC stream (Telltale), not yet implemented. Run talam on a trusted network.
+- Agent↔server transport and the console are plain HTTP with no authentication (fixed in v0.2 by [ADR-0010](decisions/0010-telltale-agent-server-protocol.md)). Run v0.1.0 on a trusted network.
 - talam-server is a single replica with a JSON file store on one PersistentVolumeClaim; no backup or retention until the Postgres store
 
 ---
 
 ## v0.2 (Q4 2026)
 
-**Multi-mesh support and richer external-system integration.**
+**Secure connections, multi-mesh support and richer external-system integration.**
+
+### Telltale and access control ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md))
+- [x] One encrypted, authenticated gRPC stream per agent, with a token per cluster
+- [x] HTTPS and API tokens for the console, `talamctl` and external systems, with roles and cluster scope
+- [x] Standby server replica with leader election
+- [x] Claim and lease for approved proposals, so two systems never apply the same fix
+- [x] Incident state on the server only: `MeshIncident` and `MeshResolution` removed, `MeshDiagnostics` renamed to `TalamAgent`
+- [ ] Mesh tools served by the agent over the same connection, and capped LLM follow-up questions
 
 ### Multi-Mesh
 - [ ] Analyzer backend for Linkerd
@@ -39,10 +47,10 @@ talam is in active development. Here's what's planned.
 
 ### External-System Integration
 talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-never-applies-remediation.md)) — this phase is about making the hand-off to whatever system does apply it richer, not about talam taking that job back.
-- [ ] `RemediationPolicy` CRD: define which proposals auto-*approve* (`spec.approved`), still purely advisory metadata for a subscribing system to honor or ignore
-- [ ] GitOps-native mode: render an approved proposal as a PR against the repo an external GitOps controller already reconciles from, instead of (or alongside) a raw `MeshResolution` patch
-- [ ] Reference `MeshResolution` watcher/controller (opt-in, not part of talam-agent) for clusters with no existing config-management system, so the `kubectl` escape hatch has an automatable alternative
-- [ ] Outcome-relay backpressure: surface in the dashboard when an approved `MeshResolution` has sat with no `status.outcome` for longer than expected — nothing subscribed, or the external system stalled
+- [ ] `RemediationPolicy` CRD: define which proposals are approved automatically; an external system still applies them
+- [ ] GitOps-native mode: render an approved proposal as a PR against the repo an external GitOps controller already reconciles from, instead of (or alongside) a raw patch
+- [ ] Reference consumer of the claim API (opt-in, not part of talam-agent) for clusters with no existing config-management system
+- [ ] Show in the console when an approved proposal has waited longer than expected for a claim or an outcome
 
 ### Fleet Management
 - [ ] Multi-cluster federation: correlate incidents across clusters

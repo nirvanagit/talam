@@ -60,9 +60,11 @@ type ProposalState string
 const (
 	ProposalPending  ProposalState = "Pending"
 	ProposalApproved ProposalState = "Approved"
-	ProposalRejected ProposalState = "Rejected"
-	ProposalApplied  ProposalState = "Applied"
-	ProposalFailed   ProposalState = "Failed"
+	// ProposalInProgress: an external system claimed it and is applying it.
+	ProposalInProgress ProposalState = "InProgress"
+	ProposalRejected   ProposalState = "Rejected"
+	ProposalApplied    ProposalState = "Applied"
+	ProposalFailed     ProposalState = "Failed"
 )
 
 // JSONPatchOp is one RFC 6902 operation. The LLM proposes these; the server
@@ -75,9 +77,9 @@ type JSONPatchOp struct {
 }
 
 // RemediationProposal is a structured fix proposed by the LLM gateway against
-// an Incident. talam-agent never applies it (ADR-0007) — it's synced down as
-// a MeshResolution for whatever external system (GitOps controller, existing
-// config pipeline, human via kubectl) is subscribed to act on it.
+// an Incident. talam never applies it (ADR-0007): an external system (GitOps
+// controller, config pipeline, a person) lists approved proposals over the
+// REST API, claims one, applies it and reports the outcome (ADR-0010).
 type RemediationProposal struct {
 	ID         string           `json:"id"`
 	IncidentID string           `json:"incidentId"`
@@ -101,6 +103,11 @@ type RemediationProposal struct {
 	CreatedAt time.Time     `json:"createdAt"`
 	DecidedAt *time.Time    `json:"decidedAt,omitempty"`
 	DecidedBy string        `json:"decidedBy,omitempty"`
+	// ClaimedBy holds the claim until ClaimExpires. If no outcome arrives by
+	// then the proposal returns to Approved, for another system to claim.
+	ClaimedBy    string     `json:"claimedBy,omitempty"`
+	ClaimID      string     `json:"claimId,omitempty"`
+	ClaimExpires *time.Time `json:"claimExpires,omitempty"`
 	// AppliedBy identifies the external system or person that reported an
 	// outcome for this proposal — distinct from DecidedBy, which is whoever
 	// approved it. Empty until that system reports (ADR-0007).
@@ -117,22 +124,32 @@ type RemediationProposal struct {
 	UnapprovedApply bool `json:"unapprovedApply,omitempty"`
 }
 
-// DecisionRequest is a CLI/UI approval or rejection of a proposal.
+// DecisionRequest approves or rejects a proposal. Who decided is the
+// authenticated caller, never part of the request.
 type DecisionRequest struct {
-	Approve   bool   `json:"approve"`
-	DecidedBy string `json:"decidedBy"`
-	Reason    string `json:"reason,omitempty"`
+	Approve bool   `json:"approve"`
+	Reason  string `json:"reason,omitempty"`
 }
 
-// OutcomeRequest is talam-agent forwarding what an external system reported
-// after it applied (or failed to apply) an approved proposal — talam-agent
-// is a relay here, never the actor (ADR-0007).
+// ClaimRequest claims an approved proposal before applying it.
+type ClaimRequest struct {
+	// LeaseSeconds is how long the claim holds (default 900, at most 3600).
+	// Claim again before it ends to extend it.
+	LeaseSeconds int `json:"leaseSeconds,omitempty"`
+	// ClaimID tells apart workers that share a token. Choose one per worker
+	// or run and send it again to extend the claim or retry a request whose
+	// answer was lost. Left out, the server makes one up.
+	ClaimID string `json:"claimId,omitempty"`
+}
+
+// OutcomeRequest reports what happened when the caller applied, or tried to
+// apply, a proposal. Who applied it is the authenticated caller.
 type OutcomeRequest struct {
-	Success bool `json:"success"`
-	// AppliedBy identifies the external system or person that reported this
-	// outcome — mirrors MeshResolutionStatus.AppliedBy. Optional.
-	AppliedBy string `json:"appliedBy,omitempty"`
-	Detail    string `json:"detail,omitempty"`
+	Success bool   `json:"success"`
+	Detail  string `json:"detail,omitempty"`
+	// ClaimID, if set, must be the current claim's, or for a correction the
+	// one the outcome was reported with.
+	ClaimID string `json:"claimId,omitempty"`
 }
 
 // TraceEventKind names one step in an incident's investigation trace
@@ -148,6 +165,8 @@ const (
 	TraceLLMPropose       TraceEventKind = "llm.propose"
 	TraceProposalCreated  TraceEventKind = "proposal.created"
 	TraceProposalDecided  TraceEventKind = "proposal.decided"
+	TraceProposalClaimed  TraceEventKind = "proposal.claimed"
+	TraceClaimExpired     TraceEventKind = "proposal.claim_expired"
 	TraceProposalOutcome  TraceEventKind = "proposal.outcome"
 )
 

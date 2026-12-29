@@ -5,7 +5,8 @@
 Every incident carries a **trace**: the ordered record of how talam reached what it shows. It records what the agent reported, which MCP tools were called and what they returned, what the LLM was asked and answered, and who decided what. Open an incident in the console to see it as a timeline, or fetch it with:
 
 ```bash
-curl -s localhost:8443/v1/incidents/<incident-id>/trace | jq
+curl -s --cacert "$TALAM_CA_FILE" -H @<(printf 'Authorization: Bearer %s' "$(cat "$TALAM_TOKEN_FILE")") \
+  "https://localhost:8443/v1/incidents/<incident-id>/trace" | jq
 ```
 
 ## Events
@@ -18,6 +19,8 @@ curl -s localhost:8443/v1/incidents/<incident-id>/trace | jq
 | `llm.explain`, `llm.propose` | `llm:<provider>` | LLM gateway | `system` prompt, `prompt` (the evidence sent), `response` (raw model output); `error` if the call failed or talam rejected the answer |
 | `proposal.created` | `talam-server` | store | proposal ID, target, patch |
 | `proposal.decided` | the person | store | proposal ID, reason |
+| `proposal.claimed` | the system that claimed it | store | proposal ID, when the lease ends |
+| `proposal.claim_expired` | talam-server | store | proposal ID, who held the claim |
 | `proposal.outcome` | the reporting system | store | proposal ID, detail, `unapprovedApply` |
 
 Every event also has `at`, `summary` and, where it applies, `durationMs`.
