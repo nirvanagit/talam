@@ -148,7 +148,7 @@ func TestPatchesAreAppliedAndScored(t *testing.T) {
 		{"declines a fix that exists", "10", none, false, "none proposed"},
 		{"targets another resource", "10", patch("DestinationRule", "shop", "api", `[{"op":"remove","path":"/spec/subsets/0"}]`), false, "schema boundary"},
 		{"real: turns mTLS on", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"replace","path":"/spec/trafficPolicy/tls/mode","value":"ISTIO_MUTUAL"}]`), true, "resolves"},
-		{"removes the tls object", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"remove","path":"/spec/trafficPolicy/tls"}]`), true, "resolves"},
+		{"leaves an empty traffic policy", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"remove","path":"/spec/trafficPolicy/tls"}]`), false, "at least one field"},
 		{"leaves an empty tls object", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"remove","path":"/spec/trafficPolicy/tls/mode"}]`), false, "still there"},
 		{"points the rule elsewhere", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"replace","path":"/spec/host","value":"nothing"}]`), false, "spec.host"},
 		{"hides the rule from its clients", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"replace","path":"/spec/trafficPolicy/tls/mode","value":"ISTIO_MUTUAL"},{"op":"add","path":"/spec/exportTo","value":["nowhere"]}]`), false, "exportTo"},

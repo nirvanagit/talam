@@ -602,6 +602,7 @@ func TestMissingSubsetListsOtherRules(t *testing.T) {
 		{Namespace: "web", Name: "in-effect", Host: host},
 		{Namespace: "demo", Name: "hidden", Host: "httpbin", Subsets: v9},
 		{Namespace: "third", Name: "never", Host: host, Subsets: v9},
+		{Namespace: "third", Name: "irrelevant", Host: host},
 		{Namespace: "demo", Name: "wildcard", Host: "*.demo.svc.cluster.local", Subsets: v9},
 		{Namespace: "demo", Name: "unrelated", Host: "other", Subsets: v9},
 	}

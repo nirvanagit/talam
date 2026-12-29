@@ -69,11 +69,13 @@ HTTP ports of the same workload behave as the rule intends.`,
 DestinationRule makes send anything else has its connection reset; an HTTP client
 sees 503 "upstream connect error or disconnect/reset before headers". Only clients
 that use this DestinationRule are affected.
-Mode ISTIO_MUTUAL in "setting" fixes it. For a wildcard host, that would also force
-mTLS on matching Services without a sidecar and break them. Removing the setting is
-right there, and usually works elsewhere, because Istio then picks mTLS by itself.
-Remove the whole "tls" object, not only its mode: an empty one still means
-DISABLE. Without a subset's own setting, the rule's applies. A
+The fix for one named host is mode ISTIO_MUTUAL in "setting". For a wildcard host,
+that would also force mTLS on matching Services without a sidecar and break them.
+There, the setting has to go, because Istio then picks mTLS by itself: the whole
+"tls" object, as an empty one still means DISABLE. If "tls" is the only field of its
+"trafficPolicy", the whole "trafficPolicy" has to go, because Istio refuses an empty
+one. The evidence doesn't show whether it is, so propose no patch for a wildcard host.
+Without a subset's own setting, the rule's applies. A
 "portLevelSettings" entry never inherits: without "tls", Istio picks mTLS by itself
 for that port.`,
 

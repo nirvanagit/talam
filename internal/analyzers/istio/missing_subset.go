@@ -203,6 +203,9 @@ func otherRules(st *istiostate.State, idx drIndexes, inEffect []istiostate.Desti
 		for _, s := range dr.Subsets {
 			defines = defines || s.Name == subset
 		}
+		if !defines && !lookedUp[dr.Namespace] {
+			continue // it can neither serve these clients nor get in the way
+		}
 		rule := map[string]any{
 			"destinationRule": dr.Namespace + "/" + dr.Name, "host": dr.Host,
 			"definesSubset": defines, "namespaceIsLookedUp": lookedUp[dr.Namespace],
