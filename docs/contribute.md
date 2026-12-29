@@ -48,6 +48,7 @@ talam/
 ├── pkg/                   # Shared wire types and the Analyzer interface
 ├── deploy/                # Kubernetes manifests (CRDs, RBAC, deployments, demo mesh)
 ├── scripts/               # kind config, Istio install, end-to-end verify
+├── site/                  # Project website, one HTML file; .github/workflows/pages.yaml publishes it
 └── docs/                  # Architecture and design documentation (markdown)
 ```
 
