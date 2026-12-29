@@ -39,6 +39,7 @@ talam is in active development. Here's what's planned.
 - ✅ Mesh tools served by the agent over the same connection, and capped LLM follow-up questions
 - ✅ Seven analyzers for common production failures, and the scenario lab that checks each against a live cluster ([catalog](api/analyzer-catalog.md))
 - ✅ Metrics endpoint for incidents, proposals and connected clusters
+- ✅ Vulnerability watch: which clusters run an Istio version listed in Istio's security bulletins ([ADR-0013](decisions/0013-vulnerability-watch.md))
 
 **Known limitations:**
 - Istio only

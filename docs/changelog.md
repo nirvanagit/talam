@@ -4,14 +4,11 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ## [Unreleased]
 
-### Added
-
-- **Security page: which clusters run an Istio version with a published vulnerability** ([ADR-0013](decisions/0013-vulnerability-watch.md)). Agents report the versions of the control plane, sidecars, gateways and ztunnel. talam-server reads Istio's security bulletins and CISA's known exploited vulnerabilities every 6 hours and compares them. The console shows the bulletins, the first release none of them lists, and the workloads that still run the old version. Also at `GET /v1/security` and in `/metrics`. It reports only: it opens no incident and changes nothing.
-- **Upgrade notes.** talam-server now makes outbound HTTPS calls to `api.github.com` and `raw.githubusercontent.com`; nothing about your clusters is sent. Turn it off with `-advisories=false`, or use a mirror. Server and agents can be upgraded in either order; a cluster shows "not reported" until its agent is upgraded.
+Nothing yet.
 
 ## [v0.2.0] — 2026-12-28
 
-**Secure connections, and more to find.** The REST API, the console and agent connections are encrypted and need a token. Incidents live on the server, a second server can stand by, and the server can look at any cluster through its agent. Seven new analyzers cover common production failures.
+**Secure connections, and more to find.** The REST API, the console and agent connections are encrypted and need a token. Incidents live on the server, a second server can stand by, and the server can look at any cluster through its agent. Seven new analyzers cover common production failures, and the console shows which clusters run an Istio version with a published vulnerability.
 
 **This release breaks v0.1.0 setups.** Agents need new credentials, the REST API and console need HTTPS and a token, and `MeshDiagnostics` is now `TalamAgent`. Follow [Upgrade from v0.1.0](install.md#upgrade-from-v010); incidents and proposals are kept.
 
@@ -67,6 +64,11 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 - **Certificate expiry:** talam-server logs when its Telltale certificate expires, warns every hour in the last 30 days, and shows `telltaleCertNotAfter` in `GET /v1/stats`.
 - `make proto-breaking` (in CI) refuses an incompatible change to `telltale.proto`. `ResourceRef` has an API `group`, so a Gateway API `Gateway` and an Istio `Gateway` can't share an incident.
 - `make deploy` creates the Telltale credentials for the local kind cluster once (`scripts/telltale-credentials.sh`) and keeps them on later runs.
+
+### Added: vulnerability watch
+
+- **Security page: which clusters run an Istio version with a published vulnerability** ([ADR-0013](decisions/0013-vulnerability-watch.md)). Agents report the versions of the control plane, sidecars, gateways and ztunnel. talam-server reads Istio's security bulletins and CISA's known exploited vulnerabilities every 6 hours and compares them. The console shows the bulletins, the first release none of them lists, and the workloads that still run the old version. Also at `GET /v1/security` and in `/metrics`. It reports only: it opens no incident and changes nothing.
+- **Upgrade notes.** talam-server now makes outbound HTTPS calls to `api.github.com` and `raw.githubusercontent.com`; nothing about your clusters is sent. Turn it off with `-advisories=false`, or use a mirror. Server and agents can be upgraded in either order; a cluster shows "not reported" until its agent is upgraded.
 
 ### Added: analyzers
 
