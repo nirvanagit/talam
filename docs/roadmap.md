@@ -27,17 +27,29 @@ talam is in active development. Here's what's planned.
 
 ---
 
-## v0.2 (Q4 2026)
+## v0.2 (v0.2.0, released 2026-12-28)
 
-**Secure connections, multi-mesh support and richer external-system integration.**
+**Secure connections and access control ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md)), and seven more analyzers.**
 
-### Telltale and access control ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md))
-- [x] One encrypted, authenticated gRPC stream per agent, with a token per cluster
-- [x] HTTPS and API tokens for the console, `talamctl` and external systems, with roles and cluster scope
-- [x] Standby server replica with leader election
-- [x] Claim and lease for approved proposals, so two systems never apply the same fix
-- [x] Incident state on the server only: `MeshIncident` and `MeshResolution` removed, `MeshDiagnostics` renamed to `TalamAgent`
-- [x] Mesh tools served by the agent over the same connection, and capped LLM follow-up questions
+- ✅ One encrypted, authenticated gRPC stream per agent, with a token per cluster
+- ✅ HTTPS and API tokens for the console, `talamctl` and external systems, with roles and cluster scope
+- ✅ Standby server replica with leader election
+- ✅ Claim and lease for approved proposals, so two systems never apply the same fix
+- ✅ Incident state on the server only: `MeshIncident` and `MeshResolution` removed, `MeshDiagnostics` renamed to `TalamAgent`
+- ✅ Mesh tools served by the agent over the same connection, and capped LLM follow-up questions
+- ✅ Seven analyzers for common production failures, and the scenario lab that checks each against a live cluster ([catalog](api/analyzer-catalog.md))
+- ✅ Metrics endpoint for incidents, proposals and connected clusters
+
+**Known limitations:**
+- Istio only
+- One active server at a time, with a JSON file store on one volume; no backup or retention until the Postgres store
+- No single sign-on, rate limiting or token expiry
+
+---
+
+## Next
+
+**Multi-mesh support and richer external-system integration.** Planned for v0.2 at first; not in v0.2.0.
 
 ### Multi-Mesh
 - [ ] Analyzer backend for Linkerd

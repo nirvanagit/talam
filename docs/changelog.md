@@ -4,6 +4,16 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [v0.2.0] — 2026-12-28
+
+**Secure connections, and more to find.** Every connection to talam-server is encrypted and needs a token. Incidents live on the server, a second server can stand by, and the server can look at any cluster through its agent. Seven new analyzers cover common production failures.
+
+**This release breaks v0.1.0 setups.** Agents need new credentials, the REST API and console need HTTPS and a token, and `MeshDiagnostics` is now `TalamAgent`. Follow [Upgrade from v0.1.0](install.md#upgrade-from-v010); incidents and proposals are kept.
+
+Still a preview: there is no single sign-on, rate limiting, backup or retention yet.
+
 ### Changed — Breaking
 
 Every connection to talam-server is now encrypted and authenticated, and incidents live on the server only ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md)). To upgrade an existing v0.1.0 install, follow [Upgrade from v0.1.0](install.md#upgrade-from-v010).
@@ -30,7 +40,7 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 - **talam-server reads one Secret by name:** `talam-llm-credentials`. Before, its Role could read every Secret in `talam-system`, which would now include a co-located agent's plaintext token. If your `ModelBinding` names another Secret, add it to the Role's `resourceNames`.
 - **Agent pods** run as a non-root user (65532), with a read-only root filesystem and every capability dropped. The talam-server container also has a read-only root filesystem and drops every capability.
 
-### Added
+### Added: connections, access and the server
 
 - **Tools over Telltale.** talam-server looks at an incident's cluster through read-only MCP tools the agent serves, so explanations use live state in every cluster, not only the server's own. Eight tools return selected fields of Istio resources, Services and pods. The agent enforces `TalamAgent.spec.tools` (namespaces, calls per minute) and logs every call. See [the agent's tools](components/agent/tools.md).
 - **LLM follow-up calls, off by default.** With `spec.tools.llmFollowUps: true`, the LLM may choose up to 3 more tool calls per incident before it explains it. The trace shows each request before it is sent.
@@ -54,7 +64,7 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 - `make proto-breaking` (in CI) refuses an incompatible change to `telltale.proto`. `ResourceRef` has an API `group`, so a Gateway API `Gateway` and an Istio `Gateway` can't share an incident.
 - `make deploy` creates the Telltale credentials for the local kind cluster once (`scripts/telltale-credentials.sh`) and keeps them on later runs.
 
-### Added
+### Added: analyzers
 
 - **Five analyzers for common production failures** ([catalog](api/analyzer-catalog.md)):
   - `istio.virtualservice.missing-subset`: a route names a subset the DestinationRule in effect doesn't define (503 `NC`).
@@ -217,7 +227,7 @@ None (initial release).
 - [ ] Analyzer support for Linkerd, Amazon Mesh
 - [ ] Auto-*approval* policies (`spec.approved` set automatically for allowlisted low-risk classes — still never applied by talam itself, see [ADR-0007](decisions/0007-agent-never-applies-remediation.md)); GitOps-native mode (proposals rendered as PRs)
 - [ ] Cluster federation (multi-cluster incident correlation)
-- [ ] Authenticated agent↔server transport and console ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md))
+- [x] Authenticated agent↔server transport and console, in v0.2.0 ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md))
 - [ ] More policy checks, admin-written CEL checks, compliance history
 - [ ] Slack/email notifications
 - [ ] Prometheus metrics (scan latency, proposal quality, apply success rate)

@@ -2,7 +2,7 @@
 
 Install a published talam release on an existing Kubernetes cluster that runs Istio. To try talam on a throwaway local cluster built from source, use [Getting Started](getting-started.md) instead.
 
-This page describes the current development version. Agents, people and scripts all need credentials to talk to talam-server (step 2). To install v0.1.0 itself, follow [this page at v0.1.0](https://github.com/nirvanagit/talam/blob/v0.1.0/docs/install.md). To move from v0.1.0 to this version, see [Upgrade from v0.1.0](#upgrade-from-v010).
+This page is for v0.2.0 and later. Agents, people and scripts all need credentials to talk to talam-server (step 2). To install v0.1.0 itself, follow [this page at v0.1.0](https://github.com/nirvanagit/talam/blob/v0.1.0/docs/install.md). To move from v0.1.0, see [Upgrade from v0.1.0](#upgrade-from-v010).
 
 > **Preview.** Every connection to talam-server is encrypted and authenticated ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md)), but there is no single sign-on, rate limiting or lockout yet. Keep port 8443 off the public internet. See [SECURITY.md](../SECURITY.md).
 
@@ -16,7 +16,7 @@ This page describes the current development version. Agents, people and scripts 
 ## 1. Install talam
 
 ```bash
-VERSION=vX.Y.Z   # the release you're installing
+VERSION=v0.2.0   # the release you're installing
 BASE=https://github.com/nirvanagit/talam/releases/download/$VERSION
 
 kubectl apply -f $BASE/talam-crds.yaml
