@@ -31,7 +31,8 @@ every namespace, so exporting it changes nothing.
 If a rule that applies to these clients hides the one with the subset, the subset
 can be added to it. If its workloadSelector leaves them out, that doesn't help:
 delete that rule, or add a rule without a selector, with the subset, in the client's
-namespace.
+namespace. In the root namespace, that rule's "exportTo" must name the namespace; in
+no case may it be only ".", because Istio then merges it into the other rule.
 If a rule with "definesSubset" and "namespaceIsLookedUp" true is listed, the subset
 exists and the fault is usually in a DestinationRule. Then a patch to the
 VirtualService would only hide the problem.

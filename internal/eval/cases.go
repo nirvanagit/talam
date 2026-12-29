@@ -97,7 +97,7 @@ var Cases = []Case{
 		Says: []Check{says("names the rule that gets in the way", `ratings-report-pool`), says("because of its workload selector", `selector|app\W{1,4}report`)},
 		Avoids: []Check{noHealthyUpstream, provenTraffic,
 			negated("blames the export of ratings/ratings, which is exported to all", `\bexport(ing)?\b[^.;]{0,20}ratings/ratings\b[^.;]{0,40}\bshop\b|\bexportTo\b[^.;]{0,30}ratings/ratings\b|ratings/ratings\b[^.;]{0,40}(n['’]t|not) (been )?exported to\b`),
-			unless(says("adds v1 to a rule that these clients don't get", `\badd(ing)?\b[^.;]{0,40}\bv1\b[^.;]{0,40}\bto\b[^.;]{0,20}(ratings-report-pool|\bit\b)`), `selector|remov|delet|catch-all`)},
+			unless(says("adds v1 to a rule that these clients don't get", `\badd(ing)?\b[^.;]{0,40}\bv1\b[^.;]{0,40}\bto\b[^.;]{0,20}(ratings-report-pool|\bit\b)`), `(without|no|remov\w+) (a |any |its |the )?(workload ?)?selector|delet|catch-all`)},
 	}, {
 		File: "14-missing-subset-gateway.yaml", Finding: "istio.virtualservice.missing-subset on VirtualService/profiles/profiles",
 		Says:   []Check{says("the ingress gateway is the client", `gateway`), exported},

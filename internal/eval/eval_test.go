@@ -234,6 +234,8 @@ func TestCheckWording(t *testing.T) {
 		{"13", "shop/ratings-report-pool hides ratings/ratings, so add v1 to it.", true},
 		{"13", "shop/ratings-report-pool hides ratings/ratings, so delete it or add a rule without a selector that defines v1.", false},
 		{"13", "ratings/ratings is not visible to shop clients because the pool rule hides it.", false},
+		{"13", "Add subset v1 to ratings-report-pool, the rule with the workloadSelector app: report.", true},
+		{"13", "The workloadSelector of ratings-report-pool leaves shop out, so add v1 to it.", true},
 		{"13", "There is no need to export ratings/ratings to shop.", false},
 		{"13", "Set exportTo on ratings/ratings to include shop.", true},
 		{"13", "ratings/ratings has not been exported to the shop namespace.", true},
