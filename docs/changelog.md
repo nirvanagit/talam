@@ -56,7 +56,7 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
   - Every report is acknowledged (ACK) or refused with a reason (NACK).
   - The server applies an unchanged report only once, including after a restart, and resolves an incident only when the analyzer that raised it ran.
   - One agent per cluster: a newer stream supersedes an older one, and the superseded agent waits 5 minutes before trying again.
-  - Tokens can be rotated with no downtime (two per cluster), and a revoked token ends its stream once the kubelet has updated the mounted Secret (about a minute), or at once if you restart talam-server.
+  - Tokens can be rotated with no downtime (two per cluster), and a revoked token ends its stream once the kubelet has updated the mounted Secret (up to about two minutes), or at once if you restart talam-server.
   - Streams end after at most 30 minutes, and on shutdown the server says Goodbye.
   - Agents reconnect with jittered exponential backoff.
   - Policy sets are pushed to agents as soon as they change.
@@ -78,9 +78,15 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 - **Fewer false incidents from the v0.1.0 analyzers.** `orphaned-subset` and `unbound-selector` count pods that are starting as live, so a rollout no longer opens and then resolves an incident. `dangling-host` no longer reports VirtualServices that Istio ignores.
 - **Scenario lab** (`deploy/scenarios`, `make scenarios`): each misconfiguration on a live kind cluster next to a healthy namespace, showing what a client actually gets.
 
+### Fixed
+
+- **The LLM sees only the latest scan's findings.** It used to get an incident's older findings too, and when an incident came back, only those. The proposed patch was also pinned to the resource's oldest known version, so the API server refused it.
+
 ### Known limitations
 
 - `TalamAgent.spec.scanInterval` has no effect, as in v0.1.0: every agent scans every 30 seconds.
+- An incident whose explanation failed, for example because there was no LLM credential yet, isn't explained again until it resolves and comes back.
+- An incident that comes back gets no new proposal if it already has one that wasn't rejected and didn't fail. The old patch is then refused if the resource has changed.
 
 ## [v0.1.0] — 2026-12-28
 

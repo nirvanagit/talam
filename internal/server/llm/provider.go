@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -182,10 +183,11 @@ func (g *Gateway) Propose(ctx context.Context, inc api.Incident, explanation str
 }
 
 // targetResourceVersion looks up the resourceVersion talam collected for the
-// finding whose Resource matches target — the only source of truth for it;
-// see RemediationProposal.TargetResourceVersion.
+// newest finding whose Resource matches target — the only source of truth for
+// it; see RemediationProposal.TargetResourceVersion. An incident also keeps
+// older findings, whose version the resource no longer has.
 func targetResourceVersion(inc api.Incident, target mesh.ResourceRef) (string, bool) {
-	for _, f := range inc.Findings {
+	for _, f := range slices.Backward(inc.Findings) {
 		if f.Resource != target {
 			continue
 		}

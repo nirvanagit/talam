@@ -92,6 +92,25 @@ func TestProposeAcceptsValidPatch(t *testing.T) {
 	}
 }
 
+// A reopened incident still holds findings from before the resource changed.
+// A patch pinned to one of those versions could never be applied.
+func TestProposePinsTheNewestVersion(t *testing.T) {
+	inc := testIncident()
+	newest := inc.Findings[0]
+	newest.RawEvidence = map[string]any{"resourceVersion": "456"}
+	inc.Findings = append(inc.Findings, newest)
+	g := &Gateway{ProviderFunc: func() Provider {
+		return &fakeProvider{response: `{"summary":"x","riskTier":"Low","target":{"kind":"DestinationRule","namespace":"demo","name":"httpbin"},"patch":[{"op":"remove","path":"/spec/subsets/1"}]}`}
+	}}
+	p, err := g.Propose(context.Background(), inc, "explanation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.TargetResourceVersion != "456" || p.Patch[0].Value != "456" {
+		t.Errorf("pinned to %q, patch tests %v; want 456", p.TargetResourceVersion, p.Patch[0].Value)
+	}
+}
+
 func TestProposeRejectsPathThatOnlyLooksLikeSpec(t *testing.T) {
 	g := &Gateway{ProviderFunc: func() Provider {
 		return &fakeProvider{response: `{"summary":"x","riskTier":"Low","target":{"kind":"DestinationRule","namespace":"demo","name":"httpbin"},"patch":[{"op":"replace","path":"/specialFieldThatIsntSpec","value":1}]}`}
