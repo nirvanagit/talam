@@ -172,8 +172,9 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 
 	if err := c.each(ctx, gvrServiceEntries, func(u *unstructured.Unstructured) {
 		hosts, _, _ := unstructured.NestedStringSlice(u.Object, "spec", "hosts")
+		exportTo, _, _ := unstructured.NestedStringSlice(u.Object, "spec", "exportTo")
 		st.ServiceEntries = append(st.ServiceEntries, istiostate.ServiceEntry{
-			Namespace: u.GetNamespace(), Name: u.GetName(), Hosts: hosts, ResourceVersion: u.GetResourceVersion(),
+			Namespace: u.GetNamespace(), Name: u.GetName(), Hosts: hosts, ExportTo: exportTo, ResourceVersion: u.GetResourceVersion(),
 		})
 	}); err != nil {
 		return nil, err

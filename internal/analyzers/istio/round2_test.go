@@ -634,6 +634,15 @@ func TestMissingSubsetServiceEntryHost(t *testing.T) {
 	if got := run(t, MissingSubset{}, s); len(got) != 0 {
 		t.Errorf("the exported rule applies, got %+v", got)
 	}
+	own := st.ServiceEntries
+	st.ServiceEntries = append([]istiostate.ServiceEntry{
+		{Namespace: "web", Name: "wildcard", Hosts: []string{"*.example.com"}},
+		{Namespace: "other", Name: "private", Hosts: []string{"api.example.com"}, ExportTo: []string{"."}},
+	}, own...)
+	if got := run(t, MissingSubset{}, s); len(got) != 0 {
+		t.Errorf("the visible entry with the exact host owns it, got %+v", got)
+	}
+	st.ServiceEntries = own
 	st.DestinationRules[0].ExportTo = []string{"."}
 	got := run(t, MissingSubset{}, s)
 	if len(got) != 1 {

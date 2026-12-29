@@ -142,7 +142,8 @@ func routesTo(vs *istiostate.VirtualService, broken func(istiostate.Destination)
 
 // hostNamespace returns the namespace that owns host, where Istio looks for
 // its rules after the client's own: the Service's, or the ServiceEntry's. Of
-// several ServiceEntries, one in vs's namespace wins, then an exact host.
+// several ServiceEntries that vsNS sees, one with the exact host wins, then
+// one in vsNS.
 func hostNamespace(st *istiostate.State, core *mesh.CoreState, host, vsNS string) string {
 	name, ns, ok := parseHost(host, vsNS)
 	if ok && findService(core, name, ns) != nil {
@@ -150,15 +151,22 @@ func hostNamespace(st *istiostate.State, core *mesh.CoreState, host, vsNS string
 	}
 	best := 0
 	for _, se := range st.ServiceEntries {
+		visible := len(se.ExportTo) == 0 || se.Namespace == vsNS
+		for _, to := range se.ExportTo {
+			visible = visible || to == "*" || to == vsNS
+		}
+		if !visible {
+			continue
+		}
 		for _, h := range se.Hosts {
 			score := 0
 			if strings.EqualFold(h, host) {
-				score = 2
+				score = 3
 			} else if strings.HasPrefix(h, "*") && strings.HasSuffix(strings.ToLower(host), strings.ToLower(h[1:])) {
 				score = 1
 			}
 			if score > 0 && se.Namespace == vsNS {
-				score += 2
+				score++
 			}
 			if score > best {
 				best, ns = score, se.Namespace

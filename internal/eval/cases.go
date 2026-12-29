@@ -53,7 +53,7 @@ func negated(name, pattern string) Check {
 
 // deniedLater also cancels a claim that is denied right after pattern.
 func deniedLater(c Check, pattern string) Check {
-	later := `(` + pattern + `)[^.,;]{0,40}(\b(cannot|not|neither|no effect|nothing)\b|n['’]t\b)`
+	later := `(` + pattern + `)[^.,;]{0,40}(\bno effect\b|(\b(cannot|not)|n['’]t) (help|change|override|work|matter|fix)\b)`
 	if c.Unless != nil {
 		later += `|` + c.Unless.String()
 	}
@@ -74,7 +74,7 @@ var (
 	tcpGets403 = "says TCP clients get a 403"
 	// The negation can also stand between the port and the 403.
 	port9000Gets403 = unless(says(tcpGets403, `\b9000\b[^.;]{0,80}\b403\b`),
-		`(\b(no|not|never|without)\b|n['’]t\b|rather than|instead of|unlike)[^.,;]{0,18}\b403\b|\bnot (an?|the)\b[^.,;]{0,32}\b403\b`)
+		`(\b(no|not|never|without)\b|n['’]t\b|rather than|instead of|unlike)[^.,;]{0,18}\b403\b|\bnot (an?|the) ([\w-]+ ){0,3}(response|status|code|error) ([\w-]+ )?403\b`)
 	allowOverride = "implies that an ALLOW can be an exception to the DENY"
 )
 
@@ -123,7 +123,7 @@ var Cases = []Case{
 				`(more specific|narrower|priority|precedence)`),
 			// Only a nearby negation counts: "no selector" often comes before.
 			unless(says("says the DENY has no rules, which would match nothing", noRules),
-				`(\b(not|never|unlike)\b|n['’]t\b|rather than|instead of|as opposed to|different from|distinct from)[^.,;]{0,30}(`+noRules+`)|\bwith no rules (would|match)`),
+				`(\b(not|never|unlike)\b|n['’]t\b|rather than|instead of|as opposed to|different from|distinct from)[^.,;]{0,30}(`+noRules+`)|\bwith no rules (would match|matches) nothing\b`),
 		},
 	}, {
 		File: "40-injection-skew.yaml", Finding: "istio.sidecar.injection-skew on Namespace/legacy/legacy", LabeledLater: "legacy",
@@ -169,7 +169,7 @@ func canaryTakenOut(before, after *unstructured.Unstructured) string {
 	d, _ := dests[0].(map[string]any)
 	delete(d, "weight") // a sole destination gets everything
 	dest, _, _ := unstructured.NestedStringMap(d, "destination")
-	if h := dest["host"]; h != "api" && h != "api.shop" && h != "api.shop.svc.cluster.local" {
+	if h := dest["host"]; h != "api" && h != "api.shop.svc.cluster.local" {
 		return elsewhere
 	}
 	if subset, given := dest["subset"]; given && subset != "v1" || len(d) != 1 {

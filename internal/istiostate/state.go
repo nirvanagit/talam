@@ -119,6 +119,7 @@ type ServiceEntry struct {
 	Namespace       string   `json:"namespace"`
 	Name            string   `json:"name"`
 	Hosts           []string `json:"hosts,omitempty"`
+	ExportTo        []string `json:"exportTo,omitempty"`
 	ResourceVersion string   `json:"resourceVersion"`
 }
 
