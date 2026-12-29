@@ -117,11 +117,11 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 			}
 			name, _, _ := unstructured.NestedString(sm, "name")
 			labels, _, _ := unstructured.NestedStringMap(sm, "labels")
-			tls, _, _ := unstructured.NestedString(sm, "trafficPolicy", "tls", "mode")
+			tls := tlsMode(sm, "trafficPolicy", "tls")
 			dr.Subsets = append(dr.Subsets, istiostate.Subset{Name: name, Labels: labels, TLSMode: tls,
 				PortTLSModes: portTLSModes(sm, "trafficPolicy", "portLevelSettings")})
 		}
-		dr.TLSMode, _, _ = unstructured.NestedString(u.Object, "spec", "trafficPolicy", "tls", "mode")
+		dr.TLSMode = tlsMode(u.Object, "spec", "trafficPolicy", "tls")
 		dr.PortTLSModes = portTLSModes(u.Object, "spec", "trafficPolicy", "portLevelSettings")
 		st.DestinationRules = append(st.DestinationRules, dr)
 	}); err != nil {
@@ -138,20 +138,27 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		vs.ExportTo, _, _ = unstructured.NestedStringSlice(u.Object, "spec", "exportTo")
 		for _, proto := range []string{"http", "tcp", "tls"} {
 			routes, _, _ := unstructured.NestedSlice(u.Object, "spec", proto)
-			for _, r := range routes {
+			for i, r := range routes {
 				rm, ok := r.(map[string]any)
 				if !ok {
 					continue
 				}
 				dests, _, _ := unstructured.NestedSlice(rm, "route")
-				for _, d := range dests {
+				match, _, _ := unstructured.NestedSlice(rm, "match")
+				route := istiostate.Route{
+					Path:  fmt.Sprintf("/spec/%s/%d", proto, i),
+					Match: istiostate.MatchConditions(match), Destinations: len(dests),
+				}
+				vs.Routes = append(vs.Routes, route)
+				for j, d := range dests {
 					dm, ok := d.(map[string]any)
 					if !ok {
 						continue
 					}
 					if host, _, _ := unstructured.NestedString(dm, "destination", "host"); host != "" {
 						vs.DestinationHosts = append(vs.DestinationHosts, host)
-						d := istiostate.Destination{Host: host}
+						d := istiostate.Destination{Host: host, Route: route.Path, Path: fmt.Sprintf("%s/route/%d", route.Path, j)}
+						d.Weight, _, _ = unstructured.NestedInt64(dm, "weight")
 						d.Subset, _, _ = unstructured.NestedString(dm, "destination", "subset")
 						d.Port, _, _ = unstructured.NestedInt64(dm, "destination", "port", "number")
 						vs.Destinations = append(vs.Destinations, d)
@@ -175,8 +182,9 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 
 	if err := c.each(ctx, gvrServiceEntries, func(u *unstructured.Unstructured) {
 		hosts, _, _ := unstructured.NestedStringSlice(u.Object, "spec", "hosts")
+		exportTo, _, _ := unstructured.NestedStringSlice(u.Object, "spec", "exportTo")
 		st.ServiceEntries = append(st.ServiceEntries, istiostate.ServiceEntry{
-			Namespace: u.GetNamespace(), Name: u.GetName(), Hosts: hosts, ResourceVersion: u.GetResourceVersion(),
+			Namespace: u.GetNamespace(), Name: u.GetName(), Hosts: hosts, ExportTo: exportTo, ResourceVersion: u.GetResourceVersion(),
 		})
 	}); err != nil {
 		return nil, err
@@ -227,10 +235,11 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		ap.RuleCount = len(rules)
 		for _, r := range rules {
 			rm, _ := r.(map[string]any)
+			rule := authzRule(rm)
 			if isEmptyList(rm["from"]) && isEmptyList(rm["to"]) && isEmptyList(rm["when"]) {
-				ap.MatchesAll = true // a rule with no conditions matches every request
+				ap.MatchesAll, rule.Unconditional = true, true // it matches every request
 			}
-			ap.Rules = append(ap.Rules, authzRule(rm))
+			ap.Rules = append(ap.Rules, rule)
 		}
 		st.AuthorizationPolicies = append(st.AuthorizationPolicies, ap)
 	})
@@ -403,6 +412,20 @@ func nestedString(u *unstructured.Unstructured, fields ...string) string {
 	return v
 }
 
+// tlsMode returns the mode of a client TLS setting, or "" when there is no
+// such setting. DISABLE is the default of the mode field, so a setting
+// without one turns mTLS off.
+func tlsMode(obj map[string]any, fields ...string) string {
+	if v, found, _ := unstructured.NestedFieldNoCopy(obj, fields...); !found || v == nil {
+		return ""
+	}
+	mode, _, _ := unstructured.NestedString(obj, append(fields[:len(fields):len(fields)], "mode")...)
+	if mode == "" {
+		return "DISABLE"
+	}
+	return mode
+}
+
 // portTLSModes reads a portLevelSettings list into port number -> TLS mode,
 // keeping the first entry per port (istiod uses the first match) and
 // recording entries that set no TLS as "", since they still replace the
@@ -426,7 +449,7 @@ func portTLSModes(obj map[string]any, fields ...string) map[string]string {
 		if _, dup := out[key]; dup {
 			continue
 		}
-		out[key], _, _ = unstructured.NestedString(pm, "tls", "mode")
+		out[key] = tlsMode(pm, "tls")
 	}
 	return out
 }

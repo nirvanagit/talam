@@ -3,6 +3,8 @@ package istio
 import (
 	"context"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 
 	"github.com/nirvanagit/talam/internal/istiostate"
@@ -56,9 +58,10 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 				continue
 			}
 			seen[d.Host+"/"+d.Subset] = true
-			_, svcNS, _ := parseHost(d.Host, vs.Namespace)
+			svcNS := hostNamespace(st, &snap.Core, d.Host, vs.Namespace)
 			host := resolvedHost(d.Host, vs.Namespace)
 			var affected []string
+			var losers []client
 			var rules []istiostate.DestinationRule
 			seenRule := map[*consolidatedRule]bool{}
 			for _, c := range clients {
@@ -67,6 +70,7 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 					continue
 				}
 				affected = append(affected, c.name)
+				losers = append(losers, c)
 				if rule != nil && !seenRule[rule] {
 					seenRule[rule] = true
 					rules = append(rules, rule.rules...)
@@ -75,6 +79,8 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 			if len(affected) == 0 {
 				continue
 			}
+			hidden := otherRules(st, idx, rules, losers, svcNS, host, d.Subset)
+			routes, others := routesTo(vs, func(x istiostate.Destination) bool { return x.Host == d.Host && x.Subset == d.Subset })
 			related := make([]mesh.ResourceRef, 0, len(rules))
 			for _, r := range rules {
 				related = append(related, mesh.ResourceRef{Kind: "DestinationRule", Namespace: r.Namespace, Name: r.Name})
@@ -90,7 +96,9 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 				RelatedRefs: related,
 				RawEvidence: map[string]any{
 					"host": d.Host, "subset": d.Subset, "reason": why,
-					"destinationRules": len(rules), "affectedClients": capped(affected), "affectedClientCount": len(affected),
+					"routes": capped(routes), "routeCount": len(routes), "otherRoutes": others,
+					"destinationRules": len(rules), "otherRulesForHost": capped(hidden), "otherRulesForHostCount": len(hidden),
+					"clientsWithThisRoute": capped(affected), "clientsWithThisRouteCount": len(affected),
 					"resourceVersion": vs.ResourceVersion,
 				},
 				DetectedAt: snap.CollectedAt,
@@ -99,6 +107,259 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 		}
 	}
 	return findings, nil
+}
+
+// routeEvidence says which requests a broken destination concerns, and where
+// it is in the VirtualService, which a patch needs.
+type routeEvidence struct {
+	Path            string     `json:"path"`
+	Match           [][]string `json:"match"`
+	Destinations    int        `json:"destinationsInRoute"`
+	DestinationPath string     `json:"destinationPath"`
+	Weight          int64      `json:"weight,omitempty"`
+}
+
+// routesTo returns vs's destinations that broken selects,
+// each with its route, and how many routes have no such destination.
+func routesTo(vs *istiostate.VirtualService, broken func(istiostate.Destination) bool) (hits []routeEvidence, others int) {
+	hits = []routeEvidence{}
+	for _, r := range vs.Routes {
+		hit := false
+		for _, d := range vs.Destinations {
+			if d.Route != r.Path || !broken(d) {
+				continue
+			}
+			hit = true
+			match := r.Match
+			if match == nil {
+				match = [][]string{}
+			}
+			hits = append(hits, routeEvidence{Path: r.Path, Match: match, Destinations: r.Destinations, DestinationPath: d.Path, Weight: d.Weight})
+		}
+		if !hit {
+			others++
+		}
+	}
+	return hits, others
+}
+
+// hostNamespace returns the namespace that owns host, where Istio looks for
+// its rules after the client's own: the Service's, or the ServiceEntry's. Of
+// several ServiceEntries that vsNS sees, one with the exact host wins, then
+// one in vsNS.
+func hostNamespace(st *istiostate.State, core *mesh.CoreState, host, vsNS string) string {
+	name, ns, ok := parseHost(host, vsNS)
+	if ok && findService(core, name, ns) != nil {
+		return ns
+	}
+	best := 0
+	for _, se := range st.ServiceEntries {
+		visible := len(se.ExportTo) == 0 || se.Namespace == vsNS
+		for _, to := range se.ExportTo {
+			visible = visible || to == "*" || to == vsNS
+		}
+		if !visible {
+			continue
+		}
+		for _, h := range se.Hosts {
+			score := 0
+			if strings.EqualFold(h, host) {
+				score = 3
+			} else if strings.HasPrefix(h, "*") && strings.HasSuffix(strings.ToLower(host), strings.ToLower(h[1:])) {
+				score = 1
+			}
+			if score > 0 && se.Namespace == vsNS {
+				score++
+			}
+			if score > best {
+				best, ns = score, se.Namespace
+			}
+		}
+	}
+	return ns
+}
+
+// otherRules returns the DestinationRules that match host but aren't in
+// effect, with what limits who uses them. They tell a subset that nobody
+// defined from one whose rule these clients don't get, and may include the
+// rule that gets in its way.
+func otherRules(st *istiostate.State, idx drIndexes, inEffect []istiostate.DestinationRule, clients []client, serviceNS, host, subset string) []map[string]any {
+	lookedUp := map[string]bool{serviceNS: true, istiostate.DefaultRootNamespace: true}
+	for _, c := range clients {
+		lookedUp[c.namespace] = true
+	}
+	used := map[string]bool{}
+	for _, r := range inEffect {
+		used[r.Namespace+"/"+r.Name] = true
+	}
+	out := []map[string]any{}
+	for _, dr := range st.DestinationRules {
+		h := resolvedHost(dr.Host, dr.Namespace)
+		matches := h == host || strings.HasPrefix(h, "*") && strings.HasSuffix(host, h[1:])
+		if !matches || used[dr.Namespace+"/"+dr.Name] {
+			continue
+		}
+		defines := false
+		for _, s := range dr.Subsets {
+			defines = defines || s.Name == subset
+		}
+		if !defines && !lookedUp[dr.Namespace] {
+			continue // it can neither serve these clients nor get in the way
+		}
+		rule := map[string]any{
+			"destinationRule": dr.Namespace + "/" + dr.Name, "host": dr.Host,
+			"definesSubset": defines, "namespaceIsLookedUp": lookedUp[dr.Namespace],
+			"whyNotUsed": whyNotUsed(idx, dr, clients, serviceNS, host),
+		}
+		if len(dr.ExportTo) > 0 {
+			rule["exportTo"] = dr.ExportTo
+		}
+		if len(dr.WorkloadSelector) > 0 {
+			rule["workloadSelector"] = dr.WorkloadSelector
+		}
+		out = append(out, rule)
+	}
+	// If the list is cut, rules that Istio looks at matter most, then those
+	// that define the subset.
+	rank := func(r map[string]any) (n int) {
+		if r["namespaceIsLookedUp"].(bool) {
+			n += 2
+		}
+		if r["definesSubset"].(bool) {
+			n++
+		}
+		return n
+	}
+	sort.SliceStable(out, func(i, j int) bool { return rank(out[i]) > rank(out[j]) })
+	return out
+}
+
+// whyNotUsed says why the clients don't get dr, which matches host. The LLM
+// guessed this wrong when it had only the settings. If the reason isn't the
+// same for all clients, each one names a client it holds for.
+func whyNotUsed(idx drIndexes, dr istiostate.DestinationRule, clients []client, serviceNS, host string) []string {
+	var reasons, out []string
+	for _, c := range clients {
+		why := whyNotUsedBy(idx, dr, c, serviceNS, host)
+		if len(appendNew(reasons, why)) > len(reasons) {
+			reasons = append(reasons, why)
+			out = append(out, "for "+c.name+": "+why)
+		}
+	}
+	if len(reasons) == 1 {
+		return reasons
+	}
+	return out
+}
+
+func whyNotUsedBy(idx drIndexes, dr istiostate.DestinationRule, c client, serviceNS, host string) string {
+	holds := func(r *consolidatedRule) bool {
+		for _, x := range r.rules {
+			if x.Namespace == dr.Namespace && x.Name == dr.Name {
+				return true
+			}
+		}
+		return false
+	}
+	anyHolds := func(list []*consolidatedRule) bool { return slices.ContainsFunc(list, holds) }
+	// step is where in Istio's lookup a rule is found, as in rulesFor.
+	const root = istiostate.DefaultRootNamespace
+	private := len(dr.WorkloadSelector) > 0 || len(dr.ExportTo) == 1 && (dr.ExportTo[0] == "." || dr.ExportTo[0] == dr.Namespace)
+	step := func(ns string, private bool) int {
+		switch {
+		case ns == c.namespace && (ns != root || private):
+			return 0
+		case ns == serviceNS:
+			return 1
+		case ns == root:
+			return 2
+		}
+		return 3
+	}
+
+	found := idx.rulesFor(c.namespace, serviceNS, host)
+	if anyHolds(found) {
+		if used := ruleFor(found, c.namespace, c.labels); used != nil {
+			if holds(used) {
+				return "it is used, but has no such subset"
+			}
+			why := ruleNames(used) + " is used instead"
+			if !selects(dr.WorkloadSelector, c.labels) {
+				why = "its workloadSelector doesn't select the client; " + why
+			}
+			return why
+		}
+		return "it applies only to pods that a workloadSelector selects, and the client isn't one, but it still hides rules that Istio would look at later"
+	}
+
+	hidden, foundStep := "", 3
+	if len(found) > 0 {
+		first := found[0].rules[0]
+		hidden = ruleNames(found...)
+		foundStep = 2
+		switch {
+		case first.Namespace == c.namespace && (c.namespace != root || idx.rootLocal.lookup(host) != nil):
+			foundStep = 0
+		case first.Namespace == serviceNS:
+			foundStep = 1
+		}
+	}
+	mine := step(dr.Namespace, private)
+	exported := len(dr.WorkloadSelector) > 0 && dr.Namespace == c.namespace || len(dr.WorkloadSelector) == 0 && len(dr.ExportTo) == 0
+	named := len(dr.ExportTo) == 0 // exported to the client other than by "."
+	if len(dr.WorkloadSelector) == 0 {
+		for _, to := range dr.ExportTo {
+			named = named || to == "*" || to == c.namespace
+			exported = exported || to == "*" || to == c.namespace || to == "." && dr.Namespace == c.namespace
+		}
+	}
+	why := ""
+	switch {
+	case mine == 3:
+		return "Istio never looks in its namespace for this client and host"
+	case !exported && len(dr.WorkloadSelector) > 0:
+		why = "a rule with a workloadSelector only applies in its own namespace"
+	case dr.Namespace == root && c.namespace == root && !private && !named && slices.Contains(dr.ExportTo, "."):
+		why = "its exportTo has \".\" next to other namespaces, which doesn't make it visible to clients in " + root + "; it must name " + root
+	case !exported:
+		why = "not exported to the client's namespace " + c.namespace
+	default:
+		// A more specific host in its own namespace hides it, even if the
+		// client doesn't see that rule.
+		own := idx.exported[dr.Namespace].lookup(host)
+		if mine == 0 {
+			own = idx.namespaceLocal[dr.Namespace].lookup(host)
+			if dr.Namespace == root {
+				own = idx.rootLocal.lookup(host)
+			}
+		}
+		if len(own) > 0 && !anyHolds(own) {
+			why = "hidden by " + ruleNames(own...) + ", which has a more specific host"
+			if foundStep == mine {
+				return why
+			}
+		}
+	}
+	switch {
+	case hidden == "" || foundStep >= mine:
+		if why == "" {
+			why = "not found by Istio's lookup"
+		}
+		return why
+	case why == "":
+		return "hidden by " + hidden + ", which Istio finds first"
+	}
+	return why + "; also hidden by " + hidden + ", which Istio finds first"
+}
+
+func ruleNames(list ...*consolidatedRule) string {
+	var names []string
+	for _, r := range list {
+		for _, x := range r.rules {
+			names = appendNew(names, x.Namespace+"/"+x.Name)
+		}
+	}
+	return strings.Join(names, ", ")
 }
 
 type client struct {
@@ -166,7 +427,7 @@ func sidecarPods(core *mesh.CoreState, ns string) []mesh.Pod {
 }
 
 // capped keeps evidence lists short: the first ten entries.
-func capped(list []string) []string {
+func capped[T any](list []T) []T {
 	if len(list) > 10 {
 		return list[:10]
 	}

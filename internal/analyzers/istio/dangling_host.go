@@ -3,6 +3,7 @@ package istio
 import (
 	"context"
 
+	"github.com/nirvanagit/talam/internal/istiostate"
 	"github.com/nirvanagit/talam/pkg/mesh"
 )
 
@@ -37,6 +38,7 @@ func (a DanglingHost) Analyze(ctx context.Context, snap *mesh.MeshSnapshot) ([]m
 			if serviceEntryCovers(st, dest) {
 				continue
 			}
+			routes, others := routesTo(vs, func(d istiostate.Destination) bool { return d.Host == dest })
 			findings = append(findings, mesh.Finding{
 				AnalyzerID: a.ID(),
 				Severity:   mesh.SeverityCritical,
@@ -45,6 +47,9 @@ func (a DanglingHost) Analyze(ctx context.Context, snap *mesh.MeshSnapshot) ([]m
 					"destinationHost":   dest,
 					"parsedAsInCluster": inCluster,
 					"vsHosts":           vs.Hosts,
+					"routes":            capped(routes),
+					"routeCount":        len(routes),
+					"otherRoutes":       others,
 					"resourceVersion":   vs.ResourceVersion,
 				},
 				DetectedAt: snap.CollectedAt,
