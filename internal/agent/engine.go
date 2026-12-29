@@ -14,6 +14,7 @@ import (
 	"time"
 
 	pb "github.com/nirvanagit/talam/api/telltale/v1"
+	"github.com/nirvanagit/talam/internal/reach"
 	"github.com/nirvanagit/talam/internal/telltale"
 	"github.com/nirvanagit/talam/pkg/mesh"
 )
@@ -41,6 +42,9 @@ type Engine struct {
 	// Inventory takes which mesh versions the cluster runs (ADR-0013); nil
 	// doesn't report them.
 	Inventory InventorySink
+	// Reach takes what each workload could reach if it were taken over
+	// (ADR-0014); nil doesn't work it out.
+	Reach ReachSink
 	// Proxies takes the proxies to read traffic counts from (ADR-0015); nil
 	// reads none.
 	Proxies  func([]mesh.Proxy)
@@ -107,12 +111,24 @@ func (e *Engine) scanOnce(ctx context.Context) {
 	if e.Inventory != nil {
 		e.Inventory.SubmitInventory(telltale.NewInventoryReport(snap.CollectedAt, snap.Components))
 	}
+	if e.Reach != nil {
+		if m, err := reach.New(snap); err != nil {
+			e.Log.Error("working out the blast radius failed", "err", err)
+		} else {
+			e.Reach.SubmitReach(telltale.NewReachReport(snap.CollectedAt, m.Report()))
+		}
+	}
 	if e.Proxies != nil {
 		e.Proxies(snap.Proxies)
 	}
 	if e.Compliance != nil {
 		e.Compliance.Evaluate(ctx, snap)
 	}
+}
+
+// ReachSink takes the latest blast-radius report. It must not block.
+type ReachSink interface {
+	SubmitReach(*pb.ReachReport)
 }
 
 // InventorySink takes the latest inventory report. It must not block.

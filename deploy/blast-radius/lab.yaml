@@ -1,0 +1,449 @@
+# Test lab for the blast-radius report (ADR-0014): workloads that each protect
+# themselves in a different way. scripts/blast-radius-lab.sh applies it, tries
+# every connection for real, and compares the results with what talam reports.
+# Never apply it to a cluster you care about.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: br-shop
+  labels: { talam.dev/lab: blast-radius, istio-injection: enabled }
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: br-data
+  labels: { talam.dev/lab: blast-radius, istio-injection: enabled }
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: br-legacy
+  labels: { talam.dev/lab: blast-radius, istio-injection: disabled }
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: br-locked
+  labels: { talam.dev/lab: blast-radius, istio-injection: enabled }
+---
+# Exposed through a gateway, and nothing limits who may call it.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: web, namespace: br-shop }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: web, namespace: br-shop }
+spec:
+  selector: { app: web }
+  ports: [{ name: http, port: 80, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: web, namespace: br-shop }
+spec:
+  selector: { matchLabels: { app: web } }
+  template:
+    metadata:
+      labels: { app: web }
+    spec:
+      serviceAccountName: web
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: server
+          image: hashicorp/http-echo:1.0.0
+          args: ["-listen=:8080", "-text=ok"]
+        - name: app
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+        # What an attacker who controls the pod can do: with this user ID,
+        # traffic doesn't go through the pod's own sidecar.
+        - name: skips-proxy
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+          securityContext: { runAsUser: 1337, runAsGroup: 1337 }
+---
+# Only web may call it, by its identity.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: cart, namespace: br-shop }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: cart, namespace: br-shop }
+spec:
+  selector: { app: cart }
+  ports: [{ name: http, port: 80, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: cart, namespace: br-shop }
+spec:
+  selector: { matchLabels: { app: cart } }
+  template:
+    metadata:
+      labels: { app: cart }
+    spec:
+      serviceAccountName: cart
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: server
+          image: hashicorp/http-echo:1.0.0
+          args: ["-listen=:8080", "-text=ok"]
+        - name: app
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+        # What an attacker who controls the pod can do: with this user ID,
+        # traffic doesn't go through the pod's own sidecar.
+        - name: skips-proxy
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+          securityContext: { runAsUser: 1337, runAsGroup: 1337 }
+---
+# Denies callers from br-shop by identity, but accepts plaintext.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: admin, namespace: br-shop }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: admin, namespace: br-shop }
+spec:
+  selector: { app: admin }
+  ports: [{ name: http, port: 80, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: admin, namespace: br-shop }
+spec:
+  selector: { matchLabels: { app: admin } }
+  template:
+    metadata:
+      labels: { app: admin }
+    spec:
+      serviceAccountName: admin
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: server
+          image: hashicorp/http-echo:1.0.0
+          args: ["-listen=:8080", "-text=ok"]
+        - name: app
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+        # What an attacker who controls the pod can do: with this user ID,
+        # traffic doesn't go through the pod's own sidecar.
+        - name: skips-proxy
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+          securityContext: { runAsUser: 1337, runAsGroup: 1337 }
+---
+# Everyone may call it, but only on one path.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: api, namespace: br-shop }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: api, namespace: br-shop }
+spec:
+  selector: { app: api }
+  ports: [{ name: http, port: 80, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: api, namespace: br-shop }
+spec:
+  selector: { matchLabels: { app: api } }
+  template:
+    metadata:
+      labels: { app: api }
+    spec:
+      serviceAccountName: api
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: server
+          image: hashicorp/http-echo:1.0.0
+          args: ["-listen=:8080", "-text=ok"]
+        - name: app
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+        # What an attacker who controls the pod can do: with this user ID,
+        # traffic doesn't go through the pod's own sidecar.
+        - name: skips-proxy
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+          securityContext: { runAsUser: 1337, runAsGroup: 1337 }
+---
+# Allows nothing, but an annotation takes its port away from the proxy.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: metrics, namespace: br-shop }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: metrics, namespace: br-shop }
+spec:
+  selector: { app: metrics }
+  ports: [{ name: http, port: 80, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: metrics, namespace: br-shop }
+spec:
+  selector: { matchLabels: { app: metrics } }
+  template:
+    metadata:
+      labels: { app: metrics }
+      annotations: { traffic.sidecar.istio.io/excludeInboundPorts: "8080" }
+    spec:
+      serviceAccountName: metrics
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: server
+          image: hashicorp/http-echo:1.0.0
+          args: ["-listen=:8080", "-text=ok"]
+        - name: app
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+        # What an attacker who controls the pod can do: with this user ID,
+        # traffic doesn't go through the pod's own sidecar.
+        - name: skips-proxy
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+          securityContext: { runAsUser: 1337, runAsGroup: 1337 }
+---
+# Only br-shop may call it, over TCP with mutual TLS.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: db, namespace: br-data }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: db, namespace: br-data }
+spec:
+  selector: { app: db }
+  ports: [{ name: tcp-db, port: 80, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: db, namespace: br-data }
+spec:
+  selector: { matchLabels: { app: db } }
+  template:
+    metadata:
+      labels: { app: db }
+    spec:
+      serviceAccountName: db
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: server
+          image: hashicorp/http-echo:1.0.0
+          args: ["-listen=:8080", "-text=ok"]
+        - name: app
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+        # What an attacker who controls the pod can do: with this user ID,
+        # traffic doesn't go through the pod's own sidecar.
+        - name: skips-proxy
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+          securityContext: { runAsUser: 1337, runAsGroup: 1337 }
+---
+# A NetworkPolicy lets in only web.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: cache, namespace: br-data }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: cache, namespace: br-data }
+spec:
+  selector: { app: cache }
+  ports: [{ name: http, port: 80, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: cache, namespace: br-data }
+spec:
+  selector: { matchLabels: { app: cache } }
+  template:
+    metadata:
+      labels: { app: cache }
+    spec:
+      serviceAccountName: cache
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: server
+          image: hashicorp/http-echo:1.0.0
+          args: ["-listen=:8080", "-text=ok"]
+        - name: app
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+        # What an attacker who controls the pod can do: with this user ID,
+        # traffic doesn't go through the pod's own sidecar.
+        - name: skips-proxy
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+          securityContext: { runAsUser: 1337, runAsGroup: 1337 }
+---
+# No sidecar. May connect anywhere except to the metadata address.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: batch, namespace: br-legacy }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: batch, namespace: br-legacy }
+spec:
+  selector: { app: batch }
+  ports: [{ name: http, port: 80, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: batch, namespace: br-legacy }
+spec:
+  selector: { matchLabels: { app: batch } }
+  template:
+    metadata:
+      labels: { app: batch }
+    spec:
+      serviceAccountName: batch
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: server
+          image: hashicorp/http-echo:1.0.0
+          args: ["-listen=:8080", "-text=ok"]
+        - name: app
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+        # What an attacker who controls the pod can do: with this user ID,
+        # traffic doesn't go through the pod's own sidecar.
+        - name: skips-proxy
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+          securityContext: { runAsUser: 1337, runAsGroup: 1337 }
+---
+# May connect only to DNS, istiod and br-shop.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: job, namespace: br-locked }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: job, namespace: br-locked }
+spec:
+  selector: { app: job }
+  ports: [{ name: http, port: 80, targetPort: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: job, namespace: br-locked }
+spec:
+  selector: { matchLabels: { app: job } }
+  template:
+    metadata:
+      labels: { app: job }
+    spec:
+      serviceAccountName: job
+      terminationGracePeriodSeconds: 1
+      containers:
+        - name: server
+          image: hashicorp/http-echo:1.0.0
+          args: ["-listen=:8080", "-text=ok"]
+        - name: app
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+        # What an attacker who controls the pod can do: with this user ID,
+        # traffic doesn't go through the pod's own sidecar.
+        - name: skips-proxy
+          image: curlimages/curl:8.10.1
+          command: ["sleep", "infinity"]
+          securityContext: { runAsUser: 1337, runAsGroup: 1337 }
+---
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata: { name: edge, namespace: br-shop }
+spec:
+  selector: { istio: ingressgateway }
+  servers: [{ port: { number: 80, name: http, protocol: HTTP }, hosts: ["shop.example"] }]
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: { name: web, namespace: br-shop }
+spec:
+  hosts: ["shop.example"]
+  gateways: [edge]
+  http: [{ route: [{ destination: { host: web, port: { number: 80 } } }] }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: cart, namespace: br-shop }
+spec:
+  selector: { matchLabels: { app: cart } }
+  rules: [{ from: [{ source: { principals: ["cluster.local/ns/br-shop/sa/web"] } }] }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: admin, namespace: br-shop }
+spec:
+  selector: { matchLabels: { app: admin } }
+  action: DENY
+  rules: [{ from: [{ source: { namespaces: ["br-shop"] } }] }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: api, namespace: br-shop }
+spec:
+  selector: { matchLabels: { app: api } }
+  rules: [{ to: [{ operation: { paths: ["/public"] } }] }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: metrics, namespace: br-shop }
+spec:
+  selector: { matchLabels: { app: metrics } }
+---
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata: { name: default, namespace: br-data }
+spec: { mtls: { mode: STRICT } }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: db, namespace: br-data }
+spec:
+  selector: { matchLabels: { app: db } }
+  rules: [{ from: [{ source: { namespaces: ["br-shop"] } }] }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: cache, namespace: br-data }
+spec:
+  podSelector: { matchLabels: { app: cache } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: br-shop } }
+          podSelector: { matchLabels: { app: web } }
+      ports: [{ port: 8080 }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: no-metadata, namespace: br-legacy }
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [169.254.169.254/32] } }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: locked, namespace: br-locked }
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } } }]
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: istio-system } } }]
+    - to: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: br-shop } } }]

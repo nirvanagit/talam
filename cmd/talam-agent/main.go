@@ -97,6 +97,7 @@ func main() {
 		Reporter:   reports,
 		Compliance: compliance,
 		Inventory:  client,
+		Reach:      client,
 		Interval:   *scanInterval,
 		Log:        log,
 	}

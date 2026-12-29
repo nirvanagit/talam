@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -31,6 +32,7 @@ func TestSnapshotCollectsPolicyInputs(t *testing.T) {
 		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
+		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
 		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
 	}
 	ns := obj("v1", "Namespace", "", "shop", nil)
@@ -114,6 +116,7 @@ func TestSnapshotSurvivesPolicyOnlyListFailures(t *testing.T) {
 		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
+		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
 		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
 	}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds)
@@ -148,6 +151,7 @@ func TestSnapshotCollectsRoutingAndTLSDetail(t *testing.T) {
 		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
+		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
 		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
 	}
 	objects := []runtime.Object{
@@ -229,6 +233,7 @@ func TestSnapshotCollectsRound2Inputs(t *testing.T) {
 		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
+		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
 		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
 	}
 	pod := obj("v1", "Pod", "shop", "db-0", map[string]any{
@@ -321,11 +326,13 @@ func TestSnapshotCollectsRound2Inputs(t *testing.T) {
 	}
 	r := st.AuthorizationPolicies[0].Rules[0]
 	want := istiostate.AuthzRule{
-		HTTPOnly: []string{"from.source.requestPrincipals", "to.operation.methods", "to.operation.paths", "when request.headers[x-user]", "when request.auth.claims[iss]"},
-		FromTCP:  [][]string{{}, {"from.source.namespaces"}},
-		To:       []istiostate.PortCondition{{}, {Ports: []string{"8080"}, NotPorts: []string{"9090"}}},
-		WhenTCP:  []string{"source.ip"},
-		WhenPort: istiostate.PortCondition{Ports: []string{"8080"}},
+		HTTPOnly:   []string{"from.source.requestPrincipals", "to.operation.methods", "to.operation.paths", "when request.headers[x-user]", "when request.auth.claims[iss]"},
+		FromTCP:    [][]string{{}, {"from.source.namespaces"}},
+		To:         []istiostate.PortCondition{{}, {Ports: []string{"8080"}, NotPorts: []string{"9090"}}},
+		WhenTCP:    []string{"source.ip"},
+		WhenPort:   istiostate.PortCondition{Ports: []string{"8080"}},
+		From:       []istiostate.AuthzSource{{HTTPOnly: []string{"from.source.requestPrincipals"}}, {Namespaces: []string{"web"}}},
+		ToHTTPOnly: [][]string{{"to.operation.methods", "to.operation.paths"}, nil}, WhenHTTPOnly: []string{"when request.headers[x-user]", "when request.auth.claims[iss]"}, WhenOther: []string{"when source.ip"},
 	}
 	if !reflect.DeepEqual(r, want) {
 		t.Errorf("rule = %+v\nwant   %+v", r, want)
@@ -345,5 +352,23 @@ func TestTLSMode(t *testing.T) {
 		if got := tlsMode(map[string]any{"trafficPolicy": c.policy}, "trafficPolicy", "tls"); got != c.want {
 			t.Errorf("%v: %q, want %q", c.policy, got, c.want)
 		}
+	}
+}
+
+func TestCaptureAnnotations(t *testing.T) {
+	pod := func(a map[string]string) *unstructured.Unstructured {
+		u := &unstructured.Unstructured{}
+		u.SetAnnotations(a)
+		return u
+	}
+	long := strings.Repeat("1000,", 100) + "8080"
+	got := captureAnnotations(pod(map[string]string{"traffic.sidecar.istio.io/excludeInboundPorts": long, "ambient.istio.io/redirection": "enabled",
+		"proxy.istio.io/config": "concurrency: 2\ninterceptionMode: NONE\n", "example.com/secret": "x"}))
+	want := map[string]string{"excludeInboundPorts": long, "ambient.istio.io/redirection": "enabled", "sidecar.istio.io/interceptionMode": "NONE"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v", got)
+	}
+	if got := captureAnnotations(pod(map[string]string{"proxy.istio.io/config": "interceptionMode: TPROXY"})); got != nil {
+		t.Errorf("got %v", got)
 	}
 }

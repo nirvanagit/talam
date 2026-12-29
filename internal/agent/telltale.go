@@ -77,9 +77,10 @@ type TelltaleClient struct {
 	findings   slot
 	compliance slot
 	inventory  slot
+	reach      slot
 	traffic    slot
 	// accepted is what the server on the current stream takes. One that
-	// predates a kind of report would end the stream on it.
+	// predates a kind of report ends the stream when it gets one.
 	accepted []string
 	state    ClientState
 }
@@ -106,7 +107,7 @@ type ClientState struct {
 // about it. At most one report per kind is in flight; a newer report
 // replaces a waiting one rather than queueing behind it.
 type slot struct {
-	latest   proto.Message // *pb.FindingsReport, *pb.ComplianceReport, *pb.InventoryReport or *pb.TrafficReport
+	latest   proto.Message // *pb.FindingsReport, *pb.ComplianceReport, *pb.InventoryReport, *pb.ReachReport or *pb.TrafficReport
 	version  string
 	acked    string // last version the server ACKed (on any stream)
 	nacked   string // last version the server NACKed: not resent on this stream
@@ -161,6 +162,11 @@ func (c *TelltaleClient) SubmitInventory(r *pb.InventoryReport) {
 	c.submit(&c.inventory, r, r.GetVersion())
 }
 
+// SubmitReach makes r the latest blast-radius report. Never blocks.
+func (c *TelltaleClient) SubmitReach(r *pb.ReachReport) {
+	c.submit(&c.reach, r, r.GetVersion())
+}
+
 // SubmitTraffic makes r the latest traffic report. Never blocks.
 func (c *TelltaleClient) SubmitTraffic(r *pb.TrafficReport) {
 	c.submit(&c.traffic, r, r.GetVersion())
@@ -170,13 +176,14 @@ func (c *TelltaleClient) SubmitTraffic(r *pb.TrafficReport) {
 func (c *TelltaleClient) slots() []namedSlot {
 	return []namedSlot{
 		{"findings", "", &c.findings}, {"compliance", "", &c.compliance},
-		{"inventory", telltale.CapInventory, &c.inventory}, {"traffic", telltale.CapTraffic, &c.traffic},
+		{"inventory", telltale.CapInventory, &c.inventory}, {"reach", telltale.CapReach, &c.reach},
+		{"traffic", telltale.CapTraffic, &c.traffic},
 	}
 }
 
 type namedSlot struct {
 	kind string
-	// needs is the capability the server must have accepted, "" for none.
+	// needs is the capability the server must have accepted, if any.
 	needs string
 	*slot
 }
@@ -365,7 +372,7 @@ func (c *TelltaleClient) session(ctx context.Context) (o outcome) {
 		o.err = err
 		return o
 	}
-	caps := []string{telltale.CapReport, telltale.CapPolicy, telltale.CapInventory}
+	caps := []string{telltale.CapReport, telltale.CapPolicy, telltale.CapInventory, telltale.CapReach}
 	if c.Traffic {
 		caps = append(caps, telltale.CapTraffic)
 	}
@@ -656,6 +663,12 @@ func (s *clientSession) next(sl namedSlot) (*pb.AgentMessage, error) {
 			c.Log.Warn("telltale: inventory report over the size limit; sending totals per version without workload names")
 		}
 		msg = &pb.AgentMessage{Msg: &pb.AgentMessage_Inventory{Inventory: r}}
+	case *pb.ReachReport:
+		r.Nonce = nonce
+		if telltale.TrimReachReport(r, s.maxBytes-1024) {
+			c.Log.Warn("telltale: blast-radius report over the size limit; some targets or workloads are left out")
+		}
+		msg = &pb.AgentMessage{Msg: &pb.AgentMessage_Reach{Reach: r}}
 	case *pb.TrafficReport:
 		r.Nonce = nonce
 		if telltale.TrimTrafficReport(r, s.maxBytes-1024) {
