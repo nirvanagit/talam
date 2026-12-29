@@ -262,6 +262,74 @@ function renderPolicies(list) {
   ]);
 }
 
+// --- Security (ADR-0013) ----------------------------------------------------
+
+const sourceNames = { 'istio': 'Istio security bulletins', 'cisa-kev': 'CISA known exploited vulnerabilities' };
+const verdictText = { Affected: 'Vulnerable', NotListed: 'No bulletin lists it', Unknown: 'Not checked' };
+const componentNames = { 'control-plane': 'Control plane', 'sidecar': 'Sidecar', 'gateway': 'Gateway', 'ztunnel': 'ztunnel' };
+
+// Only a link the server built to istio.io is followed.
+const bulletinLink = (b) => (b.url.startsWith('https://istio.io/')
+  ? h('a', { href: b.url, target: '_blank', rel: 'noopener noreferrer' }, b.id) : b.id);
+
+function renderSecurity(sec) {
+  fill('#security-sources', [
+    !sec.watching && h('div', { class: 'err' }, 'The server was started with -advisories=false, so new bulletins are not read.'),
+    ...sec.sources.map((s) => h('div', { class: s.error ? 'err' : 'muted' },
+      `${sourceNames[s.id] || s.id}: `,
+      s.readAt ? `last read ${fmtTime(s.readAt)}` : 'never read',
+      s.error && `. The last try (${fmtTime(s.checkedAt)}) failed: ${s.error}`)),
+  ]);
+
+  const byId = Object.fromEntries(sec.bulletins.map((b) => [b.id, b]));
+  fill('#security-clusters', sec.clusters.length ? sec.clusters.map((c) => h('div', { class: 'row mt-s' },
+    h('div', { class: 'top' },
+      h('strong', null, c.cluster),
+      !c.connected && badge('stale', 'agent not connected'),
+      c.outOfDateSince && badge('stale', 'versions as of ' + fmtTime(c.outOfDateSince))),
+    !c.reported
+      ? h('div', { class: 'muted' }, "Not reported: this cluster's agent hasn't said which mesh versions run. It may be older than this feature.")
+      : !c.versions.length
+        ? h('div', { class: 'muted' }, 'The agent found no Istio control plane or proxies.')
+        : h('table', null,
+          h('tr', null, ['Component', 'Version', 'Status', 'Why', 'First release not listed', 'Pods'].map((t) => h('th', null, t))),
+          c.versions.map((v) => h('tr', null,
+            h('td', null, componentNames[v.component] || v.component),
+            h('td', { class: 'res nowrap' }, v.imageTag || '(no tag)'),
+            h('td', { class: 'nowrap' }, badge(v.verdict, verdictText[v.verdict]),
+              v.knownExploited && h('div', { class: 'mt-s' }, badge('Critical', 'known exploited'))),
+            h('td', null,
+              v.bulletins.length > 0 && h('div', null,
+                `${v.bulletins.length} bulletin(s)` + (v.worstCvss !== undefined ? `, worst CVSS ${v.worstCvss.toFixed(1)}` : '')),
+              v.knownExploited && h('div', null, 'Exploited: ' + v.knownExploited.join(', ')),
+              v.bulletins.length > 0 && h('details', null, h('summary', null, 'bulletins'),
+                v.bulletins.map((id) => h('div', null, byId[id] ? [bulletinLink(byId[id]), ' ' + byId[id].description] : id))),
+              v.reason && h('div', { class: 'muted' }, v.reason)),
+            h('td', null, v.upgradeTo || ''),
+            h('td', { class: 'nowrap' }, v.pods,
+              v.workloads && h('details', null, h('summary', null, 'workloads'),
+                v.workloads.map((w) => h('div', { class: 'res' }, `${w.namespace}/${w.name} (${w.pods})`))))))))) : empty('No clusters yet.'));
+
+  const row = (b) => h('tr', null,
+    h('td', { class: 'nowrap' }, bulletinLink(b), h('div', { class: 'muted' }, b.published)),
+    h('td', null, b.description, b.cves && h('div', { class: 'res' }, b.cves.map((c, i) => [h('span', { class: 'nowrap' }, c + (i < b.cves.length - 1 ? ',' : '')), ' '])),
+      b.knownExploited && badge('Critical', 'known exploited: ' + b.knownExploited.join(', '))),
+    h('td', null, b.cvss !== undefined ? b.cvss.toFixed(1) : ''),
+    h('td', null, b.releases.map((r) => h('div', null, r))),
+    h('td', null, (b.affectedClusters || []).join(', ')));
+  const table = (list) => h('table', null,
+    h('tr', null, ['Bulletin', 'What', 'CVSS', 'Affected releases', 'Your clusters'].map((t) => h('th', null, t))), list.map(row));
+  const unclear = sec.bulletins.filter((b) => b.unclear);
+  const rest = sec.bulletins.filter((b) => !b.unclear);
+  fill('#security-bulletins', sec.bulletins.length ? [
+    rest.length > 0 && table(rest),
+    unclear.length > 0 && h('details', null,
+      h('summary', null, `${unclear.length} bulletin(s) to check yourself: they describe some affected releases in words, so talam can't match all of them to versions`),
+      table(unclear)),
+    h('div', { class: 'muted mt-s' }, 'Shown: the newest bulletins, those that list a version you run, and those to check yourself.'),
+  ] : empty('No bulletins read yet.'));
+}
+
 // --- Refresh loop -----------------------------------------------------------
 
 // Changes at every sign-in and sign-out. An answer that was asked for by the
@@ -272,8 +340,8 @@ async function refresh() {
   if (!me) return;
   const at = signedInSince;
   try {
-    const [stats, incidents, proposals, compliance, policies] = await Promise.all([
-      j('/v1/stats'), j('/v1/incidents'), j('/v1/proposals'), j('/v1/compliance'), j('/v1/policies'),
+    const [stats, incidents, proposals, compliance, policies, security] = await Promise.all([
+      j('/v1/stats'), j('/v1/incidents'), j('/v1/proposals'), j('/v1/compliance'), j('/v1/policies'), j('/v1/security'),
     ]);
     if (at !== signedInSince) return;
     $('#provider').textContent = 'LLM: ' + (stats.llmProvider || 'unresolved');
@@ -283,13 +351,15 @@ async function refresh() {
       ['Resolved', stats.resolvedIncidents],
       ['Pending proposals', stats.pendingProposals],
       ['Applied fixes', stats.appliedProposals],
-      ['Clusters', (stats.clusters || []).length],
+      ['Clusters', security.clusters.length],
       ['Failing policies', nonCompliant],
+      ['Vulnerable clusters', security.clusters.filter((c) => c.versions.some((v) => v.verdict === 'Affected')).length],
     ].map(([l, n]) => h('div', { class: 'stat' }, h('div', { class: 'n' }, n ?? 0), h('div', { class: 'l' }, l))));
     if (changed('incidents', [incidents, selectedIncident])) renderIncidents(incidents);
     if (changed('proposals', proposals)) renderProposals(proposals);
     if (changed('compliance', compliance)) renderCompliance(compliance);
     if (changed('policies', policies)) renderPolicies(policies);
+    if (changed('security', security)) renderSecurity(security);
     await renderIncidentDetail();
   } catch (e) {
     if (at !== signedInSince) return;
@@ -311,7 +381,8 @@ function showLogin() {
   selectedIncident = null;
   for (const k of Object.keys(rendered)) delete rendered[k];
   // Leave no cluster data on a signed-out page.
-  ['#stats', '#incidents', '#incident-detail', '#proposals', '#compliance', '#policies'].forEach((s) => fill(s, []));
+  ['#stats', '#incidents', '#incident-detail', '#proposals', '#compliance', '#policies',
+    '#security-sources', '#security-clusters', '#security-bulletins'].forEach((s) => fill(s, []));
   $('#app').hidden = true;
   $('#user').hidden = true;
   $('#login').hidden = false;

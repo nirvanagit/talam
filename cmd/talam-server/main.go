@@ -30,6 +30,7 @@ import (
 	"github.com/nirvanagit/talam/internal/apiauth"
 	"github.com/nirvanagit/talam/internal/leader"
 	"github.com/nirvanagit/talam/internal/server"
+	"github.com/nirvanagit/talam/internal/server/advisories"
 	"github.com/nirvanagit/talam/internal/server/enrich"
 	"github.com/nirvanagit/talam/internal/server/llm"
 	"github.com/nirvanagit/talam/internal/telltale"
@@ -52,6 +53,11 @@ func main() {
 	healthAddr := flag.String("health-addr", ":8081", "plain HTTP address for /healthz, /readyz and /metrics")
 	leaderElect := flag.Bool("leader-elect", false, "elect one active replica with a Lease; required when more than one replica shares a store")
 	leaseNamespace := flag.String("leader-elect-namespace", "talam-system", "namespace of the Lease")
+	watchAdvisories := flag.Bool("advisories", true, "read published Istio security bulletins and CISA's known exploited vulnerabilities (ADR-0013); nothing about the fleet is sent")
+	advisoryInterval := flag.Duration("advisories-interval", 6*time.Hour, "how often to read them")
+	istioIndex := flag.String("advisories-istio-index-url", advisories.DefaultIstioIndex, "list of Istio's bulletins, as GitHub's git trees API returns it")
+	istioFiles := flag.String("advisories-istio-files-url", advisories.DefaultIstioFiles, "directory the listed bulletins are read from")
+	kevURL := flag.String("advisories-kev-url", advisories.DefaultKEV, "CISA's known exploited vulnerabilities, JSON")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
@@ -149,7 +155,16 @@ func main() {
 	principals.Load()
 	go principals.Run(ctx, 10*time.Second)
 	srv := &server.Server{Store: store, Orchestrator: orchestrator, Resolver: resolver, Policies: policies, Telltale: tt, Log: log,
-		Auth: &server.Auth{Principals: principals.Current}}
+		Auth: &server.Auth{Principals: principals.Current}, WatchingAdvisories: *watchAdvisories}
+	if *watchAdvisories {
+		if *advisoryInterval < time.Minute {
+			log.Error("-advisories-interval must be at least 1m", "got", *advisoryInterval)
+			os.Exit(1)
+		}
+		watcher := &advisories.Watcher{Store: store, Log: log, Interval: *advisoryInterval,
+			IstioIndex: *istioIndex, IstioFiles: *istioFiles, KEV: *kevURL}
+		go watcher.Run(ctx)
+	}
 
 	// The REST API and console are HTTPS only: callers send bearer tokens.
 	if *restTLS == "" {
