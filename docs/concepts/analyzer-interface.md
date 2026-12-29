@@ -27,4 +27,4 @@ The interface has no Istio-specific types anywhere in its signature — `Backend
 
 ## Concrete implementations
 
-The v0.1 Istio analyzer set is documented as data, not code, in [`../api/analyzer-catalog.md`](../api/analyzer-catalog.md) — each row there is one type implementing this interface.
+The Istio analyzer set is documented as data, not code, in [`../api/analyzer-catalog.md`](../api/analyzer-catalog.md) — each row there is one type implementing this interface.

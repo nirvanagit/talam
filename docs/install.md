@@ -202,6 +202,15 @@ What changes for you:
 - The REST API and console are HTTPS only and need a token. Scripts that call the API must send one.
 - `MeshIncident` and `MeshResolution` are gone. A system that watched `MeshResolution` uses the [REST hand-off](concepts/remediation-flow.md#hand-off-to-the-system-that-applies-the-fix) instead. Move it over before step 4.
 
+Install `talamctl` from the v0.2.0 release first; the v0.1.0 one can't create credentials. Then point these at v0.2.0, not at the release you have now:
+
+```bash
+VERSION=v0.2.0
+BASE=https://github.com/nirvanagit/talam/releases/download/$VERSION
+```
+
+If you have several clusters, do steps 1 and 2 on the server's cluster first. Then do steps 2 to 5 on each other cluster that runs an agent, with that cluster's credentials in place. The bundle also contains talam-server: on a cluster that doesn't need one, delete that Deployment again after step 2 and wait only for `talam-operator`.
+
 1. Create the credentials as in [step 2](#2-create-the-credentials), in the existing `talam-system` namespace. Skip its last line; the server restarts in the next step. Use each cluster's existing `clusterName` as `CLUSTER`, so its incidents carry on under the same name.
 2. Apply the new release's CRDs, then the install bundle:
 
@@ -214,7 +223,7 @@ What changes for you:
    If your `ModelBinding` uses a Secret not named `talam-llm-credentials`, add its name to the `talam-server` Role now: the server no longer reads every Secret in its namespace.
 
    Until step 3 the old agent keeps running, but the server refuses its reports. Its incidents stay as they are; none is resolved by mistake.
-3. Create a `TalamAgent` with **the same name** as the old `MeshDiagnostics`, as in [step 4 of the install](#4-deploy-the-agent-for-this-cluster). Copy `clusterName` and `scanInterval`, and leave out `serverEndpoint`. The operator then updates the existing agent instead of deploying a second one, and takes ownership of its objects. Wait for `Connected=True`:
+3. Create a `TalamAgent` with **the same name** as the old `MeshDiagnostics`, as in [step 4 of the install](#4-deploy-the-agent-for-this-cluster). Copy `clusterName`, and leave out `serverEndpoint`. The operator then updates the existing agent instead of deploying a second one, and takes ownership of its objects. Wait for `Connected=True`:
 
    ```bash
    kubectl wait talamagent/this-cluster --for=condition=Connected --timeout=120s
@@ -239,7 +248,7 @@ What changes for you:
 
    `MCPServer` objects now belong in the namespace of the agent that uses them, not next to the server. For one of your own, remove `spec.toolset`, list its tools in `spec.tools`, and name its Secret `talam-mcp-…` ([`MCPServer`](api/crds.md#mcpserver)).
 
-To roll back before step 4, delete the `TalamAgent` and apply v0.1.0's bundle again. The operator then recreates the agent from the `MeshDiagnostics`. Proposals that are `InProgress` have a state v0.1.0 doesn't know, so finish them first.
+To roll back before step 4, delete the `TalamAgent`, then apply v0.1.0's `talam-crds.yaml` and `talam-install.yaml`, in that order. The operator then recreates the agent from the `MeshDiagnostics`. Proposals that are `InProgress` have a state v0.1.0 doesn't know, so finish them first.
 
 ## Uninstall
 
@@ -251,7 +260,7 @@ kubectl delete -f $BASE/talam-crds.yaml
 kubectl delete clusterrole,clusterrolebinding -l talam.dev/managed-by=talam-operator
 ```
 
-Each `TalamAgent` owns the agent objects the operator created for it: the Deployment and ServiceAccount, and the cluster-wide ClusterRole and ClusterRoleBinding. Deleting it lets Kubernetes garbage-collect them. Deleting `talam-install.yaml` removes the `talam-system` namespace, and with it talam-server's volume and all its history. Deleting `talam-crds.yaml` removes every remaining talam object. The last command finds nothing on a cluster that only ever ran v0.1.0 or later.
+Each `TalamAgent` owns the agent objects the operator created for it: the Deployment, ServiceAccount, Role and RoleBinding, and the cluster-wide ClusterRole and ClusterRoleBinding. Deleting it lets Kubernetes garbage-collect them. Deleting `talam-install.yaml` removes the `talam-system` namespace, and with it talam-server's volume and all its history. Deleting `talam-crds.yaml` removes every remaining talam object. The last command finds nothing on a cluster that only ever ran v0.1.0 or later.
 
 ## Related
 

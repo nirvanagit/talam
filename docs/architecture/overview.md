@@ -170,9 +170,7 @@ A malformed or hallucinated patch is rejected at the schema boundary and surface
 |---|---|
 | **v0.1** | Single-cluster Istio, core analyzer catalog ([`../api/analyzer-catalog.md`](../api/analyzer-catalog.md)), manual-approval remediation talam only proposes and exposes, never applies ([ADR-0003](../decisions/0003-human-in-the-loop-remediation.md), [ADR-0007](../decisions/0007-agent-never-applies-remediation.md)) |
 | **v0.2** | Encrypted and authenticated connections, access control, a standby server, tools served by the agent ([ADR-0010](../decisions/0010-telltale-agent-server-protocol.md)), and seven more analyzers |
-| **Next** | Multi-cluster correlation into incidents, richer xDS-drift analyzers, more policy checks and compliance history ([ADR-0011](../decisions/0011-mesh-policies-and-compliance.md)) |
-| **v0.3** | Policy-gated auto-approval for allowlisted low-risk classes (still handed off, never applied by talam); GitOps-native mode (proposals rendered as PRs against the repo an external controller already reconciles from) |
-| **v0.4** | Linkerd analyzer set behind the existing interface ([ADR-0004](../decisions/0004-mesh-agnostic-analyzer-interface.md)); ambient/sidecar-less (Cilium) support with new eBPF-aware collectors |
+| **Next** | See the [roadmap](../roadmap.md) |
 
 See [`../roadmap.md`](../roadmap.md) for the fuller breakdown.
 

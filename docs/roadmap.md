@@ -15,13 +15,13 @@ talam is in active development. Here's what's planned.
 - ✅ MCP-backed evidence enrichment
 - ✅ Audit trail: the investigation trace, decisions and outcomes in talam-server's store (a JSON file on a PersistentVolumeClaim in v0.1); `MeshIncident`/`MeshResolution` mirror state into each cluster
 - ✅ Kubernetes-native configuration (MeshDiagnostics, MCPServer, ModelBinding)
-- ✅ Policies and compliance reports, and the console with the investigation trace (listed under v0.2 below, shipped early in v0.1.0)
+- ✅ Policies and compliance reports, and the console with the investigation trace (planned for v0.2, shipped early in v0.1.0)
 - ✅ Published multi-arch images, an install bundle, CI, and an Apache-2.0 license
 
 **Known limitations:**
-- Istio only (other meshes supported in v0.2+)
+- Istio only (other meshes are planned)
 - Manual approval required, and closing the loop needs an external system subscribed to `MeshResolution` in-cluster — no such system, no automatic apply, only the `kubectl` escape hatch
-- Single cluster per agent (federation in v0.2)
+- Single cluster per agent (federation is planned)
 - Agent↔server transport and the console are plain HTTP with no authentication (fixed in v0.2 by [ADR-0010](decisions/0010-telltale-agent-server-protocol.md)). Run v0.1.0 on a trusted network.
 - talam-server is a single replica with a JSON file store on one PersistentVolumeClaim; no backup or retention until the Postgres store
 
@@ -44,6 +44,7 @@ talam is in active development. Here's what's planned.
 - Istio only
 - One active server at a time, with a JSON file store on one volume; no backup or retention until the Postgres store
 - No single sign-on, rate limiting or token expiry
+- `TalamAgent.spec.scanInterval` has no effect; agents scan every 30 seconds
 
 ---
 
@@ -66,7 +67,6 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 
 ### Fleet Management
 - [ ] Multi-cluster federation: correlate incidents across clusters
-- [ ] Central server sees all incidents from all agents
 - [ ] Proposal consistency: same incident type gets same fix everywhere
 - [ ] Cross-cluster dependency detection (e.g., "service A calls service B")
 
@@ -117,7 +117,7 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 - [ ] Remediation templates (parameterized fixes)
 
 ### Governance
-- [ ] RBAC integration: only approved users can see certain clusters
+- [ ] Single sign-on (roles and cluster scope shipped in v0.2.0)
 - [ ] Audit log archival (export to S3/GCS)
 - [ ] Compliance mappings: tag policies with the CIS / NIST controls they evidence, and export reports per framework
 
