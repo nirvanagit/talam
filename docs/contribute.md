@@ -19,10 +19,12 @@ Be kind. Assume good intent. If you experience or witness a problem, [reach out]
 git clone https://github.com/nirvanagit/talam.git
 cd talam
 
-make build   # all binaries to bin/
-make test    # unit tests, no cluster required
-make up      # kind cluster + Istio + talam + broken demo mesh, verified end to end
+make build
+make test
+make up
 ```
+
+`make build` puts all binaries in `bin/`. `make test` runs the unit tests and needs no cluster. `make up` creates a kind cluster with Istio, talam and a broken demo mesh, and verifies it end to end.
 
 ### Project Structure
 
@@ -130,19 +132,23 @@ Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `chore`
 ## Running Tests Locally
 
 ```bash
-make test     # unit tests
-make lint     # go vet + tests
-make verify   # end-to-end check against a running `make up` cluster
+make test
+make lint
+make verify
 ```
+
+`make test` runs the unit tests, and `make lint` runs `go vet` and the tests. `make verify` is an end-to-end check against a running `make up` cluster.
 
 ### Measure the LLM's accuracy
 
 `cmd/talam-eval` asks the LLM about the 11 scenarios in `deploy/scenarios` that open an incident, and scores the answers. It loads the scenarios into a fake API server, so it needs no cluster.
 
 ```bash
-go run ./cmd/talam-eval -dry-run                       # show the evidence, call nothing
-ANTHROPIC_API_KEY=... go run ./cmd/talam-eval -runs 3  # 66 requests, billed to the key
+go run ./cmd/talam-eval -dry-run
+ANTHROPIC_API_KEY=... go run ./cmd/talam-eval -runs 3
 ```
+
+The first command shows the evidence and calls nothing. The second makes 66 requests, billed to the key.
 
 - An **explanation** passes if it states the scenario's facts and makes none of its known wrong claims (`internal/eval/cases.go`). This matches wording, so read the answers behind a failure (`-out answers.json`) before you trust it.
 - A **fix** passes if, once applied, the finding is gone, no new one appears, and the resource still serves its other traffic. If the fault is in another resource, or talam can't patch the reported one, proposing nothing is the right answer.
