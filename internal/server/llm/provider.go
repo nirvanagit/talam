@@ -25,6 +25,17 @@ type Provider interface {
 	Complete(ctx context.Context, system, user string) (string, error)
 }
 
+// UnusableReply is a reply the model gave, and billed, that talam can't use.
+// Any other error means that no reply arrived.
+type UnusableReply struct{ Err error }
+
+func (e UnusableReply) Error() string { return e.Err.Error() }
+func (e UnusableReply) Unwrap() error { return e.Err }
+
+func unusable(format string, args ...any) error {
+	return UnusableReply{fmt.Errorf(format, args...)}
+}
+
 // Gateway turns incidents into explanations and remediation proposals.
 // ProviderFunc is resolved on every call (not cached) so a live ModelBinding
 // change takes effect on the next incident without restarting the server.
@@ -111,7 +122,7 @@ func (g *Gateway) Explain(ctx context.Context, inc api.Incident) (explanation st
 	}
 	explanation = strings.TrimSpace(out)
 	if explanation == "" {
-		return "", fmt.Errorf("explain call returned empty response")
+		return "", unusable("explain call returned empty response")
 	}
 	return explanation, nil
 }
@@ -155,13 +166,13 @@ func (g *Gateway) Propose(ctx context.Context, inc api.Incident, explanation str
 	}
 	var wire proposalWire
 	if err := json.Unmarshal([]byte(extractJSON(out)), &wire); err != nil {
-		return nil, fmt.Errorf("proposal is not valid JSON (rejected at schema boundary): %w", err)
+		return nil, unusable("proposal is not valid JSON (rejected at schema boundary): %w", err)
 	}
 	if wire.NoPatch {
 		return nil, ErrNoPatch{Reason: wire.Reason}
 	}
 	if err := validateProposal(wire); err != nil {
-		return nil, fmt.Errorf("proposal rejected at schema boundary: %w", err)
+		return nil, unusable("proposal rejected at schema boundary: %w", err)
 	}
 	// Never trust a resourceVersion echoed by the model — derive it from the
 	// finding evidence talam itself collected. This doubles as a check that
@@ -169,7 +180,7 @@ func (g *Gateway) Propose(ctx context.Context, inc api.Incident, explanation str
 	// evidence is about, not an invented one.
 	targetRV, ok := targetResourceVersion(inc, wire.Target)
 	if !ok {
-		return nil, fmt.Errorf("proposal rejected at schema boundary: target %s does not match any finding's resource in this incident's evidence", wire.Target)
+		return nil, unusable("proposal rejected at schema boundary: target %s does not match any finding's resource in this incident's evidence", wire.Target)
 	}
 	// Added after validation, which only admits /spec paths. With this first,
 	// a consumer applying the patch verbatim gets it rejected atomically if

@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"reflect"
+	"sync"
+	"time"
 
 	"github.com/nirvanagit/talam/internal/server/enrich"
 	"github.com/nirvanagit/talam/internal/server/llm"
@@ -14,12 +17,19 @@ import (
 // Orchestrator runs the two-call LLM flow (ADR-0002) against every newly
 // opened or reopened incident: explain, then propose. A malformed or
 // declined proposal leaves the incident as "explanation only" — never a
-// fatal error for the incident.
+// fatal error for the incident. RunRetries tries again what failed.
 type Orchestrator struct {
 	Store    *Store
 	Gateway  *llm.Gateway
 	Enricher *enrich.Enricher // nil is fine — Enrich is a no-op then (ADR-0010)
 	Log      *slog.Logger
+
+	locks sync.Map // incident ID -> *sync.Mutex; one LLM flow per incident at a time
+}
+
+func (o *Orchestrator) lockFor(incidentID string) *sync.Mutex {
+	l, _ := o.locks.LoadOrStore(incidentID, &sync.Mutex{})
+	return l.(*sync.Mutex)
 }
 
 // Handle processes one batch of newly (re)opened incidents synchronously.
@@ -32,49 +42,84 @@ func (o *Orchestrator) Handle(ctx context.Context, incidents []api.Incident) {
 }
 
 func (o *Orchestrator) process(ctx context.Context, inc api.Incident) {
+	lock := o.lockFor(inc.ID)
+	lock.Lock()
+	defer lock.Unlock()
+	o.Store.LLMDone(inc.ID) // failures from before it (re)opened don't count
+	o.explain(ctx, inc)
+}
+
+// explain explains the incident, then proposes a fix. It returns false if the
+// LLM didn't reply. The caller holds the incident's lock.
+func (o *Orchestrator) explain(ctx context.Context, inc api.Incident) bool {
 	inc.Findings = latestFindings(inc.Findings)
 	reported := inc.Findings
 	inc = o.Enricher.FollowUp(ctx, o.Enricher.Enrich(ctx, inc))
 	explanation, err := o.Gateway.Explain(ctx, inc)
 	if err != nil {
-		o.Log.Error("explain failed", "incident", inc.ID, "err", err)
+		if ctx.Err() != nil {
+			return false // shutting down, not a failure of the LLM
+		}
 		o.Store.SetExplanation(inc.ID, "", err.Error())
-		return
+		return o.failed(inc.ID, stepExplain, err)
 	}
 	o.Store.SetExplanation(inc.ID, explanation, "")
+	o.Store.LLMDone(inc.ID)
 	o.Log.Info("incident explained", "incident", inc.ID, "provider", o.Gateway.ProviderFunc().Name())
-
-	if !o.Store.ReserveProposalSlot(inc.ID) {
-		// Either a proposal already exists, or another process() call for
-		// this same incident (e.g. it resolved and reopened while an earlier
-		// Propose was still in flight) got there first.
-		return
-	}
-	defer o.Store.ReleaseProposalSlot(inc.ID)
 
 	// Propose from the evidence that was explained, unless the agent has
 	// reported something newer since. The store never keeps tool results.
 	current, ok := o.Store.GetIncident(inc.ID)
 	if !ok {
-		return
+		return true
 	}
-	current.Findings = latestFindings(current.Findings)
-	if reflect.DeepEqual(current.Findings, reported) {
-		current.Findings = inc.Findings
-	} else {
-		current = o.Enricher.Enrich(ctx, current)
+	if reflect.DeepEqual(latestFindings(current.Findings), reported) {
+		return o.proposeFrom(ctx, inc, explanation)
 	}
-	proposal, err := o.Gateway.Propose(ctx, current, explanation)
-	if err != nil {
-		if _, noPatch := err.(llm.ErrNoPatch); noPatch {
-			o.Log.Info("no patch proposed", "incident", inc.ID, "reason", err)
-		} else {
-			o.Log.Error("propose failed", "incident", inc.ID, "err", err)
-		}
-		return
+	return o.propose(ctx, current, explanation)
+}
+
+// propose proposes a fix from the incident's latest scan.
+func (o *Orchestrator) propose(ctx context.Context, inc api.Incident, explanation string) bool {
+	inc.Findings = latestFindings(inc.Findings)
+	return o.proposeFrom(ctx, o.Enricher.Enrich(ctx, inc), explanation)
+}
+
+// proposeFrom proposes a fix from exactly the evidence in inc.
+func (o *Orchestrator) proposeFrom(ctx context.Context, inc api.Incident, explanation string) bool {
+	if !o.Store.ReserveProposalSlot(inc.ID) {
+		// A proposal already exists, e.g. from before the incident reopened.
+		o.Store.LLMDone(inc.ID)
+		return true
 	}
-	o.Store.AddProposal(proposal)
-	o.Log.Info("remediation proposed", "incident", inc.ID, "proposal", proposal.ID, "risk", proposal.RiskTier)
+	defer o.Store.ReleaseProposalSlot(inc.ID)
+	proposal, err := o.Gateway.Propose(ctx, inc, explanation)
+	var noPatch llm.ErrNoPatch
+	switch {
+	case err == nil:
+		o.Store.AddProposal(proposal)
+		o.Log.Info("remediation proposed", "incident", inc.ID, "proposal", proposal.ID, "risk", proposal.RiskTier)
+	case errors.As(err, &noPatch):
+		o.Log.Info("no patch proposed", "incident", inc.ID, "reason", err)
+	case ctx.Err() != nil:
+		return false
+	default:
+		return o.failed(inc.ID, stepPropose, err)
+	}
+	o.Store.LLMDone(inc.ID)
+	return true
+}
+
+// failed records a failed step, and reports whether the LLM replied at all.
+func (o *Orchestrator) failed(incidentID, step string, err error) (replied bool) {
+	replied = errors.As(err, new(llm.UnusableReply))
+	next := o.Store.LLMFailed(incidentID, step, err, time.Now())
+	if next.IsZero() {
+		o.Log.Error(step+" failed; not retrying until the ModelBinding changes, the server restarts or the incident reopens", "incident", incidentID, "err", err)
+		return replied
+	}
+	o.Log.Error(step+" failed; will retry", "incident", incidentID, "err", err, "at", next)
+	return replied
 }
 
 // latestFindings returns the findings of the newest scan, which all carry the
