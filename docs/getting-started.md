@@ -20,7 +20,7 @@ make up
 
 ## 2. Look at what talam found
 
-The demo mesh trips two analyzers: `istio.destinationrule.orphaned-subset` (a `DestinationRule` subset that matches no pods) and `istio.virtualservice.dangling-host` (a `VirtualService` routing to a host that doesn't exist). See the [analyzer catalog](api/analyzer-catalog.md).
+The demo mesh trips two analyzers: `istio.destinationrule.orphaned-subset` (a `DestinationRule` subset that matches no pods) and `istio.virtualservice.dangling-host` (a `VirtualService` routing to a host that doesn't exist). See the [analyzer catalog](api/analyzer-catalog.md). You'll also see an incident from the baseline policy `mtls-strict` for each namespace that accepts plaintext.
 
 ```bash
 make port-forward          # leave it running
