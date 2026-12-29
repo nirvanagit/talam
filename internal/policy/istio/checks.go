@@ -18,7 +18,7 @@ import (
 
 // All returns every built-in Istio check.
 func All() []policy.Check {
-	return []policy.Check{MTLSStrict{}, WorkloadInMesh{}, AuthzDefaultDeny{}}
+	return []policy.Check{MTLSStrict{}, WorkloadInMesh{}, AuthzDefaultDeny{}, AuthzNoAllowAll{}, ProxyNoBypass{}, EgressRestricted{}, MetadataBlocked{}}
 }
 
 const defaultRootNamespace = "istio-system"

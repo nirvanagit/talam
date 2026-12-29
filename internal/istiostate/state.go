@@ -156,6 +156,9 @@ type AuthorizationPolicy struct {
 	// spec.targetRef(s) is set, i.e. the policy does not apply to the whole
 	// namespace.
 	Targeted bool `json:"targeted,omitempty"`
+	// TargetRef is true when spec.targetRef(s) is set: the policy is for a
+	// gateway or waypoint, and sidecars ignore it.
+	TargetRef bool `json:"targetRef,omitempty"`
 	// DryRun is the istio.io/dry-run annotation: Istio evaluates and logs
 	// the policy but does not enforce it.
 	DryRun bool `json:"dryRun,omitempty"`
@@ -195,6 +198,37 @@ type AuthzRule struct {
 	WhenTCP []string `json:"whenTcp,omitempty"`
 	// WhenPort is the when condition on destination.port, if any.
 	WhenPort PortCondition `json:"whenPort,omitempty"`
+
+	// The rest is for working out which callers a rule covers (ADR-0014),
+	// and isn't put in evidence.
+
+	// From has one entry per from[]: which callers it names.
+	From []AuthzSource `json:"-"`
+	// ToHTTPOnly has one entry per to[]: its HTTP-only attributes.
+	ToHTTPOnly [][]string `json:"-"`
+	// WhenHTTPOnly lists the HTTP-only when conditions, WhenSource has those
+	// on the caller's identity, and WhenOther lists the other ones in
+	// WhenTCP. All must hold.
+	WhenHTTPOnly []string      `json:"-"`
+	WhenSource   []AuthzSource `json:"-"`
+	WhenOther    []string      `json:"-"`
+}
+
+// AuthzSource is one from[] entry of an AuthorizationPolicy rule, reduced to
+// the caller identities it names.
+type AuthzSource struct {
+	Principals, NotPrincipals           []string
+	Namespaces, NotNamespaces           []string
+	ServiceAccounts, NotServiceAccounts []string
+	// Other lists the attributes it also sets that don't depend on the
+	// caller's identity alone, such as "from.source.ipBlocks". Their values
+	// aren't kept.
+	Other []string
+	// HTTPOnly lists the attributes it sets that don't exist on TCP.
+	HTTPOnly []string
+	// NeedsIdentity is whether it sets one, such as trustDomains, that a
+	// caller without an identity never matches.
+	NeedsIdentity bool
 }
 
 // PortCondition is a ports / notPorts pair; empty matches every port.

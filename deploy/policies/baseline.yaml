@@ -48,3 +48,60 @@ spec:
       reason: Demo namespace intentionally open while the walkthrough runs.
       approvedBy: mesh-admins
       expires: "2027-06-30T00:00:00Z"
+---
+# What a taken-over workload could do (docs/decisions/0014-blast-radius.md).
+apiVersion: talam.dev/v1alpha1
+kind: TalamPolicy
+metadata:
+  name: authz-no-allow-all
+  namespace: talam-system
+spec:
+  title: No rule lets everyone in
+  description: No ALLOW AuthorizationPolicy has a rule that covers every caller and every request, which would undo deny-by-default.
+  severity: Warning
+  check:
+    id: istio.authz.no-allow-all
+  namespaces:
+    exclude: ["kube-system", "kube-public", "kube-node-lease", "istio-system", "talam-system"]
+---
+apiVersion: talam.dev/v1alpha1
+kind: TalamPolicy
+metadata:
+  name: proxy-no-bypass
+  namespace: talam-system
+spec:
+  title: No workload skips its proxy
+  description: No annotation takes ports or addresses away from the sidecar, where Istio's policies would not see the traffic.
+  severity: Warning
+  check:
+    id: istio.proxy.no-bypass
+  namespaces:
+    exclude: ["kube-system", "kube-public", "kube-node-lease", "istio-system", "talam-system"]
+---
+apiVersion: talam.dev/v1alpha1
+kind: TalamPolicy
+metadata:
+  name: egress-restricted
+  namespace: talam-system
+spec:
+  title: Outbound traffic is restricted
+  description: NetworkPolicies keep every workload from connecting to arbitrary internet addresses, so stolen data has nowhere to go.
+  severity: Warning
+  check:
+    id: network.egress.restricted
+  namespaces:
+    exclude: ["kube-system", "kube-public", "kube-node-lease", "istio-system", "talam-system"]
+---
+apiVersion: talam.dev/v1alpha1
+kind: TalamPolicy
+metadata:
+  name: metadata-blocked
+  namespace: talam-system
+spec:
+  title: Workloads can't reach cloud credentials
+  description: NetworkPolicies keep every workload from 169.254.169.254, where a cloud serves the node's credentials.
+  severity: Warning
+  check:
+    id: network.metadata.blocked
+  namespaces:
+    exclude: ["kube-system", "kube-public", "kube-node-lease", "istio-system", "talam-system"]

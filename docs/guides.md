@@ -77,6 +77,41 @@ api /v1/policies | jq .invalid
 
 To accept a known gap, add an exemption to the policy with a `reason`, `approvedBy` and `expires`; it shows as `Exempt` until it expires. See [Policies and compliance](concepts/policy-and-compliance.md).
 
+### Limit what a taken-over workload can reach
+
+The console's **Blast radius** page shows, for each workload, what an attacker who controls it could reach. With `api` as above:
+
+```bash
+api /v1/blast-radius | jq '.[] | {cluster, workloads: [.workloads[] | {name: "\(.namespace)/\(.name)", exposedBy, internet: .internet.verdict, metadata: .metadata.verdict, kubeApi: .kubeApi.verdict, open}]}'
+```
+
+Start with the workloads that are reachable from outside. For most of them one NetworkPolicy closes the internet, the cloud's metadata address and the Kubernetes API at once, and keeps traffic inside the cluster working, including DNS and istiod:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: in-cluster-only, namespace: shop }
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ namespaceSelector: {} }]   # pods in any namespace, and nothing else
+```
+
+A workload that needs one outside partner gets that address range as an `ipBlock` next to it. One that needs the whole internet can still be kept from the metadata address:
+
+```yaml
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [169.254.169.254/32] } }]
+```
+
+Before you rely on this:
+
+- Your network plugin must enforce NetworkPolicies. talam can't tell; try a connection that should fail.
+- Restart the pods afterwards. Connections that were already open can stay open.
+- DNS outside the cluster's pods, such as a node-local cache, needs its own rule.
+
+Then narrow who may call each workload with an [AuthorizationPolicy](https://istio.io/latest/docs/reference/config/security/authorization-policy/), and set mutual TLS to `STRICT`. Without `STRICT`, a caller can drop its identity and slip past a DENY rule that names it.
+
 ### See how talam reached a conclusion
 
 Open the incident in the console, or, with `api` as above:

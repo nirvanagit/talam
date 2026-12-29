@@ -60,6 +60,8 @@ type Store struct {
 	// Advisory what the vulnerability sources last said (ADR-0013).
 	Inventories map[string]*InventoryEntry `json:"inventories"`
 	Advisory    advisories.State           `json:"advisories"`
+	// Reaches is what each cluster's workloads could reach (ADR-0014).
+	Reaches map[string]*ReachEntry `json:"reaches"`
 	// Traffic is each cluster's known calls and unusual ones (ADR-0015).
 	Traffic map[string]*traffic.State `json:"traffic"`
 	// trafficSaved is when each cluster's counts were last written.
@@ -151,6 +153,9 @@ func (s *Store) initMaps() {
 	}
 	if s.Inventories == nil {
 		s.Inventories = map[string]*InventoryEntry{}
+	}
+	if s.Reaches == nil {
+		s.Reaches = map[string]*ReachEntry{}
 	}
 	if s.Clusters == nil {
 		s.Clusters = map[string]*ClusterRecord{}
