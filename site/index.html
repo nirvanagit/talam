@@ -139,7 +139,7 @@ footer h3{font-size:15px}
     <h1>Find out why your Istio mesh is failing</h1>
     <p class="lead">Every pod can be healthy while requests still fail, because the fault is in the mesh configuration. talam finds the broken setting, explains it in plain English, and drafts a fix for you to approve.</p>
     <div class="go"><a class="btn main" href="#start">Try it locally</a><a class="btn" href="https://github.com/nirvanagit/talam">View on GitHub</a></div>
-    <p class="fine">Open source under Apache 2.0. v0.2.0 is a public preview, for Istio.</p>
+    <p class="fine">Open source under Apache 2.0. v0.2.1 is a public preview, for Istio.</p>
   </div>
   <svg viewBox="0 0 560 500" role="img" aria-label="A service mesh in which all services are healthy. A magnifying lens over the link from shop to payments shows that shop sends plaintext while payments requires mutual TLS, so the connection is broken.">
     <defs>
@@ -334,7 +334,7 @@ spec:
       <li><b>It covers four ways out:</b> other workloads, the internet, the cloud's credentials and the Kubernetes API.</li>
       <li><b>Four policy checks go with it,</b> so you can require limits and see which clusters lack them.</li>
     </ul>
-    <p class="fine" style="margin-top:12px">Coming after v0.2.0, and already on <code>main</code>. talam can't tell whether your network plugin enforces NetworkPolicies, and some don't. It shows what it can't work out as unknown, never as blocked.</p>
+    <p class="fine" style="margin-top:12px">Not in a release yet, but already on <code>main</code>. talam can't tell whether your network plugin enforces NetworkPolicies, and some don't. It shows what it can't work out as unknown, never as blocked.</p>
   </div>
   <figure><svg viewBox="0 0 500 470" role="img" aria-label="If shop/web is taken over: NetworkPolicies block the internet, the cloud's credentials and the Kubernetes API. shop/cart is open because a policy allows it, shop/admin is open because it accepts plaintext, and shop/api is limited to some paths." font-family="Inter,system-ui,sans-serif"><defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="context-stroke"/></marker></defs><g fill="none" stroke-width="3.5"><path d="M128 190C180 190 170 44 226 44" stroke="var(--ok)"/><path d="M228 29V59" stroke="var(--ok)" stroke-width="7"/><path d="M128 206C180 206 170 120 226 120" stroke="var(--ok)"/><path d="M228 105V135" stroke="var(--ok)" stroke-width="7"/><path d="M128 222C180 222 170 196 226 196" stroke="var(--ok)"/><path d="M228 181V211" stroke="var(--ok)" stroke-width="7"/><path d="M128 238C190 238 180 272 238 272" stroke="var(--bad)" marker-end="url(#b)"/><path d="M128 254C190 254 180 348 238 348" stroke="var(--bad)" marker-end="url(#b)"/><path d="M128 270C190 270 180 424 238 424" stroke="var(--soft)" marker-end="url(#b)" stroke-dasharray="7 7"/></g><rect x="8" y="172" width="122" height="116" rx="14" fill="#c81e1e"/><g fill="#fff" text-anchor="middle"><text x="69" y="224" font-size="20" font-weight="700">shop/web</text><text x="69" y="250" font-size="17">taken over</text></g><text x="258" y="41" font-weight="600" font-size="20" fill="var(--ink)">Internet</text><text x="258" y="64" font-size="17" fill="var(--soft)">Blocked by a NetworkPolicy</text><text x="258" y="117" font-weight="600" font-size="20" fill="var(--ink)">Cloud credentials</text><text x="258" y="140" font-size="17" fill="var(--soft)">Blocked by a NetworkPolicy</text><text x="258" y="193" font-weight="600" font-size="20" fill="var(--ink)">Kubernetes API</text><text x="258" y="216" font-size="17" fill="var(--soft)">Blocked by a NetworkPolicy</text><text x="258" y="269" font-weight="600" font-size="20" fill="var(--ink)">shop/cart</text><text x="258" y="292" font-size="17" fill="var(--soft)">Open: a policy allows it</text><text x="258" y="345" font-weight="600" font-size="20" fill="var(--ink)">shop/admin</text><text x="258" y="368" font-size="17" fill="var(--soft)">Open: it accepts plaintext</text><text x="258" y="421" font-weight="600" font-size="20" fill="var(--ink)">shop/api</text><text x="258" y="444" font-size="17" fill="var(--soft)">Limited to some paths</text></svg><figcaption class="fine" style="margin-top:14px">A simplified example, based on a test cluster.</figcaption></figure>
 </div></section>
@@ -348,7 +348,7 @@ spec:
       <li><b>It learns for 7 days</b> which calls are normal, then records new ones. Bursts of refused calls are recorded from the start.</li>
       <li><b>It records and never blocks.</b> A new release can look just like an intruder's first call, so a person decides.</li>
     </ul>
-    <p class="fine" style="margin-top:12px">Coming after v0.2.0, and already on <code>main</code>. Off by default. It can miss slow or careful attackers, treats whatever happens while it learns as normal, and doesn't cover ambient mode yet.</p>
+    <p class="fine" style="margin-top:12px">Not in a release yet, but already on <code>main</code>. Off by default. It can miss slow or careful attackers, treats whatever happens while it learns as normal, and doesn't cover ambient mode yet.</p>
   </div>
   <div class="sheet"><h3>Unusual traffic in one cluster</h3>
     <dl class="ans">
@@ -370,7 +370,7 @@ spec:
       <li><b>To clean up,</b> run <code>make down</code>. It deletes the cluster.</li>
     </ul>
     <h3 style="margin-top:32px">Installing on a real cluster</h3>
-    <p style="margin-top:6px;font-size:15px;color:var(--soft)">The current release is <a href="https://github.com/nirvanagit/talam/releases/tag/v0.2.0">v0.2.0</a>, a public preview. Follow its <a href="https://github.com/nirvanagit/talam/blob/v0.2.0/docs/install.md">install guide</a>: you create the credentials, add an API key for the LLM, and deploy an agent to each cluster. Moving from v0.1.0 also needs new credentials, and the guide has the <a href="https://github.com/nirvanagit/talam/blob/v0.2.0/docs/install.md#upgrade-from-v010">upgrade steps</a>.</p>
+    <p style="margin-top:6px;font-size:15px;color:var(--soft)">The current release is <a href="https://github.com/nirvanagit/talam/releases/tag/v0.2.1">v0.2.1</a>, a public preview. Follow its <a href="https://github.com/nirvanagit/talam/blob/v0.2.1/docs/install.md">install guide</a>: you create the credentials, add an API key for the LLM, and deploy an agent to each cluster. Moving from v0.1.0 also needs new credentials, and the guide has the <a href="https://github.com/nirvanagit/talam/blob/v0.2.1/docs/install.md#upgrade-from-v010">upgrade steps</a>. If you run v0.2.0 or earlier without an API key, upgrade: those versions still send incident evidence to Anthropic.</p>
   </div>
   <ol class="steps">
     <li><h3>Start everything</h3><div class="cmd"><pre><code>git clone https://github.com/nirvanagit/talam.git
