@@ -1,6 +1,6 @@
 # Security model
 
-**Related:** reads [`ADR-0001`](../decisions/0001-server-agent-operator-split.md), [`ADR-0007`](../decisions/0007-agent-never-applies-remediation.md), [`ADR-0011`](../decisions/0011-mesh-policies-and-compliance.md), [`ADR-0012`](../decisions/0012-fleet-console-and-investigation-trace.md), [`ADR-0013`](../decisions/0013-vulnerability-watch.md), [`ADR-0014`](../decisions/0014-blast-radius.md); read by [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`finding-and-incident.md`](finding-and-incident.md)
+**Related:** reads [`ADR-0001`](../decisions/0001-server-agent-operator-split.md), [`ADR-0007`](../decisions/0007-agent-never-applies-remediation.md), [`ADR-0011`](../decisions/0011-mesh-policies-and-compliance.md), [`ADR-0012`](../decisions/0012-fleet-console-and-investigation-trace.md), [`ADR-0013`](../decisions/0013-vulnerability-watch.md), [`ADR-0014`](../decisions/0014-blast-radius.md), [`ADR-0016`](../decisions/0016-alerts.md); read by [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`finding-and-incident.md`](finding-and-incident.md)
 
 The server/agent/operator split ([ADR-0001](../decisions/0001-server-agent-operator-split.md)) exists partly to keep trust boundaries small and legible. These mechanisms enforce it:
 
@@ -87,3 +87,13 @@ A `TalamPolicy` adds no permission anywhere. The agent evaluates policies with t
 Resource names from clusters, MCP tool results, LLM output and typed reasons all reach the console, and any of them can be written by someone other than the viewer. The console builds the page with `textContent` only, a test forbids HTML-parsing APIs in its code, and it is served with a Content-Security-Policy that allows no inline script or style, no third-party loads and no framing ([ADR-0012](../decisions/0012-fleet-console-and-investigation-trace.md)). Injected markup is shown as text and could not run even if it reached the page.
 
 The investigation trace stores and serves the prompts and tool results behind each incident. Anything a tool returns, including the tools of a registered `MCPServer`, ends up in the store and the console. Anyone with the `viewer` role for a cluster can read its traces.
+
+## Alerts
+
+Alerts are the one thing talam-server sends about your clusters to somewhere other than the LLM provider ([ADR-0016](../decisions/0016-alerts.md)). Nothing is sent until an administrator adds a destination to the `talam-alerts` Secret.
+
+- **What leaves.** The kind and severity of a problem, the rule or CVE, the names of the cluster and resource, and for unusual traffic up to 5 of the addresses called. With `hideNames` only the kind, severity, rule, CVE and the release to upgrade to, times, and a link with an incident number. Never evidence, configuration or LLM text.
+- **Credentials.** A Slack address, a PagerDuty key and a mail password are all in that Secret, mounted read-only. The console, the REST API and the log never show them, not even in an error. Whoever can edit the Secret decides where alerts go.
+- **Encrypted only.** HTTPS or SMTP over TLS, with the certificate checked. Redirects aren't followed.
+- **Text from a cluster is untrusted.** Whoever controls a workload chooses some of the names in an alert. Control characters are removed, and a name can't mention people in Slack or hide a link behind other text. Addresses that a workload called aren't clickable in Slack and email.
+- **A webhook receiver can check the sender** if the destination has a `secret`: each request is signed.

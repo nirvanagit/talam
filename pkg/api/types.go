@@ -376,3 +376,24 @@ type TrafficEvent struct {
 	// Wide is true when one caller reached 5 or more new destinations.
 	Wide bool `json:"wide,omitempty"`
 }
+
+// AlertDestination is one place alerts go (ADR-0016). It never holds the
+// address or a key.
+type AlertDestination struct {
+	Name string `json:"name"`
+	// Refused is set when its settings are wrong; Error says why. The other
+	// settings are then unknown.
+	Refused bool   `json:"refused,omitempty"`
+	Type    string `json:"type,omitempty"` // "webhook", "slack", "pagerduty" or "email"
+	// When is "immediately" or "daily HH:MM" (UTC).
+	When string `json:"when,omitempty"`
+	// Sends names in words what it asked for.
+	Sends     []string `json:"sends"`
+	Clusters  []string `json:"clusters"` // "*" for all
+	HideNames bool     `json:"hideNames,omitempty"`
+	// Waiting alerts are not delivered yet: due, or to be tried again.
+	Waiting    int        `json:"waiting"`
+	LastSentAt *time.Time `json:"lastSentAt,omitempty"`
+	Error      string     `json:"error,omitempty"`
+	ErrorAt    *time.Time `json:"errorAt,omitempty"`
+}

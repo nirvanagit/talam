@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nirvanagit/talam/internal/apiauth"
+	"github.com/nirvanagit/talam/internal/server/alerts"
 	"github.com/nirvanagit/talam/internal/server/llm"
 	"github.com/nirvanagit/talam/internal/telltale"
 	"github.com/nirvanagit/talam/pkg/api"
@@ -34,7 +35,9 @@ type Server struct {
 	Auth *Auth
 	// WatchingAdvisories is whether the vulnerability sources are read.
 	WatchingAdvisories bool
-	Log                *slog.Logger
+	// Notifier sends alerts (ADR-0016); nil when there is none.
+	Notifier *alerts.Notifier
+	Log      *slog.Logger
 }
 
 func (s *Server) Routes() http.Handler {
@@ -54,6 +57,7 @@ func (s *Server) Routes() http.Handler {
 	read("GET /v1/security", s.handleSecurity)
 	read("GET /v1/blast-radius", s.handleReach)
 	read("GET /v1/security/events", s.handleTraffic)
+	read("GET /v1/alerts", s.handleAlerts)
 	read("GET /v1/clusters", s.handleListClusters)
 	read("GET /v1/whoami", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, principal(r)) })
 	mux.Handle("POST /v1/proposals/{id}/decision", auth.require(apiauth.RoleApprover, s.handleDecide))

@@ -204,6 +204,10 @@ kubectl -n talam-system scale deploy/talam-server --replicas=2
 - Console sessions live in the active replica's memory, so people sign in again after a failover.
 - The Deployment uses the `Recreate` strategy, so an upgrade still stops both replicas for a few seconds. Agents reconnect by themselves.
 
+## 8. Optional: alerts
+
+talam-server can send urgent problems to Slack, PagerDuty, email or a webhook. Without this step you see them only in the console. See [Alerts](alerts.md).
+
 ## Upgrade
 
 Apply the newer release's `talam-crds.yaml` and `talam-install.yaml` the same way. Read its [changelog](changelog.md) entry first: some releases need RBAC applied before the new images roll out. talam-server's state is on its PersistentVolumeClaim and survives the upgrade.

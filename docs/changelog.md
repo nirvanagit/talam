@@ -6,6 +6,7 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ### Added
 
+- **Alerts in Slack, PagerDuty and email, or through a webhook** ([setup](alerts.md), [ADR-0016](decisions/0016-alerts.md)). Add a destination to the new `talam-alerts` Secret, and talam-server tells it about critical incidents and about Istio versions with a vulnerability that attackers are known to use. Each problem is one alert, with another when it is over. Failed deliveries are retried, and the console's new Alerts page shows whether each destination works. Off by default. To use it, apply the new `talam-install.yaml`, which mounts the Secret.
 - **Unusual traffic on the Security page** ([ADR-0015](decisions/0015-traffic-watch.md)). Set `spec.telemetry.enabled: true` in a `TalamAgent`, and its agent reads Envoy's request counters every minute. After learning a cluster's normal calls for 7 days, talam-server records workloads that call something new, reach a new outside address or send unencrypted calls. Bursts of refused or not-found requests are recorded from the start. Also at `GET /v1/security/events` and in `/metrics`. Off by default; nothing is blocked and no incident is opened. To use it, apply the new `TalamAgent` CRD and upgrade the operator, the agent and the server.
 - **Blast radius page: if a workload is taken over, what can it reach?** ([ADR-0014](decisions/0014-blast-radius.md)). For each workload: which others it can call, whether it can connect to the internet, to the cloud's metadata address and to the Kubernetes API, and which policy decides. It assumes an attacker who can skip the pod's own sidecar. Also at `GET /v1/blast-radius`. It reports only: it opens no incident and changes nothing.
 - **Four policy checks** ([catalog](api/policy-catalog.md)), in `deploy/policies/baseline.yaml`: `network.egress.restricted`, `network.metadata.blocked`, `istio.proxy.no-bypass` and `istio.authz.no-allow-all`.
@@ -270,7 +271,7 @@ None (initial release).
 - [ ] Cluster federation (multi-cluster incident correlation)
 - [x] Authenticated agent↔server transport and console, in v0.2.0 ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md))
 - [ ] More policy checks, admin-written CEL checks, compliance history
-- [ ] Slack/email notifications
+- [x] Slack, PagerDuty, email and webhook notifications ([ADR-0016](decisions/0016-alerts.md))
 - [ ] Prometheus metrics (scan latency, proposal quality, apply success rate)
 
 See [GitHub Issues](https://github.com/nirvanagit/talam/issues) for detailed tracking.

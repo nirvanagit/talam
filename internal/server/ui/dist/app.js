@@ -428,6 +428,33 @@ function renderReach(clusters) {
   ]);
 }
 
+// --- Alerts (ADR-0016) -------------------------------------------------------
+
+const destinationTypes = { webhook: 'Webhook', slack: 'Slack', pagerduty: 'PagerDuty', email: 'Email' };
+
+function renderAlerts(list) {
+  if (!list.length) {
+    return fill('#alerts', empty('No alerts are sent. Add a destination to the talam-alerts Secret to hear about urgent problems without opening this page.'));
+  }
+  fill('#alerts', [
+    h('div', { class: 'muted' }, 'Set in the talam-alerts Secret. Each destination hears about a problem once, and again when it is over.'),
+    h('table', { class: 'mt-s' },
+      h('tr', null, ['Destination', 'Status', 'Sends', 'Clusters', 'When', 'Waiting', 'Last delivered'].map((t) => h('th', null, t))),
+      list.map((d) => h('tr', null,
+        h('td', null, h('strong', null, d.name), h('div', { class: 'muted' }, destinationTypes[d.type] || '')),
+        h('td', null,
+          d.refused ? badge('Error', 'settings refused') : d.error ? badge('Error', 'failing')
+            : d.lastSentAt ? badge('Compliant', 'working') : badge('Info', 'nothing sent yet'),
+          d.error && h('div', { class: 'err' }, d.error),
+          d.errorAt && h('div', { class: 'muted' }, fmtTime(d.errorAt))),
+        h('td', null, d.sends.map((s) => h('div', null, s)), d.hideNames && h('div', { class: 'muted' }, 'without names')),
+        h('td', null, d.clusters.map((c) => (c === '*' ? 'all' : c)).join(', ')),
+        h('td', null, d.when ? (d.when === 'immediately' ? d.when : d.when + ' UTC') : ''),
+        h('td', null, d.waiting),
+        h('td', { class: 'nowrap' }, d.lastSentAt ? fmtTime(d.lastSentAt) : 'never')))),
+  ]);
+}
+
 // --- Refresh loop -----------------------------------------------------------
 
 // Changes at every sign-in and sign-out. An answer that was asked for by the
@@ -438,10 +465,10 @@ async function refresh() {
   if (!me) return;
   const at = signedInSince;
   try {
-    const [stats, incidents, proposals, compliance, policies, security, reach, traffic] = await Promise.all([
+    const [stats, incidents, proposals, compliance, policies, security, reach, traffic, alerts] = await Promise.all([
       j('/v1/stats'), j('/v1/incidents'), j('/v1/proposals'), j('/v1/compliance'), j('/v1/policies'), j('/v1/security'),
       activeTab === 'reach' ? j('/v1/blast-radius') : null, // can be large
-      j('/v1/security/events'),
+      j('/v1/security/events'), j('/v1/alerts'),
     ]);
     if (at !== signedInSince) return;
     $('#provider').textContent = 'LLM: ' + (stats.llmProvider || 'unresolved');
@@ -462,6 +489,7 @@ async function refresh() {
     if (changed('security', security)) renderSecurity(security);
     if (reach && changed('reach', reach)) renderReach(reach);
     if (changed('traffic', traffic)) renderTraffic(traffic);
+    if (changed('alerts', alerts)) renderAlerts(alerts);
     await renderIncidentDetail();
   } catch (e) {
     if (at !== signedInSince) return;
@@ -475,6 +503,15 @@ function showTab(tab) {
   document.querySelectorAll('.view').forEach((v) => { v.hidden = v.id !== 'view-' + tab; });
 }
 
+// openLink follows the link of an alert: #incident=<id>, or #<tab>.
+function openLink() {
+  const [what, id] = location.hash.slice(1).split('=');
+  if (what === 'incident' && id) {
+    selectedIncident = id;
+    showTab('incidents');
+  } else if (document.getElementById('view-' + what)) showTab(what);
+}
+
 // --- Signing in -------------------------------------------------------------
 
 function showLogin() {
@@ -484,7 +521,7 @@ function showLogin() {
   for (const k of Object.keys(rendered)) delete rendered[k];
   // Leave no cluster data on a signed-out page.
   ['#stats', '#incidents', '#incident-detail', '#proposals', '#compliance', '#policies',
-    '#security-sources', '#security-clusters', '#security-events', '#security-bulletins', '#reach'].forEach((s) => fill(s, []));
+    '#security-sources', '#security-clusters', '#security-events', '#security-bulletins', '#reach', '#alerts'].forEach((s) => fill(s, []));
   $('#app').hidden = true;
   $('#user').hidden = true;
   $('#login').hidden = false;
@@ -497,6 +534,7 @@ function showApp(principal) {
   $('#login').hidden = true;
   $('#app').hidden = false;
   $('#user').hidden = false;
+  openLink();
   refresh();
 }
 
@@ -528,6 +566,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (b.dataset.tab === 'reach') refresh();
   }));
   showTab(activeTab);
+  window.addEventListener('hashchange', () => { openLink(); refresh(); });
   j('/v1/whoami').then(showApp, showLogin);
   setInterval(refresh, 5000);
 });
