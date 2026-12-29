@@ -7,8 +7,9 @@
 #   the operator grants exactly those to the agent (internal/operator/
 #   reconciler.go ensureRBAC). Keep the two in sync. The agent is read-only
 #   against every mesh resource (ADR-0007).
-# - A Role in talam-system for the agent's ServiceAccount and Deployment,
-#   which are always created in the operator's own namespace.
+# - A Role in talam-system for the agent's ServiceAccount, Deployment, Role
+#   and RoleBinding, which are always created in the operator's own
+#   namespace. Its mcpservers rules are a mirror too, of the agent's Role.
 #
 # It has no permissions on Secrets and never calls an LLM
 # (docs/concepts/security-model.md, ADR-0001).
@@ -73,6 +74,15 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments"]
     verbs: ["get", "list", "watch", "create", "update"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings"]
+    verbs: ["get", "create", "update"]
+  - apiGroups: ["talam.dev"]
+    resources: ["mcpservers"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["talam.dev"]
+    resources: ["mcpservers/status"]
+    verbs: ["patch"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

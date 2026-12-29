@@ -61,7 +61,7 @@ The documentation graph below organizes all technical details:
 - [`components/operator/README.md`](components/operator/README.md)
 - [`components/agent/README.md`](components/agent/README.md)
 - [`components/server/README.md`](components/server/README.md)
-- [`components/mesh-mcp/README.md`](components/mesh-mcp/README.md)
+- [`components/agent/tools.md`](components/agent/tools.md)
 - [`concepts/analyzer-interface.md`](concepts/analyzer-interface.md)
 - [`concepts/finding-and-incident.md`](concepts/finding-and-incident.md)
 - [`concepts/remediation-flow.md`](concepts/remediation-flow.md)

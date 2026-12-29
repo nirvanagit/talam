@@ -26,7 +26,7 @@ kubectl apply -f $BASE/talam-install.yaml
 kubectl -n talam-system wait --for=condition=Available --timeout=300s deploy --all
 ```
 
-The first file holds the CRDs. They have to be established before the second file, because it contains an `MCPServer` object. The second installs the `talam-system` namespace, talam-operator, talam-server and talam-mesh-mcp, and registers mesh-mcp with the server. Its images are pinned by digest.
+The first file holds the CRDs. They have to be established before the second file, because the operator and the server read objects of those kinds. The second installs the `talam-system` namespace, talam-operator and talam-server. Its images are pinned by digest.
 
 If talam-server stays unavailable, check its volume claim: `kubectl -n talam-system get pvc talam-server-data`. It stays `Pending` without a default StorageClass.
 
@@ -110,7 +110,7 @@ spec:
 YAML
 ```
 
-talam-server can read only the Secrets its Role names: `talam-llm-credentials` and `mesh-mcp-credentials`. If your `ModelBinding` or `MCPServer` uses another name, add it to `resourceNames` in the `talam-server` Role.
+talam-server can read only the Secret its Role names, `talam-llm-credentials`. If your `ModelBinding` uses another name, add it to `resourceNames` in the `talam-server` Role.
 
 Without a credential, talam still scans, opens incidents and checks policies, but explanations and proposals fail. See [`ModelBinding`](api/crds.md#modelbinding) for other providers.
 
@@ -148,6 +148,8 @@ kubectl -n talam-system port-forward svc/talam-server 9443:9443 &
 talamctl telltale ping -address localhost:9443 -server-name talam-server.talam-system.svc \
   -ca telltale/ca/ca.crt -token telltale/$CLUSTER.token
 ```
+
+To explain incidents, talam-server calls read-only [tools](components/agent/tools.md) that this agent serves. `spec.tools` limits them or turns them off, and `spec.tools.llmFollowUps: true` lets the LLM choose up to 3 more calls per incident.
 
 ## 5. Optional: the baseline policies
 
@@ -209,7 +211,7 @@ What changes for you:
    kubectl -n talam-system rollout status deploy/talam-server deploy/talam-operator
    ```
 
-   If your `ModelBinding` or an `MCPServer` uses a Secret not named `talam-llm-credentials` or `mesh-mcp-credentials`, add its name to the `talam-server` Role now: the server no longer reads every Secret in its namespace.
+   If your `ModelBinding` uses a Secret not named `talam-llm-credentials`, add its name to the `talam-server` Role now: the server no longer reads every Secret in its namespace.
 
    Until step 3 the old agent keeps running, but the server refuses its reports. Its incidents stay as they are; none is resolved by mistake.
 3. Create a `TalamAgent` with **the same name** as the old `MeshDiagnostics`, as in [step 4 of the install](#4-deploy-the-agent-for-this-cluster). Copy `clusterName` and `scanInterval`, and leave out `serverEndpoint`. The operator then updates the existing agent instead of deploying a second one, and takes ownership of its objects. Wait for `Connected=True`:
@@ -226,6 +228,16 @@ What changes for you:
    ```
 
    This deletes the in-cluster copies of incidents and proposals. The server has the originals.
+
+5. Remove talam-mesh-mcp. The agent serves its tools now, and nothing else calls it:
+
+   ```bash
+   kubectl -n talam-system delete mcpserver mesh --ignore-not-found
+   kubectl -n talam-system delete deploy,svc,serviceaccount talam-mesh-mcp --ignore-not-found
+   kubectl delete clusterrole,clusterrolebinding talam-mesh-mcp --ignore-not-found
+   ```
+
+   `MCPServer` objects now belong in the namespace of the agent that uses them, not next to the server. For one of your own, remove `spec.toolset`, list its tools in `spec.tools`, and name its Secret `talam-mcp-…` ([`MCPServer`](api/crds.md#mcpserver)).
 
 To roll back before step 4, delete the `TalamAgent` and apply v0.1.0's bundle again. The operator then recreates the agent from the `MeshDiagnostics`. Proposals that are `InProgress` have a state v0.1.0 doesn't know, so finish them first.
 

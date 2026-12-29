@@ -15,6 +15,8 @@ Every connection to talam-server is now encrypted and authenticated, and inciden
 - **Flags.** Server: new `-tls-dir` (a separate certificate for REST and the console; default: the Telltale one), `-api-tokens-dir`, `-health-addr`, `-leader-elect` and `-leader-elect-namespace`. `/healthz` moved to port 8081. Agent: `-server`, `-namespace`, `-sync-interval` and `-reconcile-interval` are gone; new `-talamagent`.
 - **Decisions and outcomes must be explicit.** `POST …/decision` without `approve` and `POST …/outcome` without `success` get `400`. Before, a missing field meant "reject" or "failed".
 - **talam-server needs the Kubernetes API server.** It exits if it can't renew its lease for 10 seconds, even as the only replica, and serves again once the API server is back. A single-replica install can opt out with `-leader-elect=false`; see [install](install.md#7-optional-a-standby-server).
+- **`talam-mesh-mcp` is gone.** The agent serves its tools. Delete the old deployment when you upgrade ([install](install.md#upgrade-from-v010)); there is no `mesh-mcp` image any more.
+- **`MCPServer` belongs to the agent's cluster and namespace** and is read by the agent. `spec.toolset` is removed; `spec.tools` lists the tools to expose, and without it none is. Its Secret's name must start with `talam-mcp-`.
 - **RBAC.** The agent lost its Role in `talam-system` and gained access to the status of its own `TalamAgent`. The server gained access to one Lease.
 
 Agents talk to talam-server over **Telltale**: one gRPC stream that the agent opens, encrypted with TLS 1.3 and authenticated with a per-cluster token. Agents from v0.1.0 can't report to this server, and agents from this release can't report to a v0.1.0 server.
@@ -25,11 +27,14 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 - **The cluster's identity is its token.** The server ignores the cluster name the agent was configured with and logs a warning when they differ. A token can't report as another cluster.
 - **`pkg/api`:** `ReportRequest` and `ReportResponse` are removed. `ClusterStatus` and `Nack` are added.
 - **Agent flags:** `-telltale-address` (required), `-telltale-credentials`, `-telltale-server-name`. **Server flags:** `-telltale-addr`, `-telltale-tls-dir`, `-agent-tokens-dir`, `-telltale-max-stream-age`. The operator sets the agent flags from `spec.telltale`.
-- **talam-server reads Secrets by name only:** `talam-llm-credentials` and `mesh-mcp-credentials`. Before, its Role could read every Secret in `talam-system`, which would now include a co-located agent's plaintext token. If your `ModelBinding` or `MCPServer` names another Secret, add it to the Role's `resourceNames`.
+- **talam-server reads one Secret by name:** `talam-llm-credentials`. Before, its Role could read every Secret in `talam-system`, which would now include a co-located agent's plaintext token. If your `ModelBinding` names another Secret, add it to the Role's `resourceNames`.
 - **Agent pods** run as a non-root user (65532), with a read-only root filesystem and every capability dropped. The talam-server container also has a read-only root filesystem and drops every capability.
 
 ### Added
 
+- **Tools over Telltale.** talam-server looks at an incident's cluster through read-only MCP tools the agent serves, so explanations use live state in every cluster, not only the server's own. Eight tools return selected fields of Istio resources, Services and pods. The agent enforces `TalamAgent.spec.tools` (namespaces, calls per minute) and logs every call. See [the agent's tools](components/agent/tools.md).
+- **LLM follow-up calls, off by default.** With `spec.tools.llmFollowUps: true`, the LLM may choose up to 3 more tool calls per incident before it explains it. The trace shows each request before it is sent.
+- The fix is now proposed from the same evidence as the explanation, and prompts mark text from the cluster as data.
 - **Roles and cluster scope** for the REST API and console: `viewer`, `approver` and `applier`, each limited to a list of clusters. The console has a sign-in page and sessions that end with the token behind them. `GET /v1/whoami` shows who a token is.
 - **Claims.** A system claims an approved proposal for a limited time before applying it (`POST /v1/proposals/{id}/claim`, `talamctl claim`), so two workers don't apply the same fix, even when they share a token. `talamctl outcome` reports the result. The trace records both, including an outcome that is refused because the claim had passed to someone else.
 - **A standby server.** Replicas elect a leader; a second one takes over in about a second on a clean shutdown and within about 20 seconds after a crash. See [install](install.md#7-optional-a-standby-server).

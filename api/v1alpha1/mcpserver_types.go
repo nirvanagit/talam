@@ -1,6 +1,5 @@
-// MCPServer registers an MCP endpoint talam-server's evidence-enrichment
-// step can call — see ADR-0006 for why these calls are server-initiated and
-// deterministic, never a live tool-calling decision the LLM makes.
+// MCPServer names an MCP server in the cluster whose listed tools talam-agent
+// exposes to talam-server (ADR-0010).
 package v1alpha1
 
 import (
@@ -15,35 +14,27 @@ func AddMCPTypesToScheme(scheme *runtime.Scheme) error {
 	return nil
 }
 
-// MCPServerToolset tags what kind of tools an MCPServer exposes, so the
-// enrichment table (internal/server/enrich) can reference "the metrics
-// server" or "the mesh server" generically rather than a specific object
-// name — see ADR-0006.
-type MCPServerToolset string
-
-const (
-	MCPToolsetMetrics    MCPServerToolset = "metrics"
-	MCPToolsetKubernetes MCPServerToolset = "kubernetes"
-	MCPToolsetMesh       MCPServerToolset = "mesh"
-	MCPToolsetCustom     MCPServerToolset = "custom"
-)
-
-// MCPServerSpec is a connection to one MCP endpoint.
+// MCPServerSpec is one MCP endpoint and what may be used of it. See
+// docs/api/crds.md#mcpserver.
 type MCPServerSpec struct {
-	// Toolset tags what this server is for — see MCPServerToolset.
-	Toolset MCPServerToolset `json:"toolset"`
 	// Endpoint is the streamable-HTTP MCP endpoint URL.
 	Endpoint string `json:"endpoint"`
-	// AuthSecretRef optionally points at a Secret (same namespace) holding a
-	// bearer token to authenticate to Endpoint, under key "token".
+	// Tools are the tools to expose, by name. Empty exposes nothing.
+	Tools []string `json:"tools,omitempty"`
+	// AllowUnscopedCalls accepts calls without a "namespace" argument, which
+	// can't be held to the incident's namespaces.
+	AllowUnscopedCalls bool `json:"allowUnscopedCalls,omitempty"`
+	// AuthSecretRef names a Secret in the same namespace holding a bearer
+	// token for Endpoint. Its name must start with MCPSecretPrefix.
 	AuthSecretRef *SecretKeyRef `json:"authSecretRef,omitempty"`
 }
 
-// MCPServerStatus reflects the last time talam-server successfully connected.
+// MCPServerStatus is written by talam-agent.
 type MCPServerStatus struct {
 	Ready          bool     `json:"ready"`
 	Message        string   `json:"message,omitempty"`
 	AvailableTools []string `json:"availableTools,omitempty"`
+	ExposedTools   []string `json:"exposedTools,omitempty"`
 	LastCheckedAt  string   `json:"lastCheckedAt,omitempty"`
 }
 
@@ -74,6 +65,8 @@ func (in *MCPServer) DeepCopyObject() runtime.Object {
 		ref := *in.Spec.AuthSecretRef
 		out.Spec.AuthSecretRef = &ref
 	}
+	out.Spec.Tools = append([]string(nil), in.Spec.Tools...)
+	out.Status.ExposedTools = append([]string(nil), in.Status.ExposedTools...)
 	out.Status.AvailableTools = append([]string(nil), in.Status.AvailableTools...)
 	return out
 }

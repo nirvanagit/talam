@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -40,6 +41,7 @@ func newTestReconciler(t *testing.T) (*Reconciler, *fake.Clientset) {
 	scheme := runtime.NewScheme()
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(scheme, map[schema.GroupVersionResource]string{
 		gvrTalamAgent: "TalamAgentList",
+		gvrMCPServer:  "MCPServerList",
 	})
 	core := fake.NewSimpleClientset()
 	return &Reconciler{Dynamic: dyn, Core: core, Namespace: "talam-system", Log: testLogger()}, core
@@ -76,8 +78,19 @@ func TestAgentRBACIsReadOnlyExceptItsOwnStatus(t *testing.T) {
 	if err := rec.reconcileOne(context.Background(), newTestTalamAgent("kind-local")); err != nil {
 		t.Fatalf("reconcileOne failed: %v", err)
 	}
-	if roles, _ := core.RbacV1().Roles("").List(context.Background(), metav1.ListOptions{}); len(roles.Items) != 0 {
-		t.Errorf("the agent needs no namespaced Role, got %v", roles.Items)
+	// In its own namespace it may read MCPServers and report on them, and
+	// nothing else: no Secrets above all, since other clusters' credentials
+	// and the server's can be there.
+	roles, err := core.RbacV1().Roles("").List(context.Background(), metav1.ListOptions{})
+	if err != nil || len(roles.Items) != 1 {
+		t.Fatalf("agent Roles = %+v, %v", roles, err)
+	}
+	want := []rbacv1.PolicyRule{
+		{APIGroups: []string{"talam.dev"}, Resources: []string{"mcpservers"}, Verbs: []string{"get", "list", "watch"}},
+		{APIGroups: []string{"talam.dev"}, Resources: []string{"mcpservers/status"}, Verbs: []string{"patch"}},
+	}
+	if r := roles.Items[0]; r.Namespace != "talam-system" || !reflect.DeepEqual(r.Rules, want) {
+		t.Errorf("agent Role in %s grants %+v", r.Namespace, r.Rules)
 	}
 
 	// The agent ClusterRole — Istio access the scan path (internal/agent/engine.go)
@@ -254,6 +267,92 @@ func TestObjectsTheOperatorDidNotCreateAreLeftAlone(t *testing.T) {
 	_, _ = core.CoreV1().ServiceAccounts(ns).Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "talam-agent-kind-local", Namespace: ns}}, metav1.CreateOptions{})
 	if err := rec.reconcileOne(ctx, newTestTalamAgent("kind-local")); err == nil {
 		t.Fatal("took over a ServiceAccount without the managed-by label")
+	}
+}
+
+func deployment(t *testing.T, core *fake.Clientset) corev1.PodSpec {
+	t.Helper()
+	dep, err := core.AppsV1().Deployments("talam-system").Get(context.Background(), "talam-agent-kind-local", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dep.Spec.Template.Spec
+}
+
+func TestToolSettingsReachTheAgent(t *testing.T) {
+	for name, c := range map[string]struct {
+		tools map[string]any
+		want  []string
+		not   []string
+	}{
+		"default":  {nil, nil, []string{"-tools"}},
+		"disabled": {map[string]any{"enabled": false, "llmFollowUps": true}, []string{"-tools=false"}, []string{"-tools-llm-follow-ups"}},
+		"set": {map[string]any{"namespaces": []any{"a", "b"}, "llmFollowUps": true, "callsPerMinute": int64(5)},
+			[]string{"-tools-namespaces=a,b", "-tools-llm-follow-ups", "-tools-calls-per-minute=5"}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rec, core := newTestReconciler(t)
+			ta := newTestTalamAgent("kind-local")
+			if c.tools != nil {
+				_ = unstructured.SetNestedField(ta.Object, c.tools, "spec", "tools")
+			}
+			if err := rec.reconcileOne(context.Background(), ta); err != nil {
+				t.Fatal(err)
+			}
+			args := deployment(t, core).Containers[0].Args
+			for _, w := range c.want {
+				if !slices.Contains(args, w) {
+					t.Errorf("args %q missing %q", args, w)
+				}
+			}
+			for _, a := range args {
+				for _, n := range c.not {
+					if strings.HasPrefix(a, n) {
+						t.Errorf("unexpected arg %q", a)
+					}
+				}
+			}
+		})
+	}
+}
+
+// An MCPServer's Secret is mounted by name only if it is named for the
+// purpose: the namespace also holds cluster tokens and TLS keys.
+func TestOnlySecretsNamedForMCPAreMounted(t *testing.T) {
+	rec, core := newTestReconciler(t)
+	for name, ref := range map[string]map[string]any{
+		"prom":  {"name": "talam-mcp-prom", "key": "tok"},
+		"kube":  {"name": "talam-mcp-kube"},
+		"theft": {"name": "talam-api-tokens"},
+		"path":  {"name": "talam-mcp-x", "key": "../../token"},
+		"plain": nil,
+	} {
+		o := &unstructured.Unstructured{Object: map[string]any{"apiVersion": "talam.dev/v1alpha1", "kind": "MCPServer",
+			"metadata": map[string]any{"name": name, "namespace": "talam-system"}, "spec": map[string]any{"endpoint": "http://x"}}}
+		if ref != nil {
+			_ = unstructured.SetNestedField(o.Object, ref, "spec", "authSecretRef")
+		}
+		if _, err := rec.Dynamic.Resource(gvrMCPServer).Namespace("talam-system").Create(context.Background(), o, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := rec.reconcileOne(context.Background(), newTestTalamAgent("kind-local")); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, v := range deployment(t, core).Volumes {
+		if v.Projected == nil {
+			continue
+		}
+		for _, src := range v.Projected.Sources {
+			if !*src.Secret.Optional {
+				t.Error("a missing Secret would keep the agent from starting")
+			}
+			got = append(got, src.Secret.Name+"/"+src.Secret.Items[0].Key+" at "+src.Secret.Items[0].Path)
+		}
+	}
+	if want := []string{"talam-mcp-kube/token at kube/token", "talam-mcp-prom/tok at prom/token"}; !slices.Equal(got, want) {
+		t.Errorf("mounted %v, want %v", got, want)
 	}
 }
 

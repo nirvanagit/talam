@@ -128,6 +128,9 @@ func (s *Server) handleListClusters(w http.ResponseWriter, r *http.Request) {
 	}
 	p := principal(r)
 	list := s.Store.ClusterStatuses(connected, registered)
+	if s.Telltale != nil {
+		s.Telltale.addTools(list)
+	}
 	writeJSON(w, http.StatusOK, slices.DeleteFunc(list, func(c api.ClusterStatus) bool { return !p.InCluster(c.Cluster) }))
 }
 
@@ -224,6 +227,10 @@ func (s *Server) handleOutcome(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Success == nil {
 		http.Error(w, `"success" is required: true or false`, http.StatusBadRequest)
+		return
+	}
+	if len(req.ClaimID) > maxClaimID {
+		http.Error(w, fmt.Sprintf("claimId is at most %d bytes", maxClaimID), http.StatusBadRequest)
 		return
 	}
 	s.changed(w, nil, s.Store.RecordOutcome(id, principal(r).Name, api.OutcomeRequest{Success: *req.Success, Detail: req.Detail, ClaimID: req.ClaimID}))

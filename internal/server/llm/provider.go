@@ -1,5 +1,6 @@
 // Package llm is talam-server's LLM gateway. The gateway makes two calls per
-// incident — explain, then propose — and schema-validates every structured
+// incident — explain, then propose — plus up to three to plan follow-up tool
+// calls where the cluster allows them (plan.go), and schema-validates every structured
 // response before storage (ADR-0002). A malformed or hallucinated patch is
 // rejected at this boundary and the incident surfaces as "explanation only".
 package llm
@@ -65,7 +66,7 @@ const explainSystem = `You are talam, a service-mesh diagnostics assistant. You 
 evidence from deterministic Istio analyzers. Explain the root cause in plain
 English for an SRE: what is broken, why traffic is affected, and what they
 should look at. Be concrete and reference the actual resource names from the
-evidence. 3-6 sentences, no markdown headings, no speculation beyond the evidence.`
+evidence. 3-6 sentences, no markdown headings, no speculation beyond the evidence.` + untrustedData
 
 const proposeSystem = `You are talam, a service-mesh remediation assistant. Given analyzer evidence
 and a root-cause explanation, propose ONE minimal fix as an RFC 6902 JSON patch
@@ -82,7 +83,7 @@ evidence. Prefer removing broken config over inventing new config — if the
 evidence gives you an exact array index (e.g. "subsetIndex"), use it directly
 in the path (e.g. "/spec/subsets/2"); never guess an index that isn't in the
 evidence. If no safe single-resource patch exists, respond with
-{"noPatch": true, "reason": "<why>"}.`
+{"noPatch": true, "reason": "<why>"}.` + untrustedData
 
 // Explain produces the plain-language root cause for an incident.
 func (g *Gateway) Explain(ctx context.Context, inc api.Incident) (explanation string, err error) {

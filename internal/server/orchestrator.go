@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"log/slog"
+	"reflect"
 
 	"github.com/nirvanagit/talam/internal/server/enrich"
 	"github.com/nirvanagit/talam/internal/server/llm"
@@ -16,7 +17,7 @@ import (
 type Orchestrator struct {
 	Store    *Store
 	Gateway  *llm.Gateway
-	Enricher *enrich.Enricher // nil is fine — Enrich is a no-op then (ADR-0006)
+	Enricher *enrich.Enricher // nil is fine — Enrich is a no-op then (ADR-0010)
 	Log      *slog.Logger
 }
 
@@ -30,7 +31,8 @@ func (o *Orchestrator) Handle(ctx context.Context, incidents []api.Incident) {
 }
 
 func (o *Orchestrator) process(ctx context.Context, inc api.Incident) {
-	inc = o.Enricher.Enrich(ctx, inc)
+	reported := inc.Findings
+	inc = o.Enricher.FollowUp(ctx, o.Enricher.Enrich(ctx, inc))
 	explanation, err := o.Gateway.Explain(ctx, inc)
 	if err != nil {
 		o.Log.Error("explain failed", "incident", inc.ID, "err", err)
@@ -48,14 +50,17 @@ func (o *Orchestrator) process(ctx context.Context, inc api.Incident) {
 	}
 	defer o.Store.ReleaseProposalSlot(inc.ID)
 
-	// Re-fetch: SetExplanation mutated the stored copy, and Propose wants it.
-	// Re-enrich too — the store never persists enriched evidence, only the
-	// raw Finding data reported by the agent.
+	// Propose from the evidence that was explained, unless the agent has
+	// reported something newer since. The store never keeps tool results.
 	current, ok := o.Store.GetIncident(inc.ID)
 	if !ok {
 		return
 	}
-	current = o.Enricher.Enrich(ctx, current)
+	if reflect.DeepEqual(current.Findings, reported) {
+		current.Findings = inc.Findings
+	} else {
+		current = o.Enricher.Enrich(ctx, current)
+	}
 	proposal, err := o.Gateway.Propose(ctx, current, explanation)
 	if err != nil {
 		if _, noPatch := err.(llm.ErrNoPatch); noPatch {

@@ -5,7 +5,7 @@
 - `cmd/talam-operator/` — operator entrypoint. See [`docs/components/operator/README.md`](docs/components/operator/README.md).
 - `cmd/talam-agent/` — agent entrypoint. See [`docs/components/agent/README.md`](docs/components/agent/README.md).
 - `cmd/talam-server/` — server entrypoint. See [`docs/components/server/README.md`](docs/components/server/README.md).
-- `cmd/talam-mesh-mcp/` — read-only Istio MCP server. See [`docs/components/mesh-mcp/README.md`](docs/components/mesh-mcp/README.md).
+- `internal/agent/tools/` — the read-only MCP tools the agent serves to talam-server. See [`docs/components/agent/tools.md`](docs/components/agent/tools.md).
 - `cmd/talamctl/` — CLI for incidents, proposals (approve, claim, report an outcome) and credentials.
 - `api/v1alpha1/` — CRD types (`TalamAgent`, `ModelBinding`, `MCPServer`, `TalamPolicy`). See [`docs/api/crds.md`](docs/api/crds.md).
 - `internal/` — private implementation shared across components (analyzer engine, collectors, LLM gateway).

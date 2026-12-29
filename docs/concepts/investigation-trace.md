@@ -15,7 +15,9 @@ curl -s --cacert "$TALAM_CA_FILE" -H @<(printf 'Authorization: Bearer %s' "$(cat
 |---|---|---|---|
 | `incident.opened`, `incident.reopened` | `agent:<cluster>` | store, on ingest | The finding, as the agent reported it |
 | `incident.resolved` | `agent:<cluster>` | store, on ingest | |
-| `mcp.call` | `mcp:<toolset>` | MCP enricher | `tool`, `arguments`, `result`, `resultBytes`; `error` if it failed |
+| `mcp.request` | `talam-server` | evidence enrichment | The LLM asked for a tool call: `tool`, `arguments`. Recorded before the call is sent |
+| `mcp.call` | `mcp:<cluster>` | evidence enrichment | `tool`, `arguments`, `result`, `resultBytes`; `error` if it failed or the agent refused it |
+| `llm.plan` | `llm:<provider>` | LLM gateway | The LLM deciding what to look at next: `system`, `prompt`, `response` |
 | `llm.explain`, `llm.propose` | `llm:<provider>` | LLM gateway | `system` prompt, `prompt` (the evidence sent), `response` (raw model output); `error` if the call failed or talam rejected the answer |
 | `proposal.created` | `talam-server` | store | proposal ID, target, patch |
 | `proposal.decided` | the person | store | proposal ID, reason |

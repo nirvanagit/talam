@@ -1,6 +1,6 @@
 # ADR-0006: MCP-backed evidence enrichment stays deterministic, server-side, and pre-fetch
 
-**Status:** Accepted, and implemented in v0.1. The proposed [`ADR-0010`](0010-telltale-agent-server-protocol.md) would move `talam-mesh-mcp`'s tools into the agent, with the server calling them over the agent's outbound connection. Whether the *deterministic, never agentic* rule should relax to allow capped LLM follow-up calls is an open question there.
+**Status:** Accepted; partly superseded by [`ADR-0010`](0010-telltale-agent-server-protocol.md). The fixed table from analyzer to tool calls remains and always runs first. What changed: the tools are served by talam-agent over its outbound connection, `talam-mesh-mcp` no longer exists, and a cluster's owner can allow the LLM a few follow-up calls within limits the agent enforces.
 **Related:** reads [`ADR-0001`](0001-server-agent-operator-split.md), [`ADR-0002`](0002-deterministic-analyzers-then-llm.md); affects [`../components/server/README.md`](../components/server/README.md), [`../concepts/object-model.md`](../concepts/object-model.md)
 
 ## Context

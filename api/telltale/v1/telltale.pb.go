@@ -498,7 +498,9 @@ type Hello struct {
 	// What the agent supports, e.g. "report.v1" (required), "policy.v1",
 	// "check:istio.mtls.strict". "probe.v1" asks the server for a Welcome
 	// and nothing else: the stream is not registered for the cluster, so a
-	// connectivity check never displaces the cluster's agent.
+	// connectivity check never displaces the cluster's agent. "tools.v1"
+	// says the agent will open a Tools stream, "tools.follow-ups.v1" that
+	// the cluster's owner lets the server's LLM choose tool calls.
 	Capabilities  []string `protobuf:"bytes,3,rep,name=capabilities,proto3" json:"capabilities,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

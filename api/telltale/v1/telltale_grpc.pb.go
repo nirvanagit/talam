@@ -42,8 +42,8 @@ type TelltaleClient interface {
 	// opens it and sends Hello first; the server answers Welcome.
 	Report(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[AgentMessage, ServerMessage], error)
 	// Tools carries MCP traffic: the server sends requests, the agent
-	// answers. Reserved for ADR-0010 Phase 2; servers answer UNIMPLEMENTED
-	// until then.
+	// answers. The agent opens it, on the same connection as its Report
+	// stream, once Welcome has accepted "tools.v1".
 	Tools(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[McpFrame, McpFrame], error)
 }
 
@@ -90,8 +90,8 @@ type TelltaleServer interface {
 	// opens it and sends Hello first; the server answers Welcome.
 	Report(grpc.BidiStreamingServer[AgentMessage, ServerMessage]) error
 	// Tools carries MCP traffic: the server sends requests, the agent
-	// answers. Reserved for ADR-0010 Phase 2; servers answer UNIMPLEMENTED
-	// until then.
+	// answers. The agent opens it, on the same connection as its Report
+	// stream, once Welcome has accepted "tools.v1".
 	Tools(grpc.BidiStreamingServer[McpFrame, McpFrame]) error
 	mustEmbedUnimplementedTelltaleServer()
 }

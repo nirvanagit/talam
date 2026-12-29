@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -16,7 +17,9 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	pb "github.com/nirvanagit/talam/api/telltale/v1"
 	"github.com/nirvanagit/talam/internal/agent"
+	"github.com/nirvanagit/talam/internal/agent/tools"
 	analyzeristio "github.com/nirvanagit/talam/internal/analyzers/istio"
 	collectistio "github.com/nirvanagit/talam/internal/collect/istio"
 	ipolicy "github.com/nirvanagit/talam/internal/policy"
@@ -33,6 +36,12 @@ func main() {
 	kubeconfig := flag.String("kubeconfig", "", "path to kubeconfig (defaults to in-cluster, falls back to $KUBECONFIG)")
 	name := flag.String("talamagent", "", "name of the TalamAgent whose status shows the connection state; empty disables that")
 	scanInterval := flag.Duration("scan-interval", 30*time.Second, "how often to scan; docs default 5m, shorter locally for fast demo feedback")
+	toolsOn := flag.Bool("tools", true, "answer talam-server's read-only tool calls (ADR-0010)")
+	toolsNamespaces := flag.String("tools-namespaces", "", "comma-separated namespaces the tools may look in (default: every namespace this cluster's findings are about)")
+	toolsFollowUps := flag.Bool("tools-llm-follow-ups", false, "allow a few tool calls per incident chosen by the server's LLM")
+	toolsBudget := flag.Int("tools-calls-per-minute", 60, "tool calls answered in any 60 seconds")
+	mcpNamespace := flag.String("mcp-namespace", "", "namespace whose MCPServer objects list more tools to expose; empty disables them")
+	mcpCreds := flag.String("mcp-credentials", "/etc/talam/mcp", "directory with <mcpserver>/token for each MCPServer that has a Secret")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
@@ -64,12 +73,25 @@ func main() {
 		Checks:         policies.CheckIDs(),
 		Log:            log,
 	}
+	var reports agent.FindingsSink = client
+	var toolService *tools.Service
+	if *toolsOn {
+		var namespaces []string
+		for _, ns := range strings.Split(*toolsNamespaces, ",") {
+			if ns = strings.TrimSpace(ns); ns != "" {
+				namespaces = append(namespaces, ns)
+			}
+		}
+		toolService = tools.New(dyn, tools.Config{Namespaces: namespaces, LLMFollowUps: *toolsFollowUps, CallsPerMinute: *toolsBudget}, log)
+		client.Tools, client.LLMFollowUps = toolService, *toolsFollowUps
+		reports = scopedSink{client, toolService}
+	}
 	compliance := &agent.Compliance{Engine: policies, Sink: client, Log: log}
 	client.OnPolicySet = compliance.SetPolicySet
 	engine := &agent.Engine{
 		Collector:  collectistio.NewCollector(dyn, *cluster),
 		Analyzers:  analyzeristio.All(),
-		Reporter:   client,
+		Reporter:   reports,
 		Compliance: compliance,
 		Interval:   *scanInterval,
 		Log:        log,
@@ -79,11 +101,27 @@ func main() {
 
 	log.Info("talam-agent starting", "version", version.Version, "cluster", *cluster, "telltale", *telltaleAddr, "scanInterval", *scanInterval)
 	go client.Run(ctx)
+	if toolService != nil && *mcpNamespace != "" {
+		proxy := &tools.Proxy{Service: toolService, Dynamic: dyn, Namespace: *mcpNamespace, CredentialsDir: *mcpCreds, Log: log}
+		go proxy.Run(ctx, 30*time.Second)
+	}
 	if *name != "" {
 		status := &agent.StatusReporter{Dynamic: dyn, Name: *name, State: client.State, Log: log}
 		go status.Run(ctx, 5*time.Second)
 	}
 	engine.Run(ctx)
+}
+
+// scopedSink tells the tools what the latest findings are about before the
+// server can see them, so a call about a new incident isn't refused.
+type scopedSink struct {
+	next  agent.FindingsSink
+	tools *tools.Service
+}
+
+func (s scopedSink) SubmitFindings(r *pb.FindingsReport) {
+	s.tools.SetFindings(r)
+	s.next.SubmitFindings(r)
 }
 
 func loadKubeConfig(explicit string) (*rest.Config, error) {

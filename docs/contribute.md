@@ -33,17 +33,16 @@ talam/
 │   ├── talam-operator/    # Operator binary
 │   ├── talam-server/      # Server binary
 │   ├── talam-agent/       # Agent binary
-│   ├── talam-mesh-mcp/    # Istio introspection MCP server
 │   └── talamctl/          # CLI for incidents and approve/reject
 ├── internal/
 │   ├── analyzers/istio/   # Detection logic (deterministic); registered in All()
 │   ├── collect/istio/     # Builds the mesh snapshot analyzers run against
 │   ├── operator/          # Operator reconciler (agent RBAC + Deployment)
-│   ├── agent/             # Scan loop, Telltale client, status conditions — never applies remediation
+│   ├── agent/             # Scan loop, Telltale client, status conditions, read-only MCP tools — never applies remediation
 │   ├── apiauth/           # REST API principals, roles and token hashes
 │   ├── leader/            # Leader election for talam-server
-│   ├── server/            # REST API, store, LLM gateway, MCP registry and enrichment
-│   └── meshmcp/           # Mesh-specific MCP tools
+│   ├── server/            # REST API, store, LLM gateway, evidence enrichment
+│   └── telltale/          # Agent-server protocol: TLS, tokens, MCP over the Tools RPC
 ├── pkg/                   # Shared wire types and the Analyzer interface
 ├── deploy/                # Kubernetes manifests (CRDs, RBAC, deployments, demo mesh)
 ├── scripts/               # kind config, Istio install, end-to-end verify

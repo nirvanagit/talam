@@ -10,6 +10,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -20,6 +23,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
@@ -29,6 +33,10 @@ import (
 
 var gvrTalamAgent = schema.GroupVersionResource{
 	Group: v1alpha1.GroupName, Version: "v1alpha1", Resource: "talamagents",
+}
+
+var gvrMCPServer = schema.GroupVersionResource{
+	Group: v1alpha1.GroupName, Version: "v1alpha1", Resource: "mcpservers",
 }
 
 // Reconciler polls TalamAgent objects and drives cluster state to match
@@ -104,7 +112,11 @@ func (r *Reconciler) reconcileOne(ctx context.Context, ta *unstructured.Unstruct
 	if err := r.ensureRBAC(ctx, name, owner); err != nil {
 		return fmt.Errorf("rbac: %w", err)
 	}
-	dep, err := r.ensureDeployment(ctx, name, clusterName, agentImage, tt, owner)
+	credentials, err := r.mcpCredentials(ctx)
+	if err != nil {
+		return fmt.Errorf("listing MCPServers: %w", err)
+	}
+	dep, err := r.ensureDeployment(ctx, name, clusterName, agentImage, tt, toolArgs(ta), credentials, owner)
 	if err != nil {
 		return fmt.Errorf("deployment: %w", err)
 	}
@@ -152,8 +164,8 @@ func (r *Reconciler) ensureRBAC(ctx context.Context, agentName string, owner []m
 	// Read-only against every mesh resource, full stop (ADR-0007): the agent
 	// never writes to Secret, RBAC objects, or Istio CRDs — remediation is
 	// applied by an external system that claims it over the REST API, not by
-	// talam. Its only write is the status of its own TalamAgent, where it
-	// reports the connection. See docs/concepts/security-model.ta.
+	// talam. It writes only status: its own TalamAgent's, where it reports
+	// the connection, and that of the MCPServers in its namespace. See docs/concepts/security-model.ta.
 	role := &rbacv1.ClusterRole{
 		ObjectMeta: meta(roleName, ""),
 		Rules: []rbacv1.PolicyRule{
@@ -173,7 +185,114 @@ func (r *Reconciler) ensureRBAC(ctx context.Context, agentName string, owner []m
 		RoleRef:    rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "ClusterRole", Name: roleName},
 		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Name: saName, Namespace: r.Namespace}},
 	}
-	return r.ensureClusterRoleBinding(ctx, binding)
+	if err := r.ensureClusterRoleBinding(ctx, binding); err != nil {
+		return err
+	}
+	return r.ensureMCPServerAccess(ctx, saName, owner)
+}
+
+// ensureMCPServerAccess lets the agent read the MCPServers in its own
+// namespace and report on them there (ADR-0010).
+func (r *Reconciler) ensureMCPServerAccess(ctx context.Context, name string, owner []metav1.OwnerReference) error {
+	meta := metav1.ObjectMeta{Name: name, Namespace: r.Namespace, Labels: map[string]string{managedByLabel: managedByValue}, OwnerReferences: owner}
+	role := &rbacv1.Role{ObjectMeta: meta, Rules: []rbacv1.PolicyRule{
+		{APIGroups: []string{v1alpha1.GroupName}, Resources: []string{"mcpservers"}, Verbs: []string{"get", "list", "watch"}},
+		{APIGroups: []string{v1alpha1.GroupName}, Resources: []string{"mcpservers/status"}, Verbs: []string{"patch"}},
+	}}
+	roles := r.Core.RbacV1().Roles(r.Namespace)
+	have, err := roles.Get(ctx, name, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		_, err = roles.Create(ctx, role, metav1.CreateOptions{})
+	case err == nil && have.Labels[managedByLabel] != managedByValue:
+		err = fmt.Errorf("Role %q exists but isn't labeled %s=%s — refusing to overwrite an object this operator didn't create", name, managedByLabel, managedByValue)
+	case err == nil && !(equality.Semantic.DeepEqual(have.Rules, role.Rules) && equality.Semantic.DeepEqual(have.OwnerReferences, owner)):
+		have.Rules, have.OwnerReferences = role.Rules, owner
+		_, err = roles.Update(ctx, have, metav1.UpdateOptions{})
+	}
+	if err != nil {
+		return err
+	}
+	binding := &rbacv1.RoleBinding{ObjectMeta: meta,
+		RoleRef:  rbacv1.RoleRef{APIGroup: "rbac.authorization.k8s.io", Kind: "Role", Name: name},
+		Subjects: []rbacv1.Subject{{Kind: "ServiceAccount", Name: name, Namespace: r.Namespace}},
+	}
+	bindings := r.Core.RbacV1().RoleBindings(r.Namespace)
+	bound, err := bindings.Get(ctx, name, metav1.GetOptions{})
+	switch {
+	case apierrors.IsNotFound(err):
+		_, err = bindings.Create(ctx, binding, metav1.CreateOptions{})
+	case err == nil && bound.Labels[managedByLabel] != managedByValue:
+		err = fmt.Errorf("RoleBinding %q exists but isn't labeled %s=%s — refusing to overwrite an object this operator didn't create", name, managedByLabel, managedByValue)
+	case err == nil && !(equality.Semantic.DeepEqual(bound.Subjects, binding.Subjects) && equality.Semantic.DeepEqual(bound.OwnerReferences, owner)):
+		bound.Subjects, bound.OwnerReferences = binding.Subjects, owner
+		_, err = bindings.Update(ctx, bound, metav1.UpdateOptions{})
+	}
+	return err
+}
+
+// toolArgs turns TalamAgent.spec.tools into agent flags. The agent takes
+// them from its own command line, so nothing the server sends can change
+// them, and a change restarts it.
+func toolArgs(ta *unstructured.Unstructured) []string {
+	if on, found, _ := unstructured.NestedBool(ta.Object, "spec", "tools", "enabled"); found && !on {
+		return []string{"-tools=false"}
+	}
+	var args []string
+	if ns, _, _ := unstructured.NestedStringSlice(ta.Object, "spec", "tools", "namespaces"); len(ns) > 0 {
+		args = append(args, "-tools-namespaces="+strings.Join(ns, ","))
+	}
+	if on, _, _ := unstructured.NestedBool(ta.Object, "spec", "tools", "llmFollowUps"); on {
+		args = append(args, "-tools-llm-follow-ups")
+	}
+	if n, _, _ := unstructured.NestedInt64(ta.Object, "spec", "tools", "callsPerMinute"); n > 0 {
+		args = append(args, fmt.Sprintf("-tools-calls-per-minute=%d", n))
+	}
+	return args
+}
+
+var secretKey = regexp.MustCompile(`^[-._a-zA-Z0-9]+$`)
+
+// mcpCredentials lists the Secret volume sources for MCPServers that need a
+// token, each at <mcpserver>/token. Mounting them means neither the agent
+// nor this operator needs permission to read Secrets. Only Secrets named for
+// the purpose are mounted (v1alpha1.MCPSecretPrefix); the agent reports the
+// others as unusable.
+func (r *Reconciler) mcpCredentials(ctx context.Context) ([]corev1.VolumeProjection, error) {
+	list, err := r.Dynamic.Resource(gvrMCPServer).Namespace(r.Namespace).List(ctx, metav1.ListOptions{})
+	if apierrors.IsNotFound(err) { // the CRD isn't installed
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	optional := true // a missing Secret must not keep the agent from starting
+	var out []corev1.VolumeProjection
+	for i := range list.Items {
+		o := &list.Items[i]
+		name, _, _ := unstructured.NestedString(o.Object, "spec", "authSecretRef", "name")
+		key, _, _ := unstructured.NestedString(o.Object, "spec", "authSecretRef", "key")
+		if key == "" {
+			key = "token"
+		}
+		if name == "" {
+			continue
+		}
+		if !strings.HasPrefix(name, v1alpha1.MCPSecretPrefix) || len(validation.IsDNS1123Subdomain(name)) > 0 || !secretKey.MatchString(key) {
+			r.Log.Warn("MCPServer's authSecretRef isn't mounted: the Secret's name must start with "+v1alpha1.MCPSecretPrefix+" and its key must be valid", "mcpserver", o.GetName())
+			continue
+		}
+		out = append(out, corev1.VolumeProjection{Secret: &corev1.SecretProjection{
+			LocalObjectReference: corev1.LocalObjectReference{Name: name},
+			Items:                []corev1.KeyToPath{{Key: key, Path: o.GetName() + "/token"}},
+			Optional:             &optional,
+		}})
+	}
+	// A stable order, so the Deployment only changes when a source does.
+	slices.SortFunc(out, func(a, b corev1.VolumeProjection) int {
+		return strings.Compare(a.Secret.Items[0].Path, b.Secret.Items[0].Path)
+	})
+	return out, nil
 }
 
 // Objects from a release before the MeshDiagnostics to TalamAgent rename are
@@ -256,10 +375,13 @@ type telltaleSpec struct {
 // changes, and the agent reconnects with the new token.
 const telltaleCredentialsPath = "/etc/talam/telltale"
 
+// mcpCredentialsPath holds <mcpserver>/token for each MCPServer with a Secret.
+const mcpCredentialsPath = "/etc/talam/mcp"
+
 // nonRootUID is distroless's "nonroot" user, which the images run as.
 const nonRootUID = 65532
 
-func (r *Reconciler) ensureDeployment(ctx context.Context, agentName, clusterName, image string, tt telltaleSpec, owner []metav1.OwnerReference) (*appsv1.Deployment, error) {
+func (r *Reconciler) ensureDeployment(ctx context.Context, agentName, clusterName, image string, tt telltaleSpec, tools []string, mcpCredentials []corev1.VolumeProjection, owner []metav1.OwnerReference) (*appsv1.Deployment, error) {
 	saName, _, _, depName := resourceNames(agentName)
 	replicas := int32(1)
 	labels := map[string]string{"app": depName, "talam.dev/component": "agent"}
@@ -268,7 +390,10 @@ func (r *Reconciler) ensureDeployment(ctx context.Context, agentName, clusterNam
 		"-talamagent=" + agentName,
 		"-telltale-address=" + tt.address,
 		"-telltale-credentials=" + telltaleCredentialsPath,
+		"-mcp-namespace=" + r.Namespace,
+		"-mcp-credentials=" + mcpCredentialsPath,
 	}
+	args = append(args, tools...)
 	if tt.serverName != "" {
 		args = append(args, "-telltale-server-name="+tt.serverName)
 	}
@@ -311,6 +436,15 @@ func (r *Reconciler) ensureDeployment(ctx context.Context, agentName, clusterNam
 				},
 			},
 		},
+	}
+
+	if len(mcpCredentials) > 0 {
+		pod := &dep.Spec.Template.Spec
+		pod.Volumes = append(pod.Volumes, corev1.Volume{Name: "mcp-credentials", VolumeSource: corev1.VolumeSource{
+			Projected: &corev1.ProjectedVolumeSource{Sources: mcpCredentials, DefaultMode: &secretMode},
+		}})
+		pod.Containers[0].VolumeMounts = append(pod.Containers[0].VolumeMounts,
+			corev1.VolumeMount{Name: "mcp-credentials", MountPath: mcpCredentialsPath, ReadOnly: true})
 	}
 
 	existing, err := r.Core.AppsV1().Deployments(r.Namespace).Get(ctx, depName, metav1.GetOptions{})

@@ -2,7 +2,7 @@
 
 **Related:** reads [`0001`](../decisions/0001-server-agent-operator-split.md), [`0002`](../decisions/0002-deterministic-analyzers-then-llm.md), [`0003`](../decisions/0003-human-in-the-loop-remediation.md), [`0004`](../decisions/0004-mesh-agnostic-analyzer-interface.md), [`0007`](../decisions/0007-agent-never-applies-remediation.md), [`0008`](../decisions/0008-kubernetes-native-fleet-transport.md), [`0009`](../decisions/0009-agent-side-evidence-gathering-and-fleet-correlation.md), [`0010`](../decisions/0010-telltale-agent-server-protocol.md), [`0011`](../decisions/0011-mesh-policies-and-compliance.md), [`0012`](../decisions/0012-fleet-console-and-investigation-trace.md); links out to every node under [`../components/`](../components/) and [`../concepts/`](../concepts/)
 
-> **Design vs. implementation.** Everything below is implemented except the MCP tools in the agent. Until [ADR-0010](../decisions/0010-telltale-agent-server-protocol.md)'s `Tools` RPC lands, talam-server calls a separate `talam-mesh-mcp` deployment directly, which works only for the cluster the server runs in.
+> Everything below is implemented.
 
 talam reads Kubernetes and Istio API objects, runs deterministic analyzers against them, and hands the results to an LLM to explain in plain English — the same loop k8sgpt runs one layer down the stack. talam's failures live one layer up: not "pod won't schedule" but "pod is healthy, mesh routing is not."
 
@@ -81,7 +81,7 @@ sequenceDiagram
     Note over S: LLM proposes a fix
 ```
 
-Every report is the agent's *complete* current set of findings from the analyzers that ran, and says which ran, so the server resolves an incident only when its analyzer ran and no longer reports it. The server identifies the cluster from its token, not from anything in the messages. When the server's LLM needs more context, it calls the agent's MCP tools over a second RPC on the same connection, so a large tool response can't delay reports.
+Every report is the agent's *complete* current set of findings from the analyzers that ran, and says which ran, so the server resolves an incident only when its analyzer ran and no longer reports it. The server identifies the cluster from its token, not from anything in the messages. Before an explanation, the server calls the agent's MCP tools over a second RPC on the same connection, so a large tool response can't delay reports. Code chooses the first calls; the LLM may choose up to 3 more in clusters that allow it. The agent enforces the limits ([tools](../components/agent/tools.md)).
 
 ### Fleet-wide view
 

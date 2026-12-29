@@ -15,6 +15,13 @@ const GroupName = "talam.dev"
 
 var SchemeGroupVersion = schema.GroupVersion{Group: GroupName, Version: "v1alpha1"}
 
+// MCPSecretPrefix starts the name of every Secret an MCPServer may use. The
+// agent's namespace can hold other Secrets (cluster tokens, TLS keys), and
+// the operator mounts whichever one an MCPServer names, so without a naming
+// rule anyone who can create an MCPServer could have any of them sent to an
+// endpoint they choose.
+const MCPSecretPrefix = "talam-mcp-"
+
 func Resource(resource string) schema.GroupResource {
 	return SchemeGroupVersion.WithResource(resource).GroupResource()
 }
@@ -41,6 +48,21 @@ type TalamAgentSpec struct {
 	Analyzers     AnalyzerSelection `json:"analyzers,omitempty"`
 	UpgradePolicy string            `json:"upgradePolicy,omitempty"` // manual | auto-patch | auto-minor
 	AgentImage    string            `json:"agentImage,omitempty"`
+	Tools         ToolsSpec         `json:"tools,omitempty"`
+}
+
+// ToolsSpec is what the cluster's owner lets talam-server look at through
+// the agent's read-only tools (ADR-0010). The agent enforces it.
+type ToolsSpec struct {
+	// Enabled turns the tools off when false; the default is on.
+	Enabled *bool `json:"enabled,omitempty"`
+	// Namespaces the tools may look in. Empty means every namespace the
+	// agent's own findings are about.
+	Namespaces []string `json:"namespaces,omitempty"`
+	// LLMFollowUps lets the server's LLM choose up to 3 calls per incident.
+	LLMFollowUps bool `json:"llmFollowUps,omitempty"`
+	// CallsPerMinute is the budget for all calls; the default is 60.
+	CallsPerMinute int32 `json:"callsPerMinute,omitempty"`
 }
 
 // TelltaleSpec configures the agent's authenticated connection to the
@@ -96,6 +118,11 @@ func (in *TalamAgent) DeepCopyObject() runtime.Object {
 	out.ObjectMeta = *in.ObjectMeta.DeepCopy()
 	out.Spec.Analyzers.Enabled = append([]string(nil), in.Spec.Analyzers.Enabled...)
 	out.Spec.Analyzers.Disabled = append([]string(nil), in.Spec.Analyzers.Disabled...)
+	out.Spec.Tools.Namespaces = append([]string(nil), in.Spec.Tools.Namespaces...)
+	if in.Spec.Tools.Enabled != nil {
+		enabled := *in.Spec.Tools.Enabled
+		out.Spec.Tools.Enabled = &enabled
+	}
 	out.Status.Conditions = append([]metav1.Condition(nil), in.Status.Conditions...)
 	return out
 }
