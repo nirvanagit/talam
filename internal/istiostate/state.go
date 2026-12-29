@@ -198,9 +198,20 @@ type AuthzRule struct {
 	WhenTCP []string `json:"whenTcp,omitempty"`
 	// WhenPort is the when condition on destination.port, if any.
 	WhenPort PortCondition `json:"whenPort,omitempty"`
-	// From has one entry per from[]: which callers it names. It isn't put
-	// in evidence.
+
+	// The rest is for working out which callers a rule covers (ADR-0014),
+	// and isn't put in evidence.
+
+	// From has one entry per from[]: which callers it names.
 	From []AuthzSource `json:"-"`
+	// ToHTTPOnly has one entry per to[]: its HTTP-only attributes.
+	ToHTTPOnly [][]string `json:"-"`
+	// WhenHTTPOnly lists the HTTP-only when conditions, WhenSource has those
+	// on the caller's identity, and WhenOther lists the other ones in
+	// WhenTCP. All must hold.
+	WhenHTTPOnly []string      `json:"-"`
+	WhenSource   []AuthzSource `json:"-"`
+	WhenOther    []string      `json:"-"`
 }
 
 // AuthzSource is one from[] entry of an AuthorizationPolicy rule, reduced to
@@ -213,6 +224,11 @@ type AuthzSource struct {
 	// caller's identity alone, such as "from.source.ipBlocks". Their values
 	// aren't kept.
 	Other []string
+	// HTTPOnly lists the attributes it sets that don't exist on TCP.
+	HTTPOnly []string
+	// NeedsIdentity is whether it sets one, such as trustDomains, that a
+	// caller without an identity never matches.
+	NeedsIdentity bool
 }
 
 // PortCondition is a ports / notPorts pair; empty matches every port.

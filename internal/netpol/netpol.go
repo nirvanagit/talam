@@ -6,6 +6,7 @@ package netpol
 import (
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -19,10 +20,11 @@ type Pod struct {
 	Namespace       string
 	NamespaceLabels map[string]string
 	Labels          map[string]string
-	// IP is the zero Addr if unknown; an ipBlock then doesn't match it.
-	IP netip.Addr
+	// IPs are its addresses; an ipBlock matches it by any of them.
+	IPs []netip.Addr
 	// HostNetwork pods aren't subject to NetworkPolicies, and other
-	// policies can't select them as a peer.
+	// policies can't select them as a peer. Whether other pods' policies
+	// apply to traffic with them depends on the network plugin.
 	HostNetwork bool
 	NamedPorts  map[string]int32
 }
@@ -30,6 +32,8 @@ type Pod struct {
 // Set is a cluster's NetworkPolicies, ready to evaluate.
 type Set struct {
 	byNamespace map[string][]*compiled
+	labelKeys   map[string]bool
+	blocks      []*block
 }
 
 type compiled struct {
@@ -61,15 +65,51 @@ type block struct {
 // Compile prepares policies. An error means one can't be understood, and
 // nothing can be concluded from the rest.
 func Compile(policies []networkingv1.NetworkPolicy) (*Set, error) {
-	s := &Set{byNamespace: map[string][]*compiled{}}
+	s := &Set{byNamespace: map[string][]*compiled{}, labelKeys: map[string]bool{}}
+	seen := map[string]bool{}
 	for i := range policies {
 		c, err := compile(&policies[i])
 		if err != nil {
 			return nil, fmt.Errorf("NetworkPolicy %s/%s: %w", policies[i].Namespace, policies[i].Name, err)
 		}
 		s.byNamespace[c.namespace] = append(s.byNamespace[c.namespace], c)
+		s.addLabelKeys(c.selector)
+		for _, r := range slices.Concat(c.egress, c.ingress) {
+			for _, p := range r.peers {
+				s.addLabelKeys(p.pods)
+				if p.block != nil && !seen[fmt.Sprint(*p.block)] {
+					seen[fmt.Sprint(*p.block)] = true
+					s.blocks = append(s.blocks, p.block)
+				}
+			}
+		}
 	}
 	return s, nil
+}
+
+func (s *Set) addLabelKeys(sel labels.Selector) {
+	if sel == nil {
+		return
+	}
+	reqs, _ := sel.Requirements()
+	for _, r := range reqs {
+		s.labelKeys[r.Key()] = true
+	}
+}
+
+// UsesLabel reports whether a policy selects pods by this label.
+func (s *Set) UsesLabel(key string) bool { return s.labelKeys[key] }
+
+// Blocks says which of the policies' address ranges a pod is in. Pods that
+// differ in nothing else are treated the same if it is equal.
+func (s *Set) Blocks(ips []netip.Addr) string {
+	var b strings.Builder
+	for i, bl := range s.blocks {
+		if bl.containsAny(ips) {
+			fmt.Fprintf(&b, "%d ", i)
+		}
+	}
+	return b.String()
 }
 
 func compile(np *networkingv1.NetworkPolicy) (*compiled, error) {
@@ -210,7 +250,7 @@ func (r rule) matchesPod(policyNamespace string, p Pod) bool {
 	for _, pe := range r.peers {
 		switch {
 		case pe.block != nil:
-			if pe.block.contains(p.IP) {
+			if pe.block.containsAny(p.IPs) {
 				return true
 			}
 		case p.HostNetwork:
@@ -223,6 +263,8 @@ func (r rule) matchesPod(policyNamespace string, p Pod) bool {
 	}
 	return false
 }
+
+func (b *block) containsAny(ips []netip.Addr) bool { return slices.ContainsFunc(ips, b.contains) }
 
 func (b *block) contains(a netip.Addr) bool {
 	if !a.IsValid() || !b.cidr.Contains(a.Unmap()) {
@@ -308,6 +350,9 @@ func (r rule) internet() (Internet, string) {
 		broad := broadIPv4
 		if p.block.cidr.Addr().Is6() {
 			broad = broadIPv6
+			if nat64.Contains(p.block.cidr.Addr()) && p.block.cidr.Bits() >= nat64.Bits() {
+				broad = nat64.Bits() + broadIPv4
+			}
 		}
 		if p.block.cidr.Bits() < broad {
 			level, what = InternetOpen, p.block.cidr.String()
@@ -333,8 +378,12 @@ func (r rule) onlyDNS() bool {
 // notPublic are the IPv4 ranges that aren't on the internet.
 var notPublic = prefixes("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/3")
 
-// publicIPv6 is the only IPv6 range that is.
-var publicIPv6 = netip.MustParsePrefix("2000::/3")
+// The IPv6 ranges that are: public addresses, and the range that a NAT64
+// gateway translates to every IPv4 address.
+var (
+	publicIPv6 = netip.MustParsePrefix("2000::/3")
+	nat64      = netip.MustParsePrefix("64:ff9b::/96")
+)
 
 func prefixes(s ...string) (out []netip.Prefix) {
 	for _, p := range s {
@@ -348,13 +397,15 @@ func (b *block) hasPublic() bool {
 	if cidr.Addr().Is4() {
 		return anyOutside(cidr, append(notPublic[:len(notPublic):len(notPublic)], b.except...))
 	}
-	if !cidr.Overlaps(publicIPv6) {
-		return false
-	}
-	if cidr.Bits() < publicIPv6.Bits() {
-		cidr = publicIPv6
-	}
-	return anyOutside(cidr, b.except)
+	return slices.ContainsFunc([]netip.Prefix{publicIPv6, nat64}, func(public netip.Prefix) bool {
+		if !cidr.Overlaps(public) {
+			return false
+		}
+		if cidr.Bits() > public.Bits() {
+			public = cidr
+		}
+		return anyOutside(public, b.except)
+	})
 }
 
 // anyOutside reports whether p has an address that no prefix in holes has.

@@ -2,7 +2,11 @@ package istio
 
 import (
 	"context"
+	"net"
 	"net/netip"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 
 	networkingv1 "k8s.io/api/networking/v1"
@@ -17,27 +21,49 @@ import (
 // What the blast-radius report and the checks on outbound traffic read
 // (ADR-0014).
 
-// maxAnnotation bounds a kept annotation: it ends up in reports.
-const maxAnnotation = 256
-
 const capturePrefix = "traffic.sidecar.istio.io/"
 
-// captureAnnotations keeps the annotations that change which traffic goes
-// through the sidecar, and no others.
+// Annotations without that prefix that also decide what the mesh sees.
+var otherCapture = []string{
+	"sidecar.istio.io/interceptionMode",
+	"ambient.istio.io/redirection", // set by Istio once it captures the pod
+	"ambient.istio.io/bypass-inbound-capture",
+}
+
+var proxyConfigNoCapture = regexp.MustCompile(`interceptionMode["']?\s*:\s*["']?NONE\b`)
+
+// captureAnnotations keeps the annotations that say which traffic goes
+// through the mesh's proxies, and no others.
 func captureAnnotations(u *unstructured.Unstructured) map[string]string {
 	var out map[string]string
 	for k, v := range u.GetAnnotations() {
 		name, ok := strings.CutPrefix(k, capturePrefix)
-		if !ok {
+		switch {
+		case ok || slices.Contains(otherCapture, k):
+		case k == "proxy.istio.io/config" && proxyConfigNoCapture.MatchString(v) && u.GetAnnotations()[otherCapture[0]] == "":
+			name, v = otherCapture[0], "NONE"
+		default:
 			continue
-		}
-		if len(v) > maxAnnotation {
-			v = v[:maxAnnotation]
 		}
 		if out == nil {
 			out = map[string]string{}
 		}
 		out[name] = v
+	}
+	return out
+}
+
+func podIPs(u *unstructured.Unstructured) (out []netip.Addr) {
+	add := func(s string) {
+		if a, err := netip.ParseAddr(s); err == nil && !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	add(nestedString(u, "status", "podIP"))
+	list, _, _ := unstructured.NestedSlice(u.Object, "status", "podIPs")
+	for _, i := range list {
+		ip, _, _ := unstructured.NestedString(asMap(i), "ip")
+		add(ip)
 	}
 	return out
 }
@@ -90,6 +116,16 @@ func (c *Collector) networkPolicies(ctx context.Context, snap *mesh.MeshSnapshot
 // apiServers reads where the "kubernetes" Service leads. Without it, whether
 // a workload can reach the Kubernetes API is reported as unknown.
 func (c *Collector) apiServers(ctx context.Context, snap *mesh.MeshSnapshot) {
+	if u, err := c.client.Resource(gvrServices).Namespace("default").Get(ctx, "kubernetes", metav1.GetOptions{}); err == nil {
+		ips, _, _ := unstructured.NestedStringSlice(u.Object, "spec", "clusterIPs")
+		for _, ip := range ips {
+			for _, p := range servicePorts(u) {
+				if a, err := netip.ParseAddrPort(net.JoinHostPort(ip, strconv.Itoa(int(p.Port)))); err == nil {
+					snap.Core.APIService = append(snap.Core.APIService, a)
+				}
+			}
+		}
+	}
 	u, err := c.client.Resource(gvrEndpoints).Namespace("default").Get(ctx, "kubernetes", metav1.GetOptions{})
 	if err != nil {
 		return
@@ -129,5 +165,20 @@ func authzSource(src map[string]any) istiostate.AuthzSource {
 			s.Other = append(s.Other, "from.source."+k)
 		}
 	}
+	s.NeedsIdentity = !isEmptyList(src["trustDomains"])
 	return s
+}
+
+// whenSource is a when condition on the caller's identity, as the from[]
+// entry that means the same.
+func whenSource(key string, values, notValues []string) (istiostate.AuthzSource, bool) {
+	switch key {
+	case "source.principal":
+		return istiostate.AuthzSource{Principals: values, NotPrincipals: notValues}, true
+	case "source.namespace":
+		return istiostate.AuthzSource{Namespaces: values, NotNamespaces: notValues}, true
+	case "source.serviceAccount":
+		return istiostate.AuthzSource{ServiceAccounts: values, NotServiceAccounts: notValues}, true
+	}
+	return istiostate.AuthzSource{}, false
 }

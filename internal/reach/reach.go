@@ -42,7 +42,8 @@ type pod struct {
 	mesh.Pod
 	net     netpol.Pod
 	sidecar bool
-	ambient bool
+	ambient bool // Istio's node proxy receives its traffic
+	gateway bool // an Istio gateway, which PeerAuthentication doesn't govern
 	ports   []targetPort
 }
 
@@ -57,8 +58,16 @@ type targetPort struct {
 	noMTLS   bool
 }
 
-// labels that differ between pods of one workload without meaning anything
-// to policies.
+// hbonePort is where a pod in ambient mode receives traffic from the mesh,
+// whatever port it is for.
+const hbonePort = 15008
+
+// proxyPorts are the sidecar's own, for health and metrics. Istio never sends
+// traffic to them through its policies.
+var proxyPorts = []string{"15020", "15021", "15090"}
+
+// labels that differ between pods of one workload, and mean nothing to
+// policies unless one selects by them.
 var perPodLabels = []string{"pod-template-hash", "controller-revision-hash", "statefulset.kubernetes.io/pod-name",
 	"apps.kubernetes.io/pod-index", "controller-uid", "batch.kubernetes.io/controller-uid", "batch.kubernetes.io/job-completion-index"}
 
@@ -75,6 +84,13 @@ type Map struct {
 // New reads a snapshot. Workloads of Kubernetes itself and of Istio's root
 // namespace are left out.
 func New(snap *mesh.MeshSnapshot) (*Map, error) {
+	return NewIn(snap, func(ns string) bool {
+		return ns != istiostate.DefaultRootNamespace && !slices.Contains(policy.DefaultExcludedNamespaces, ns)
+	})
+}
+
+// NewIn is New for the workloads of the namespaces that include picks.
+func NewIn(snap *mesh.MeshSnapshot, include func(namespace string) bool) (*Map, error) {
 	st, ok := snap.BackendState.(*istiostate.State)
 	if !ok || st == nil {
 		return nil, fmt.Errorf("snapshot has no istio state (backend=%q)", snap.Backend)
@@ -94,11 +110,42 @@ func New(snap *mesh.MeshSnapshot) (*Map, error) {
 			m.authzErr = "talam can't read " + r + ": " + why
 		}
 	}
-	m.group()
+	m.group(include)
 	return m, nil
 }
 
-func (m *Map) group() {
+// meaningless are the perPodLabels that nothing selects by.
+func (m *Map) meaningless() []string {
+	used := map[string]bool{}
+	add := func(selector map[string]string) {
+		for k := range selector {
+			used[k] = true
+		}
+	}
+	for _, s := range m.snap.Core.Services {
+		add(s.Selector)
+	}
+	for _, p := range m.st.AuthorizationPolicies {
+		add(p.Selector)
+	}
+	for _, p := range m.st.PeerAuthentications {
+		add(p.Selector)
+	}
+	for _, g := range m.st.Gateways {
+		add(g.Selector)
+	}
+	return slices.DeleteFunc(slices.Clone(perPodLabels), func(k string) bool {
+		return used[k] || m.net != nil && m.net.UsesLabel(k)
+	})
+}
+
+func (m *Map) isGateway(labels map[string]string) bool {
+	return labels["gateway.networking.k8s.io/gateway-name"] != "" ||
+		slices.ContainsFunc(m.st.Gateways, func(g istiostate.Gateway) bool { return len(g.Selector) > 0 && selects(g.Selector, labels) })
+}
+
+func (m *Map) group(include func(string) bool) {
+	ignore := m.meaningless()
 	nsLabels := map[string]map[string]string{}
 	for _, ns := range m.snap.Core.Namespaces {
 		nsLabels[ns.Name] = ns.Labels
@@ -125,8 +172,7 @@ func (m *Map) group() {
 		return cmp.Or(cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name))
 	})
 	for _, p := range pods {
-		if p.Phase != "Running" || p.Terminating || p.Namespace == istiostate.DefaultRootNamespace ||
-			slices.Contains(policy.DefaultExcludedNamespaces, p.Namespace) {
+		if p.Phase != "Running" || p.Terminating || !include(p.Namespace) {
 			continue
 		}
 		kind, name := p.OwnerKind, p.OwnerName
@@ -141,17 +187,21 @@ func (m *Map) group() {
 			m.Workloads = append(m.Workloads, w)
 		}
 		w.Pods++
-		if v := fmt.Sprint(key, variantLabels(p.Labels), p.ServiceAccount, p.HostNetwork, p.Containers, p.CaptureAnnotations, p.NamedPorts, p.APIToken); seen[v] {
+		blocks := ""
+		if m.net != nil {
+			blocks = m.net.Blocks(p.IPs)
+		}
+		if v := fmt.Sprint(key, variantLabels(p.Labels, ignore), blocks, p.ServiceAccount, p.HostNetwork, p.Containers, p.CaptureAnnotations, p.NamedPorts, p.APIToken); seen[v] {
 			continue
 		} else {
 			seen[v] = true
 		}
-		v := &pod{Pod: p, sidecar: slices.Contains(p.Containers, "istio-proxy")}
-		v.ambient = !v.sidecar && !p.HostNetwork && (p.Labels["istio.io/dataplane-mode"] == "ambient" ||
-			nsLabels[p.Namespace]["istio.io/dataplane-mode"] == "ambient" && p.Labels["istio.io/dataplane-mode"] != "none")
-		ip, _ := netip.ParseAddr(p.IP)
+		v := &pod{Pod: p, sidecar: slices.Contains(p.Containers, "istio-proxy"), gateway: m.isGateway(p.Labels)}
+		// The namespace's label only asks for ambient mode. Istio adds this
+		// annotation once the pod's traffic does go through the node proxy.
+		v.ambient = !v.sidecar && p.CaptureAnnotations["ambient.istio.io/redirection"] == "enabled"
 		v.net = netpol.Pod{Namespace: p.Namespace, NamespaceLabels: nsLabels[p.Namespace], Labels: p.Labels,
-			IP: ip, HostNetwork: p.HostNetwork, NamedPorts: p.NamedPorts}
+			IPs: p.IPs, HostNetwork: p.HostNetwork, NamedPorts: p.NamedPorts}
 		var applied []*istiostate.AuthorizationPolicy
 		for _, ns := range []string{istiostate.DefaultRootNamespace, p.Namespace} {
 			for _, ap := range policies[ns] {
@@ -179,18 +229,28 @@ func (m *Map) addPorts(v *pod, s *mesh.Service, applied []*istiostate.Authorizat
 		}
 		port, ok := analyzers.PodPort(v.Pod, sp)
 		n, err := strconv.ParseInt(port, 10, 32)
-		if !ok || err != nil || slices.ContainsFunc(v.ports, func(t targetPort) bool { return t.number == int32(n) }) {
+		if !ok || err != nil {
+			continue
+		}
+		// If Services disagree on a port's protocol, assume the one that lets
+		// more through: rules on HTTP attributes then count as Limited.
+		if i := slices.IndexFunc(v.ports, func(t targetPort) bool { return t.number == int32(n) }); i >= 0 {
+			v.ports[i].overTCP = v.ports[i].overTCP && analyzers.ServedOverTCP(sp)
 			continue
 		}
 		mode, _ := m.st.EffectiveMTLS(istiostate.DefaultRootNamespace, v.Namespace, v.Labels, port)
 		v.ports = append(v.ports, targetPort{number: int32(n), name: port, overTCP: analyzers.ServedOverTCP(sp),
 			captured: inboundCaptured(v.CaptureAnnotations, port), policies: applied,
-			strict: mode == "STRICT", noMTLS: mode == "DISABLE"})
+			strict: mode == "STRICT" && !v.gateway, noMTLS: mode == "DISABLE" && !v.gateway})
 	}
 }
 
 // inboundCaptured reports whether a sidecar sees traffic to port.
 func inboundCaptured(annotations map[string]string, port string) bool {
+	if slices.Contains(proxyPorts, port) || strings.TrimSpace(annotations["excludeInterfaces"]) != "" ||
+		annotations["sidecar.istio.io/interceptionMode"] == "NONE" || annotations["ambient.istio.io/bypass-inbound-capture"] == "true" {
+		return false
+	}
 	if in, ok := annotations["includeInboundPorts"]; ok && strings.TrimSpace(in) != "*" && !listed(in, port) {
 		return false
 	}
@@ -206,10 +266,10 @@ func listed(list, port string) bool {
 	return false
 }
 
-func variantLabels(l map[string]string) string {
+func variantLabels(l map[string]string, ignore []string) string {
 	keys := make([]string, 0, len(l))
 	for k := range l {
-		if !slices.Contains(perPodLabels, k) {
+		if !slices.Contains(ignore, k) {
 			keys = append(keys, k+"="+l[k])
 		}
 	}
@@ -259,6 +319,13 @@ func (m *Map) KubeAPI(w *Workload) mesh.Access {
 			out = worse(out, x)
 		}
 	}
+	if out.Verdict == mesh.AccessBlocked {
+		for _, a := range m.snap.Core.APIService {
+			if x := m.address(w, a); x.Verdict == mesh.AccessOpen {
+				return mesh.Access{Verdict: mesh.AccessUnknown, Why: x.Why + ", which is the Service's address; whether that is enough depends on the network plugin"}
+			}
+		}
+	}
 	return out
 }
 
@@ -304,7 +371,10 @@ func (m *Map) to(w, target *Workload) (worst mesh.Access, ports []int32) {
 }
 
 func (m *Map) call(src, dst *pod, t *targetPort) mesh.Access {
-	if m.net != nil && !m.net.Allows(src.net, dst.net, t.number) {
+	if m.net != nil && !m.net.Allows(src.net, dst.net, t.number) && !(dst.ambient && m.net.Allows(src.net, dst.net, hbonePort)) {
+		if src.HostNetwork || dst.HostNetwork {
+			return mesh.Access{Verdict: mesh.AccessUnknown, Why: "one of them uses the node's network, and whether NetworkPolicies apply there depends on the network plugin"}
+		}
 		return mesh.Access{Verdict: mesh.AccessBlocked, Why: "NetworkPolicy doesn't allow it"}
 	}
 	a := m.mesh(src, dst, t)
@@ -319,8 +389,8 @@ func (m *Map) mesh(src, dst *pod, t *targetPort) mesh.Access {
 	switch {
 	case !dst.sidecar && !dst.ambient:
 		return mesh.Access{Verdict: mesh.AccessOpen, Why: "it has no proxy, so Istio's policies don't protect it"}
-	case dst.sidecar && !t.captured:
-		return mesh.Access{Verdict: mesh.AccessOpen, Why: "an annotation takes this port away from its proxy, so Istio's policies don't protect it"}
+	case !t.captured:
+		return mesh.Access{Verdict: mesh.AccessOpen, Why: "traffic to this port doesn't go through its proxy, so Istio's policies don't protect it"}
 	case m.authzErr != "":
 		return mesh.Access{Verdict: mesh.AccessUnknown, Why: m.authzErr}
 	case dst.ambient && len(t.policies) > 0:
@@ -332,8 +402,10 @@ func (m *Map) mesh(src, dst *pod, t *targetPort) mesh.Access {
 		out = authorize(t.policies, caller{src.Namespace, src.ServiceAccount, true}, t.name, t.overTCP)
 	}
 	// Whoever controls a pod can skip its own sidecar and call without an
-	// identity, which gets past rules that deny by identity.
-	if !t.strict && !src.ambient && out.Verdict != mesh.AccessOpen {
+	// identity, which gets past rules that deny by identity. In ambient mode
+	// the redirection also happens inside the pod, and a process allowed to
+	// mark its packets can avoid it.
+	if !t.strict && out.Verdict != mesh.AccessOpen {
 		plain := authorize(t.policies, caller{}, t.name, t.overTCP)
 		if !inMesh || t.noMTLS {
 			return plain

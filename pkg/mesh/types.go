@@ -90,6 +90,8 @@ type CoreState struct {
 	NetworkPolicies []networkingv1.NetworkPolicy `json:"networkPolicies,omitempty"`
 	// APIServers are the addresses behind the "kubernetes" Service.
 	APIServers []netip.AddrPort `json:"apiServers,omitempty"`
+	// APIService are the addresses of the "kubernetes" Service itself.
+	APIService []netip.AddrPort `json:"apiService,omitempty"`
 }
 
 // Namespace is a minimal view of a Kubernetes Namespace. Labels are what mesh
@@ -140,8 +142,8 @@ type Pod struct {
 	// when absent. It and CaptureAnnotations are the only annotations
 	// collected.
 	InjectAnnotation string `json:"injectAnnotation,omitempty"`
-	// CaptureAnnotations are the annotations that change which traffic goes
-	// through the sidecar, keyed without "traffic.sidecar.istio.io/".
+	// CaptureAnnotations are the annotations that say which traffic goes
+	// through the mesh's proxies, keyed without "traffic.sidecar.istio.io/".
 	CaptureAnnotations map[string]string `json:"captureAnnotations,omitempty"`
 	// ServiceAccount is the identity the pod runs as.
 	ServiceAccount string `json:"serviceAccount,omitempty"`
@@ -152,8 +154,8 @@ type Pod struct {
 	// rather than its ReplicaSet, or the pod itself if nothing did.
 	OwnerKind string `json:"ownerKind,omitempty"`
 	OwnerName string `json:"ownerName,omitempty"`
-	// IP is status.podIP, to match NetworkPolicies written with addresses.
-	IP string `json:"ip,omitempty"`
+	// IPs are status.podIPs, to match NetworkPolicies written with addresses.
+	IPs []netip.Addr `json:"ips,omitempty"`
 	// HostNetwork pods are never injected.
 	HostNetwork bool `json:"hostNetwork,omitempty"`
 	// NamedPorts maps the pod's named container ports to their numbers, to

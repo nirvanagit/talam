@@ -99,3 +99,36 @@ func TestAuthzNoAllowAll(t *testing.T) {
 	expect(t, got, "AuthorizationPolicy/any-workload", policy.StatusNonCompliant)
 	expect(t, got, "Namespace/data", policy.StatusCompliant)
 }
+
+func TestAuthzAllowAllForTheWholeMesh(t *testing.T) {
+	st := &istiostate.State{AuthorizationPolicies: []istiostate.AuthorizationPolicy{
+		{Namespace: "istio-system", Name: "everyone", MatchesAll: true, Selector: map[string]string{"app": "web"}},
+	}}
+	snap := snapshot(st, nil, []mesh.Pod{deployed("shop", "web", nil), deployed("data", "db", nil)})
+	results, err := AuthzNoAllowAll{}.Evaluate(context.Background(), snap, scopeOf("shop", "data"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := byTarget(t, results)
+	expect(t, got, "Namespace/shop", policy.StatusNonCompliant)
+	expect(t, got, "Namespace/data", policy.StatusCompliant)
+}
+
+// A policy whose scope includes a system namespace must not skip it.
+func TestWorkloadChecksCoverSystemNamespaces(t *testing.T) {
+	snap := snapshot(&istiostate.State{}, nil, []mesh.Pod{
+		deployed("kube-system", "dns", nil),
+		deployed("istio-system", "gw", map[string]string{"sidecar.istio.io/interceptionMode": "NONE"}),
+	})
+	scope := scopeOf("kube-system", "istio-system")
+	results, err := EgressRestricted{}.Evaluate(context.Background(), snap, scope, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect(t, byTarget(t, results), "Deployment/dns", policy.StatusNonCompliant)
+	if results, err = (ProxyNoBypass{}).Evaluate(context.Background(), snap, scope, nil); err != nil {
+		t.Fatal(err)
+	}
+	expect(t, byTarget(t, results), "Deployment/gw", policy.StatusNonCompliant)
+	expect(t, byTarget(t, results), "Namespace/kube-system", policy.StatusCompliant)
+}

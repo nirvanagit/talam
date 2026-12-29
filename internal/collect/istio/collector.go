@@ -86,7 +86,7 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 			ServiceAccount:     nestedString(u, "spec", "serviceAccountName"),
 			APIToken:           mountsAPIToken(u),
 			OwnerKind:          ownerKind, OwnerName: ownerName,
-			IP:        nestedString(u, "status", "podIP"),
+			IPs:       podIPs(u),
 			Namespace: u.GetNamespace(), Name: u.GetName(),
 			Labels: u.GetLabels(), Ready: podReady(u),
 			Phase:            podPhase(u),
@@ -476,20 +476,22 @@ var (
 // apply to TCP traffic. Only attribute names and ports are kept.
 func authzRule(rm map[string]any) istiostate.AuthzRule {
 	var r istiostate.AuthzRule
-	httpOnly := func(attr string) {
+	httpOnly := func(attr string) string {
 		for _, a := range r.HTTPOnly {
 			if a == attr {
-				return
+				return attr
 			}
 		}
 		r.HTTPOnly = append(r.HTTPOnly, attr)
+		return attr
 	}
 	from, _, _ := unstructured.NestedSlice(rm, "from")
 	for _, f := range from {
 		src, _, _ := unstructured.NestedMap(asMap(f), "source")
+		source := authzSource(src)
 		for _, k := range httpOnlySource {
 			if !isEmptyList(src[k]) {
-				httpOnly("from.source." + k)
+				source.HTTPOnly = append(source.HTTPOnly, httpOnly("from.source."+k))
 			}
 		}
 		tcp := []string{}
@@ -499,20 +501,22 @@ func authzRule(rm map[string]any) istiostate.AuthzRule {
 			}
 		}
 		r.FromTCP = append(r.FromTCP, tcp)
-		r.From = append(r.From, authzSource(src))
+		r.From = append(r.From, source)
 	}
 	to, _, _ := unstructured.NestedSlice(rm, "to")
 	for _, t := range to {
 		op, _, _ := unstructured.NestedMap(asMap(t), "operation")
+		var http []string
 		for _, k := range httpOnlyOperation {
 			if !isEmptyList(op[k]) {
-				httpOnly("to.operation." + k)
+				http = append(http, httpOnly("to.operation."+k))
 			}
 		}
 		var pc istiostate.PortCondition
 		pc.Ports, _, _ = unstructured.NestedStringSlice(op, "ports")
 		pc.NotPorts, _, _ = unstructured.NestedStringSlice(op, "notPorts")
 		r.To = append(r.To, pc)
+		r.ToHTTPOnly = append(r.ToHTTPOnly, http)
 	}
 	when, _, _ := unstructured.NestedSlice(rm, "when")
 	for _, w := range when {
@@ -525,7 +529,7 @@ func authzRule(rm map[string]any) istiostate.AuthzRule {
 		}
 		switch {
 		case isHTTPOnlyKey(key):
-			httpOnly("when " + key)
+			r.WhenHTTPOnly = append(r.WhenHTTPOnly, httpOnly("when "+key))
 		case key == "destination.port" && len(r.WhenPort.Ports)+len(r.WhenPort.NotPorts) == 0:
 			r.WhenPort = istiostate.PortCondition{Ports: values, NotPorts: notValues}
 		default:
@@ -533,6 +537,11 @@ func authzRule(rm map[string]any) istiostate.AuthzRule {
 			// skips the rule): either way the rule isn't reduced to
 			// "every request" on TCP.
 			r.WhenTCP = append(r.WhenTCP, key)
+			if s, ok := whenSource(key, values, notValues); ok {
+				r.WhenSource = append(r.WhenSource, s)
+			} else {
+				r.WhenOther = append(r.WhenOther, "when "+key)
+			}
 		}
 	}
 	return r

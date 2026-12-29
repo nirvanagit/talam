@@ -54,13 +54,13 @@ Reads: namespaces, AuthorizationPolicies.
 
 ## istio.authz.no-allow-all
 
-Fails for each `ALLOW` AuthorizationPolicy with a rule that puts no limit on the request and lets in either every caller (a rule with no conditions, `- {}`) or every workload in the mesh (`principals: ["*"]` or `namespaces: ["*"]` alone). Such a rule undoes default-deny for the workloads the policy covers. A rule limited to a path, method, port or condition passes, and so does a dry-run policy. A public entry point may need such a rule: exempt it by name.
+Fails for each `ALLOW` AuthorizationPolicy with a rule that puts no limit on the request and lets in either every caller (a rule with no conditions, `- {}`) or every workload in the mesh (`principals: ["*"]` or `namespaces: ["*"]` alone). Such a rule undoes default-deny for the workloads the policy covers. A policy in `istio-system` applies to the whole mesh, so it fails every namespace it covers. A rule limited to a path, method, port or condition passes, and so does a dry-run policy. A public entry point may need such a rule: exempt it by name.
 
 Reads: namespaces, AuthorizationPolicies.
 
 ## istio.proxy.no-bypass
 
-Fails for each workload with a sidecar and one of these `traffic.sidecar.istio.io/` annotations: `excludeInboundPorts`, `excludeOutboundPorts`, `excludeOutboundIPRanges` or `excludeInterfaces` with any value, or `includeInboundPorts` or `includeOutboundIPRanges` with anything but `*`. Istio's policies don't see traffic that skips the sidecar. Mesh-wide settings with the same effect aren't read.
+Fails for each workload with a sidecar and one of these `traffic.sidecar.istio.io/` annotations: `excludeInboundPorts`, `excludeOutboundPorts`, `excludeOutboundIPRanges` or `excludeInterfaces` with any value, or `includeInboundPorts` or `includeOutboundIPRanges` with anything but `*`. So does `sidecar.istio.io/interceptionMode: NONE`, also when `proxy.istio.io/config` sets it. Istio's policies don't see traffic that skips the sidecar. Mesh-wide settings with the same effect aren't read.
 
 Reads: namespaces, pods.
 

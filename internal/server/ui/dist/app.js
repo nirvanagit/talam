@@ -388,7 +388,7 @@ async function refresh() {
   try {
     const [stats, incidents, proposals, compliance, policies, security, reach] = await Promise.all([
       j('/v1/stats'), j('/v1/incidents'), j('/v1/proposals'), j('/v1/compliance'), j('/v1/policies'), j('/v1/security'),
-      j('/v1/blast-radius'),
+      activeTab === 'reach' ? j('/v1/blast-radius') : null, // can be large
     ]);
     if (at !== signedInSince) return;
     $('#provider').textContent = 'LLM: ' + (stats.llmProvider || 'unresolved');
@@ -407,7 +407,7 @@ async function refresh() {
     if (changed('compliance', compliance)) renderCompliance(compliance);
     if (changed('policies', policies)) renderPolicies(policies);
     if (changed('security', security)) renderSecurity(security);
-    if (changed('reach', reach)) renderReach(reach);
+    if (reach && changed('reach', reach)) renderReach(reach);
     await renderIncidentDetail();
   } catch (e) {
     if (at !== signedInSince) return;
@@ -469,7 +469,10 @@ document.addEventListener('DOMContentLoaded', () => {
   $('#sign-in').addEventListener('click', signIn);
   $('#token').addEventListener('keydown', (e) => { if (e.key === 'Enter') signIn(); });
   $('#sign-out').addEventListener('click', signOut);
-  document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+  document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => {
+    showTab(b.dataset.tab);
+    if (b.dataset.tab === 'reach') refresh();
+  }));
   showTab(activeTab);
   j('/v1/whoami').then(showApp, showLogin);
   setInterval(refresh, 5000);

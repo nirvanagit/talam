@@ -38,13 +38,17 @@ Istio's documentation is plain that [an application can bypass its own sidecar](
 
 One consequence surprises people. A DENY rule that names a caller's namespace or identity doesn't stop that caller if the target also accepts plaintext: it skips its sidecar, arrives without an identity, and the rule doesn't match. talam reports the target as open and says why.
 
+An Istio gateway is treated differently from a sidecar: a PeerAuthentication doesn't govern its listeners, so talam assumes that it accepts callers without an identity.
+
+An ambient workload counts as protected only once Istio has marked its pod with `ambient.istio.io/redirection: enabled`; the namespace's label alone is a request. An ambient caller may also be able to call without its identity, because the redirection happens inside the pod.
+
 ### Four answers
 
 | Answer | Meaning |
 |---|---|
 | **Open** | Nothing stops it |
 | **Limited** | Some requests, ports or narrow address ranges only. The reason names what decides, such as `to.operation.paths` |
-| **Unknown** | talam couldn't read an input, or can't work it out (AuthorizationPolicies in ambient mode). Never shown as blocked |
+| **Unknown** | talam couldn't read an input, or can't work it out (AuthorizationPolicies in ambient mode, or pods on the node's network that a NetworkPolicy would otherwise stop). Never shown as blocked |
 | **Blocked** | A policy stops it |
 
 For the internet, ranges of /16 (IPv4) or /32 (IPv6) and narrower count as named destinations, so they are Limited. So is any address on port 53 alone.
@@ -64,10 +68,11 @@ To require a limit, use the policy checks that come with it ([ADR-0011](0011-mes
 - For each workload there is one place that says how far an attacker would get from it, and which object decides.
 - The report is a map for an attacker as well. It is visible to anyone who may view the cluster in talam; see the [security model](../concepts/security-model.md#the-blast-radius-report).
 - talam can't tell whether the cluster's network plugin enforces NetworkPolicies. Some don't. It says so on the page.
-- It reads only standard NetworkPolicies, not a plugin's own policies or cluster-wide ones, which may block more, or allow more, than talam shows. Plugins also differ in whether an `ipBlock` matches pods; talam assumes that it does.
+- It reads only standard NetworkPolicies, not a plugin's own policies or cluster-wide ones, which may block more, or allow more, than talam shows. Plugins also differ in whether an `ipBlock` matches pods; talam assumes that it does. A policy that allows only a Service's address, not the pods behind it, shows as Blocked between workloads, though some plugins let it through. For the Kubernetes API, talam says Unknown in that case.
+- Kubernetes always allows traffic between a pod and its own node. talam doesn't model that.
 - It describes new connections. One that was open before a NetworkPolicy was added can stay open until the pod restarts.
-- Only TCP ports that a Service leads to are counted between workloads. The Kubernetes and Istio system namespaces are left out.
+- Only TCP ports that a Service leads to are counted between workloads. The Kubernetes and Istio system namespaces are left out of the report. The policy checks do cover them if a policy's scope includes them.
 - It assumes Istio's default root namespace. A policy that names another trust domain than `cluster.local` gives Limited, because talam doesn't read the mesh's trust domain.
 - "Reachable from outside" covers VirtualServices on a gateway and NodePort and LoadBalancer Services, not Ingresses or Gateway API routes.
 - It doesn't know what the Kubernetes API token is allowed to do, only that one is mounted.
-- In a cluster of 1,000 workloads the calculation takes about 0.3 seconds per scan. Reports over the size limit name fewer targets, then fewer workloads, and say so.
+- The calculation grows with the square of the number of workloads. In a benchmark, 1,000 took about 0.3 seconds per scan and 5,000 took about 8. Reports over the size limit name fewer targets, then fewer workloads, and say so.

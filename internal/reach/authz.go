@@ -79,27 +79,36 @@ func policyName(ap *istiostate.AuthorizationPolicy) string {
 // matchRule says how much of the caller's traffic to port a rule covers, and
 // for matchSome which attributes decide the rest.
 func matchRule(r *istiostate.AuthzRule, ap *istiostate.AuthorizationPolicy, c caller, port string, overTCP bool) (match, []string) {
-	var attrs []string
-	if len(r.HTTPOnly) > 0 {
-		switch {
-		case !overTCP:
-			attrs = append(attrs, r.HTTPOnly...)
-		case ap.Action == "" || ap.Action == "ALLOW":
-			return matchNone, nil // istiod skips the rule on a TCP port
+	if overTCP && len(r.HTTPOnly) > 0 && (ap.Action == "" || ap.Action == "ALLOW") {
+		return matchNone, nil // istiod skips the rule on a TCP port
+	}
+	// A DENY rule on a TCP port loses its HTTP attributes instead.
+	http := func(attrs []string) []string {
+		if overTCP {
+			return nil
 		}
-		// A DENY rule on a TCP port loses its HTTP attributes instead.
+		return attrs
 	}
 	if !r.WhenPort.Matches(port) {
 		return matchNone, nil
 	}
-	if len(r.To) > 0 && !slices.ContainsFunc(r.To, func(p istiostate.PortCondition) bool { return p.Matches(port) }) {
-		return matchNone, nil
+	attrs := slices.Concat(http(r.WhenHTTPOnly), r.WhenOther)
+	for i := range r.WhenSource {
+		m, a := matchSource(&r.WhenSource[i], ap.Namespace, c)
+		if m == matchNone {
+			return matchNone, nil
+		}
+		attrs = append(attrs, a...)
 	}
-	attrs = append(attrs, prefixed("when ", r.WhenTCP)...)
-	if len(r.From) > 0 {
+	// One to[] and one from[] entry must match, so the widest of each decides.
+	if len(r.To) > 0 {
 		best, by := matchNone, []string(nil)
-		for i := range r.From {
-			if m, a := matchSource(&r.From[i], ap.Namespace, c); m > best {
+		for i := range r.To {
+			var a []string
+			if i < len(r.ToHTTPOnly) {
+				a = http(r.ToHTTPOnly[i])
+			}
+			if m := all(a); r.To[i].Matches(port) && m > best {
 				best, by = m, a
 			}
 		}
@@ -108,21 +117,48 @@ func matchRule(r *istiostate.AuthzRule, ap *istiostate.AuthorizationPolicy, c ca
 		}
 		attrs = append(attrs, by...)
 	}
-	if len(attrs) > 0 {
-		return matchSome, attrs
+	if len(r.From) > 0 {
+		best, by := matchNone, []string(nil)
+		for i := range r.From {
+			m, a := matchSource(&r.From[i], ap.Namespace, c)
+			if h := http(r.From[i].HTTPOnly); m != matchNone && len(h) > 0 {
+				m, a = matchSome, append(a, h...)
+			}
+			if m > best {
+				best, by = m, a
+			}
+		}
+		if best == matchNone {
+			return matchNone, nil
+		}
+		attrs = append(attrs, by...)
 	}
-	return matchAll, nil
+	attrs = unique(attrs)
+	return all(attrs), attrs
 }
 
-func prefixed(p string, list []string) (out []string) {
+// all is matchAll unless attributes of the request decide.
+func all(attrs []string) match {
+	if len(attrs) > 0 {
+		return matchSome
+	}
+	return matchAll
+}
+
+func unique(list []string) (out []string) {
 	for _, s := range list {
-		out = append(out, p+s)
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
 	}
 	return out
 }
 
 // matchSource checks one from[] entry: every field it sets must match.
 func matchSource(s *istiostate.AuthzSource, policyNamespace string, c caller) (match, []string) {
+	if s.NeedsIdentity && !c.authenticated {
+		return matchNone, nil
+	}
 	attrs := slices.Clone(s.Other)
 	for _, f := range []struct {
 		values []string
@@ -153,29 +189,45 @@ func matchSource(s *istiostate.AuthzSource, policyNamespace string, c caller) (m
 			attrs = append(attrs, "a trust domain talam can't check")
 		}
 	}
-	if len(attrs) > 0 {
-		return matchSome, attrs
-	}
-	return matchAll, nil
+	return all(attrs), attrs
 }
 
 const defaultTrustDomain = "cluster.local"
 
-// principal matches "<trust domain>/ns/<namespace>/sa/<account>". talam
-// doesn't know the mesh's trust domain, so a policy naming another one than
-// the default may or may not mean this caller.
+// principal matches "<trust domain>/ns/<namespace>/sa/<account>". In a
+// policy, "cluster.local" means the mesh's own trust domain whatever it is
+// called. talam doesn't know that name, so a pattern that some other trust
+// domain would make true may or may not mean this caller.
 func (c caller) principal(pattern string) match {
 	if !c.authenticated {
 		return matchNone
 	}
 	path := "/ns/" + c.namespace + "/sa/" + c.serviceAccount
-	if wildcard(pattern, defaultTrustDomain+path) {
+	if pattern == "*" {
 		return matchAll
 	}
-	if td, _, ok := strings.Cut(pattern, "/ns/"); ok && !strings.HasPrefix(td, "*") && td != defaultTrustDomain && wildcard(pattern, td+path) {
-		return matchSome
+	if suffix, ok := strings.CutPrefix(pattern, "*"); ok {
+		if strings.HasSuffix(path, suffix) {
+			return matchAll
+		}
+		if td, ok := strings.CutSuffix(suffix, path); ok && !strings.Contains(td, "/") {
+			return matchSome
+		}
+		return matchNone
 	}
-	return matchNone
+	td, rest, slash := strings.Cut(pattern, "/")
+	switch {
+	case !slash:
+		if strings.HasSuffix(td, "*") {
+			return matchSome
+		}
+		return matchNone // no account in it
+	case !wildcard("/"+rest, path):
+		return matchNone
+	case td == defaultTrustDomain:
+		return matchAll
+	}
+	return matchSome
 }
 
 func (c caller) inNamespace(pattern string) match {

@@ -45,6 +45,8 @@ func TestInternet(t *testing.T) {
 		"private ranges":             {[]string{egress("[{to: [{ipBlock: {cidr: 10.0.0.0/8}}, {ipBlock: {cidr: 192.168.0.0/16}}]}]")}, p, InternetBlocked},
 		"all but private and public": {[]string{egress("[{to: [{ipBlock: {cidr: 0.0.0.0/0, except: [0.0.0.0/1, 128.0.0.0/1]}}]}]")}, p, InternetBlocked},
 		"split in halves":            {[]string{egress("[{to: [{ipBlock: {cidr: 0.0.0.0/1}}]}]")}, p, InternetOpen},
+		"every IPv4 by NAT64":        {[]string{egress("[{to: [{ipBlock: {cidr: '64:ff9b::/96'}}]}]")}, p, InternetOpen},
+		"one partner by NAT64":       {[]string{egress("[{to: [{ipBlock: {cidr: '64:ff9b::cb00:7100/120'}}]}]")}, p, InternetLimited},
 		"one partner":                {[]string{egress("[{to: [{ipBlock: {cidr: 203.0.113.0/24}}]}]")}, p, InternetLimited},
 		"one partner and everything": {[]string{egress("[{to: [{ipBlock: {cidr: 203.0.113.0/24}}, {ipBlock: {cidr: 0.0.0.0/0}}]}]")}, p, InternetOpen},
 		"HTTPS anywhere":             {[]string{egress("[{ports: [{port: 443}]}]")}, p, InternetOpen},
@@ -82,8 +84,8 @@ func TestAllowsAddress(t *testing.T) {
 }
 
 func TestAllowsBetweenPods(t *testing.T) {
-	web := Pod{Namespace: "shop", Labels: map[string]string{"app": "web"}, NamespaceLabels: map[string]string{"team": "a"}, IP: netip.MustParseAddr("10.0.0.5")}
-	db := Pod{Namespace: "data", Labels: map[string]string{"app": "db"}, NamespaceLabels: map[string]string{"team": "b"}, IP: netip.MustParseAddr("10.0.1.7"), NamedPorts: map[string]int32{"sql": 5432}}
+	web := Pod{Namespace: "shop", Labels: map[string]string{"app": "web"}, NamespaceLabels: map[string]string{"team": "a"}, IPs: []netip.Addr{netip.MustParseAddr("10.0.0.5")}}
+	db := Pod{Namespace: "data", Labels: map[string]string{"app": "db"}, NamespaceLabels: map[string]string{"team": "b"}, IPs: []netip.Addr{netip.MustParseAddr("fd00::7"), netip.MustParseAddr("10.0.1.7")}, NamedPorts: map[string]int32{"sql": 5432}}
 	onNode := db
 	onNode.HostNetwork = true
 	for rules, want := range map[string]bool{

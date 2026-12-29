@@ -19,16 +19,13 @@ import (
 // Compliant result if all its workloads pass, and otherwise one NonCompliant
 // result per workload that doesn't, so each can be exempted on its own.
 func perWorkload(snap *mesh.MeshSnapshot, scope policy.Scope, pass string, check func(*reach.Map, *reach.Workload) (ok bool, msg string, evidence map[string]any, err error)) ([]policy.Result, error) {
-	m, err := reach.New(snap)
+	m, err := reach.NewIn(snap, scope.Contains)
 	if err != nil {
 		return nil, err
 	}
 	checked, failed := map[string]int{}, map[string]bool{}
 	var results []policy.Result
 	for _, w := range m.Workloads {
-		if !scope.Contains(w.Namespace) {
-			continue
-		}
 		checked[w.Namespace]++
 		ok, msg, evidence, err := check(m, w)
 		if err != nil {
@@ -108,6 +105,9 @@ func (ProxyNoBypass) Evaluate(_ context.Context, snap *mesh.MeshSnapshot, scope 
 			for _, a := range w.CaptureAnnotations() {
 				for k, v := range a {
 					if skipsProxy(k, v) {
+						if len(v) > maxShown {
+							v = v[:maxShown] + "…"
+						}
 						found[k] = v
 					}
 				}
@@ -124,6 +124,9 @@ func (ProxyNoBypass) Evaluate(_ context.Context, snap *mesh.MeshSnapshot, scope 
 		})
 }
 
+// maxShown bounds how much of an annotation goes in a report.
+const maxShown = 200
+
 func skipsProxy(name, value string) bool {
 	value = strings.TrimSpace(value)
 	switch name {
@@ -131,6 +134,8 @@ func skipsProxy(name, value string) bool {
 		return value != ""
 	case "includeInboundPorts", "includeOutboundIPRanges":
 		return value != "*" // only what is listed goes through the sidecar
+	case "sidecar.istio.io/interceptionMode":
+		return value == "NONE"
 	}
 	return false
 }
@@ -153,6 +158,11 @@ func (AuthzNoAllowAll) Evaluate(_ context.Context, snap *mesh.MeshSnapshot, scop
 	var results []policy.Result
 	for _, ns := range scope.Namespaces {
 		bad, count := 0, 0
+		if root := rootAllowsAll(snap, st, ns.Name); root != "" {
+			bad++
+			results = append(results, policy.Result{Status: policy.StatusNonCompliant, Target: nsRef(ns.Name),
+				Message: "AuthorizationPolicy " + root + " applies here too", Evidence: map[string]any{"policy": root}})
+		}
 		for i := range st.AuthorizationPolicies {
 			ap := &st.AuthorizationPolicies[i]
 			if ap.Namespace != ns.Name || ap.DryRun || ap.Action != "" && ap.Action != "ALLOW" {
@@ -173,6 +183,37 @@ func (AuthzNoAllowAll) Evaluate(_ context.Context, snap *mesh.MeshSnapshot, scop
 		}
 	}
 	return results, nil
+}
+
+// rootAllowsAll finds a policy of Istio's root namespace, which applies to
+// every namespace, that lets everyone make every request in ns.
+func rootAllowsAll(snap *mesh.MeshSnapshot, st *istiostate.State, ns string) string {
+	if ns == defaultRootNamespace {
+		return "" // reported as its own policy
+	}
+	for i := range st.AuthorizationPolicies {
+		ap := &st.AuthorizationPolicies[i]
+		if ap.Namespace != defaultRootNamespace || ap.DryRun || ap.TargetRef || ap.Action != "" && ap.Action != "ALLOW" {
+			continue
+		}
+		who := allowsAll(ap)
+		if who == "" || len(ap.Selector) > 0 && !slices.ContainsFunc(snap.Core.Pods, func(p mesh.Pod) bool {
+			return p.Namespace == ns && matches(ap.Selector, p.Labels)
+		}) {
+			continue
+		}
+		return ap.Namespace + "/" + ap.Name + ", which lets " + who + " make every request,"
+	}
+	return ""
+}
+
+func matches(selector, labels map[string]string) bool {
+	for k, v := range selector {
+		if labels[k] != v {
+			return false
+		}
+	}
+	return true
 }
 
 // allowsAll says who a rule without any limit on the request lets in: "" if

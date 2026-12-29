@@ -171,6 +171,11 @@ func TestAmbient(t *testing.T) {
 		}
 	}
 	st := snap.BackendState.(*istiostate.State)
+	for i := range snap.Core.Pods {
+		if snap.Core.Pods[i].Namespace == "br-legacy" {
+			snap.Core.Pods[i].CaptureAnnotations = map[string]string{"ambient.istio.io/redirection": "enabled"}
+		}
+	}
 	st.AuthorizationPolicies = append(st.AuthorizationPolicies, istiostate.AuthorizationPolicy{Namespace: "br-legacy", Name: "none"})
 	got := report(t, snap)
 	for _, x := range got["web"].Targets {
@@ -178,7 +183,8 @@ func TestAmbient(t *testing.T) {
 			t.Errorf("ambient target: %+v", x)
 		}
 	}
-	// ztunnel is outside the pod, so an ambient caller can't drop its identity.
+	// The redirection happens in the pod's network namespace, so an ambient
+	// caller may be able to drop its identity too.
 	for _, x := range got["batch"].Targets {
 		if x.Name == "admin" && x.Verdict != mesh.AccessOpen {
 			t.Errorf("ambient caller: %+v", x)
