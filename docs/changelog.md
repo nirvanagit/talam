@@ -14,7 +14,8 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ### Fixed
 
-- **The LLM is told which resources it may patch.** It often proposed a fix for a resource that talam only mentions, such as a DestinationRule that isn't exported. talam refused those patches, and then asked again. For a subset that no DestinationRule defines, it's now told to propose taking the broken route out.
+- **The LLM is told which resources it may patch.** It sometimes proposed a fix for a resource that talam only mentions, such as a DestinationRule that isn't exported. talam refused those patches.
+- **`missing-subset` says whether the subset is defined anywhere (`subsetDefinedElsewhere`), and which route takes over if the broken one is removed (`fallbackRoute`).** The LLM is told to propose removing the broken route only if no DestinationRule for the host defines the subset and such a route exists.
 
 ## [v0.2.0] — 2026-12-29
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/nirvanagit/talam/pkg/api"
@@ -148,12 +149,14 @@ func TestProposeListsAllowedTargets(t *testing.T) {
 	policy.Resource = mesh.ResourceRef{Kind: "AuthorizationPolicy", Namespace: "demo", Name: "deny"}
 	unpinned := first
 	unpinned.Resource.Name, unpinned.RawEvidence = "no-version", map[string]any{}
+	older := unpinned
+	older.RawEvidence = map[string]any{"resourceVersion": "1"}
 
 	for name, c := range map[string]struct {
 		findings []mesh.Finding
 		want     []mesh.ResourceRef
 	}{
-		"only patchable, pinned, once": {[]mesh.Finding{first, again, policy, unpinned}, []mesh.ResourceRef{first.Resource}},
+		"only patchable, pinned, once": {[]mesh.Finding{first, again, policy, older, unpinned}, []mesh.ResourceRef{first.Resource}},
 		"none":                         {[]mesh.Finding{policy}, []mesh.ResourceRef{}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -169,6 +172,14 @@ func TestProposeListsAllowedTargets(t *testing.T) {
 			}
 			if !reflect.DeepEqual(sent.AllowedTargets, c.want) {
 				t.Errorf("allowedTargets = %v, want %v", sent.AllowedTargets, c.want)
+			}
+			for _, f := range c.findings {
+				target, _ := json.Marshal(f.Resource)
+				p.response = `{"summary":"x","riskTier":"Low","target":` + string(target) + `,"patch":[{"op":"remove","path":"/spec/x"}]}`
+				_, err := g.Propose(context.Background(), inc, "explanation")
+				if listed := slices.Contains(c.want, f.Resource); listed != (err == nil) {
+					t.Errorf("%v: listed is %v, but Propose returned %v", f.Resource, listed, err)
+				}
 			}
 		})
 	}

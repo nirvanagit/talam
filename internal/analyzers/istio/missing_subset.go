@@ -52,7 +52,7 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 			continue // Istio doesn't apply it; host-conflict reports that
 		}
 		clients := vsClients(st, &snap.Core, vs)
-		seen := map[string]bool{}
+		seen, broken, first := map[string]bool{}, map[string]bool{}, len(findings)
 		for _, d := range vs.Destinations {
 			if d.Subset == "" || seen[d.Host+"/"+d.Subset] {
 				continue
@@ -79,12 +79,14 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 			if len(affected) == 0 {
 				continue
 			}
+			broken[d.Host+"/"+d.Subset] = true
 			hidden := otherRules(st, idx, rules, losers, svcNS, host, d.Subset)
 			routes, others := routesTo(vs, func(x istiostate.Destination) bool { return x.Host == d.Host && x.Subset == d.Subset })
 			related := make([]mesh.ResourceRef, 0, len(rules))
 			for _, r := range rules {
 				related = append(related, mesh.ResourceRef{Kind: "DestinationRule", Namespace: r.Namespace, Name: r.Name})
 			}
+			defined := slices.ContainsFunc(hidden, func(r map[string]any) bool { return r["definesSubset"].(bool) })
 			why := fmt.Sprintf("no DestinationRule for host %q is in effect for these clients", d.Host)
 			if len(rules) > 0 {
 				why = fmt.Sprintf("the DestinationRule(s) in effect for host %q don't define subset %q", d.Host, d.Subset)
@@ -98,15 +100,57 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 					"host": d.Host, "subset": d.Subset, "reason": why,
 					"routes": capped(routes), "routeCount": len(routes), "otherRoutes": others,
 					"destinationRules": len(rules), "otherRulesForHost": capped(hidden), "otherRulesForHostCount": len(hidden),
-					"clientsWithThisRoute": capped(affected), "clientsWithThisRouteCount": len(affected),
+					"subsetDefinedElsewhere": defined,
+					"clientsWithThisRoute":   capped(affected), "clientsWithThisRouteCount": len(affected),
 					"resourceVersion": vs.ResourceVersion,
 				},
 				DetectedAt: snap.CollectedAt,
 				Cluster:    snap.Cluster,
 			})
 		}
+		works := func(d istiostate.Destination) bool {
+			return !broken[d.Host+"/"+d.Subset] && hostExists(st, &snap.Core, d.Host, vs.Namespace)
+		}
+		for _, f := range findings[first:] {
+			routes := f.RawEvidence["routes"].([]routeEvidence)
+			for i := range routes {
+				routes[i].Fallback = fallback(vs, routes[i].Path, works)
+			}
+		}
 	}
 	return findings, nil
+}
+
+// fallback returns the path of the route that takes all remaining requests if
+// the route at path is removed, or "" if there is none or talam sees that one
+// of its destinations doesn't work.
+func fallback(vs *istiostate.VirtualService, path string, works func(istiostate.Destination) bool) string {
+	protocol := path[:strings.LastIndex(path, "/")+1] // "/spec/http/"
+	after := false
+	for _, r := range vs.Routes {
+		if r.Path == path {
+			after = true
+			continue
+		}
+		if !after || len(r.Match) > 0 || !strings.HasPrefix(r.Path, protocol) {
+			continue
+		}
+		n := 0
+		for _, d := range vs.Destinations {
+			if d.Route != r.Path {
+				continue
+			}
+			if !works(d) {
+				return ""
+			}
+			n++
+		}
+		if n == 0 { // a redirect or a fixed response
+			return ""
+		}
+		return r.Path
+	}
+	return ""
 }
 
 // routeEvidence says which requests a broken destination concerns, and where
@@ -117,6 +161,7 @@ type routeEvidence struct {
 	Destinations    int        `json:"destinationsInRoute"`
 	DestinationPath string     `json:"destinationPath"`
 	Weight          int64      `json:"weight,omitempty"`
+	Fallback        string     `json:"fallbackRoute,omitempty"`
 }
 
 // routesTo returns vs's destinations that broken selects,
