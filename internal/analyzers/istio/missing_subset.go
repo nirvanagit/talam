@@ -109,7 +109,7 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 			})
 		}
 		works := func(d istiostate.Destination) bool {
-			return !broken[d.Host+"/"+d.Subset] && hostExists(st, &snap.Core, d.Host, vs.Namespace)
+			return !broken[d.Host+"/"+d.Subset] && servesPort(&snap.Core, d, vs.Namespace)
 		}
 		for _, f := range findings[first:] {
 			routes := f.RawEvidence["routes"].([]routeEvidence)
@@ -121,18 +121,16 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 	return findings, nil
 }
 
-// fallback returns the path of the route that takes all remaining requests if
-// the route at path is removed, or "" if there is none or talam sees that one
-// of its destinations doesn't work.
+// fallback returns the path of the route that takes the requests of the route
+// at path if that one is removed: the next one without conditions. A route in
+// between may take some of them, and talam doesn't collect match values, so
+// "" is returned unless every route up to there works.
 func fallback(vs *istiostate.VirtualService, path string, works func(istiostate.Destination) bool) string {
 	protocol := path[:strings.LastIndex(path, "/")+1] // "/spec/http/"
 	after := false
 	for _, r := range vs.Routes {
-		if r.Path == path {
-			after = true
-			continue
-		}
-		if !after || len(r.Match) > 0 || !strings.HasPrefix(r.Path, protocol) {
+		if !after || !strings.HasPrefix(r.Path, protocol) {
+			after = after || r.Path == path
 			continue
 		}
 		n := 0
@@ -148,9 +146,30 @@ func fallback(vs *istiostate.VirtualService, path string, works func(istiostate.
 		if n == 0 { // a redirect or a fixed response
 			return ""
 		}
-		return r.Path
+		// An inner list without conditions, from "match: [{}]", takes everything.
+		if len(r.Match) == 0 || slices.ContainsFunc(r.Match, func(block []string) bool { return len(block) == 0 }) {
+			return r.Path
+		}
 	}
 	return ""
+}
+
+// servesPort reports whether d is a Service in the cluster that has d's port.
+// It is stricter than dangling-host, because a patch relies on it: Istio expands
+// only names without a dot, and a ServiceEntry may not be visible here.
+func servesPort(core *mesh.CoreState, d istiostate.Destination, vsNS string) bool {
+	if strings.Contains(d.Host, ".") && !strings.HasSuffix(d.Host, ".svc.cluster.local") {
+		return false
+	}
+	name, ns, ok := parseHost(d.Host, vsNS)
+	if !ok {
+		return false
+	}
+	svc := findService(core, name, ns)
+	if svc == nil || svc.Type == "ExternalName" {
+		return false
+	}
+	return d.Port == 0 || slices.ContainsFunc(svc.Ports, func(p mesh.ServicePort) bool { return int64(p.Port) == d.Port })
 }
 
 // routeEvidence says which requests a broken destination concerns, and where

@@ -16,14 +16,6 @@ func (DanglingHost) ID() string                { return "istio.virtualservice.da
 func (DanglingHost) Backend() mesh.MeshBackend { return mesh.BackendIstio }
 func (DanglingHost) Trigger() mesh.TriggerKind { return mesh.TriggerOnChange }
 
-// hostExists reports whether a Service or a ServiceEntry has host.
-func hostExists(st *istiostate.State, core *mesh.CoreState, host, vsNS string) bool {
-	if name, ns, ok := parseHost(host, vsNS); ok && findService(core, name, ns) != nil {
-		return true
-	}
-	return serviceEntryCovers(st, host)
-}
-
 func (a DanglingHost) Analyze(ctx context.Context, snap *mesh.MeshSnapshot) ([]mesh.Finding, error) {
 	st, err := istioState(snap)
 	if err != nil {
@@ -37,10 +29,15 @@ func (a DanglingHost) Analyze(ctx context.Context, snap *mesh.MeshSnapshot) ([]m
 			continue // Istio doesn't apply it; host-conflict reports that
 		}
 		for _, dest := range vs.DestinationHosts {
-			if hostExists(st, &snap.Core, dest, vs.Namespace) {
+			svcName, svcNS, inCluster := parseHost(dest, vs.Namespace)
+			if inCluster {
+				if findService(&snap.Core, svcName, svcNS) != nil {
+					continue
+				}
+			}
+			if serviceEntryCovers(st, dest) {
 				continue
 			}
-			_, _, inCluster := parseHost(dest, vs.Namespace)
 			routes, others := routesTo(vs, func(d istiostate.Destination) bool { return d.Host == dest })
 			findings = append(findings, mesh.Finding{
 				AnalyzerID: a.ID(),
