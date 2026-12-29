@@ -6,7 +6,7 @@ All notable changes to talam are documented here. This project follows [semantic
 
 Nothing yet.
 
-## [v0.2.0] — 2026-12-28
+## [v0.2.0] — 2026-12-29
 
 **Secure connections, and more to find.** The REST API, the console and agent connections are encrypted and need a token. Incidents live on the server, a second server can stand by, and the server can look at any cluster through its agent. Seven new analyzers cover common production failures, and the console shows which clusters run an Istio version with a published vulnerability.
 
