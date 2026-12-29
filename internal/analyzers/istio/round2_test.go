@@ -620,3 +620,39 @@ func TestMissingSubsetListsOtherRules(t *testing.T) {
 		t.Errorf("routes = %+v", ev)
 	}
 }
+
+// A host outside the cluster belongs to its ServiceEntry's namespace, where
+// Istio looks for exported rules.
+func TestMissingSubsetServiceEntryHost(t *testing.T) {
+	s := fixture()
+	st := stateOf(s)
+	st.VirtualServices = []istiostate.VirtualService{{Namespace: "web", Name: "to-api", Hosts: []string{"api.example.com"},
+		Destinations: []istiostate.Destination{{Host: "api.example.com", Subset: "v1", Route: "/spec/http/0", Path: "/spec/http/0/route/0"}},
+		Routes:       []istiostate.Route{{Path: "/spec/http/0", Destinations: 1}}}}
+	st.ServiceEntries = []istiostate.ServiceEntry{{Namespace: "ext", Name: "api", Hosts: []string{"api.example.com"}}}
+	st.DestinationRules = []istiostate.DestinationRule{{Namespace: "ext", Name: "api", Host: "api.example.com", Subsets: []istiostate.Subset{{Name: "v1"}}}}
+	if got := run(t, MissingSubset{}, s); len(got) != 0 {
+		t.Errorf("the exported rule applies, got %+v", got)
+	}
+	st.DestinationRules[0].ExportTo = []string{"."}
+	got := run(t, MissingSubset{}, s)
+	if len(got) != 1 {
+		t.Fatalf("the rule is private: want one finding, got %+v", got)
+	}
+	if r := got[0].RawEvidence["otherRulesForHost"].([]map[string]any); len(r) != 1 || r[0]["namespaceIsLookedUp"] != true {
+		t.Errorf("other rules = %v", r)
+	}
+}
+
+func TestOtherRulesKeepsTheOnesThatMatter(t *testing.T) {
+	st := &istiostate.State{}
+	v1 := []istiostate.Subset{{Name: "v1"}}
+	for i := range 12 {
+		st.DestinationRules = append(st.DestinationRules, istiostate.DestinationRule{Namespace: "never", Name: string(rune('a' + i)), Host: "api.demo.svc.cluster.local", Subsets: v1})
+	}
+	st.DestinationRules = append(st.DestinationRules, istiostate.DestinationRule{Namespace: "demo", Name: "hides", Host: "api"})
+	got := otherRules(st, nil, []client{{namespace: "web"}}, "demo", "api.demo.svc.cluster.local", "v1")
+	if len(got) != 13 || got[0]["destinationRule"] != "demo/hides" {
+		t.Errorf("the rule that is looked at must come first: %v", got[0])
+	}
+}

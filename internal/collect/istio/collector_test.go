@@ -331,3 +331,19 @@ func TestSnapshotCollectsRound2Inputs(t *testing.T) {
 		t.Errorf("rule = %+v\nwant   %+v", r, want)
 	}
 }
+
+func TestTLSMode(t *testing.T) {
+	for _, c := range []struct {
+		policy map[string]any
+		want   string
+	}{
+		{map[string]any{}, ""},
+		{map[string]any{"tls": map[string]any{}}, "DISABLE"},
+		{map[string]any{"tls": map[string]any{"sni": "x"}}, "DISABLE"},
+		{map[string]any{"tls": map[string]any{"mode": "ISTIO_MUTUAL"}}, "ISTIO_MUTUAL"},
+	} {
+		if got := tlsMode(map[string]any{"trafficPolicy": c.policy}, "trafficPolicy", "tls"); got != c.want {
+			t.Errorf("%v: %q, want %q", c.policy, got, c.want)
+		}
+	}
+}

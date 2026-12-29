@@ -177,10 +177,10 @@ func report(w io.Writer, cases []eval.Case, results []eval.Result, runs int) (fa
 		if r.FixError == "" && !r.PatchOK {
 			fmt.Fprintf(w, "\n%s run %d: fix: %s\n", r.Case, r.Run, r.PatchNote)
 		}
-		for part, err := range map[string]string{"explanation": r.ExplainError, "fix": r.FixError} {
-			if err != "" {
+		for _, part := range [][2]string{{"explanation", r.ExplainError}, {"fix", r.FixError}} {
+			if part[1] != "" {
 				failed++
-				fmt.Fprintf(w, "\nnot scored: %s run %d, %s: %s\n", r.Case, r.Run, part, err)
+				fmt.Fprintf(w, "\nnot scored: %s run %d, %s: %s\n", r.Case, r.Run, part[0], part[1])
 			}
 		}
 	}

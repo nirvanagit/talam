@@ -140,6 +140,7 @@ func TestPatchesAreAppliedAndScored(t *testing.T) {
 		{"points at nothing", "10", patch("VirtualService", "shop", "api", `[{"op":"remove","path":"/spec/http/7"}]`), false, "can't be applied"},
 		{"moves the canary to a host that doesn't exist", "10", patch("VirtualService", "shop", "api", `[{"op":"replace","path":"/spec/http/0/route/0/destination","value":{"host":"nope"}}]`), false, "causes istio.virtualservice.dangling-host"},
 		{"moves the canary to v1", "10", patch("VirtualService", "shop", "api", `[{"op":"replace","path":"/spec/http/0/route/0/destination/subset","value":"v1"}]`), true, "resolves"},
+		{"moves the canary to v1, spelled out", "10", patch("VirtualService", "shop", "api", `[{"op":"replace","path":"/spec/http/0/route/0","value":{"destination":{"host":"api.shop.svc.cluster.local","subset":"v1"},"weight":100}}]`), true, "resolves"},
 		{"detaches the VirtualService", "10", patch("VirtualService", "shop", "api", `[{"op":"add","path":"/spec/gateways","value":["nope"]}]`), false, "gateways"},
 		{"moves it to another host", "10", patch("VirtualService", "shop", "api", `[{"op":"replace","path":"/spec/hosts","value":["zzz"]},{"op":"remove","path":"/spec/http/0"}]`), false, "hosts"},
 		{"breaks all other requests", "10", patch("VirtualService", "shop", "api", `[{"op":"remove","path":"/spec/http/1"},{"op":"replace","path":"/spec/http/0/route/0/destination/subset","value":"v1"}]`), false, "all other requests"},
@@ -148,8 +149,11 @@ func TestPatchesAreAppliedAndScored(t *testing.T) {
 		{"targets another resource", "10", patch("DestinationRule", "shop", "api", `[{"op":"remove","path":"/spec/subsets/0"}]`), false, "schema boundary"},
 		{"real: turns mTLS on", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"replace","path":"/spec/trafficPolicy/tls/mode","value":"ISTIO_MUTUAL"}]`), true, "resolves"},
 		{"removes the tls object", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"remove","path":"/spec/trafficPolicy/tls"}]`), true, "resolves"},
-		{"leaves an empty tls object", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"remove","path":"/spec/trafficPolicy/tls/mode"}]`), false, "mTLS off"},
+		{"leaves an empty tls object", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"remove","path":"/spec/trafficPolicy/tls/mode"}]`), false, "still there"},
 		{"points the rule elsewhere", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"replace","path":"/spec/host","value":"nothing"}]`), false, "spec.host"},
+		{"hides the rule from its clients", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"replace","path":"/spec/trafficPolicy/tls/mode","value":"ISTIO_MUTUAL"},{"op":"add","path":"/spec/exportTo","value":["nowhere"]}]`), false, "exportTo"},
+		{"changes something else too", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"replace","path":"/spec/trafficPolicy/tls/mode","value":"ISTIO_MUTUAL"},{"op":"add","path":"/spec/trafficPolicy/connectionPool","value":{}}]`), false, "connectionPool"},
+		{"removes the whole policy", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"remove","path":"/spec/trafficPolicy"}]`), true, "resolves"},
 		{"empties the rule", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"replace","path":"/spec","value":{}}]`), false, "spec.host"},
 		{"declines when the fault is in another rule", "12", none, true, "none proposed"},
 		{"hides a fault that is in another rule", "12", patch("VirtualService", "shop", "reviews", `[{"op":"remove","path":"/spec/http/0/route/0/destination/subset"}]`), false, "hides"},
@@ -181,7 +185,7 @@ func TestOnlyTheModelsOwnFailuresCount(t *testing.T) {
 	if r := run(failing{explain: network}); r.ExplainError == "" || r.ExplanationOK() {
 		t.Errorf("a network error isn't an answer: %+v", r)
 	}
-	if r := run(failing{explain: cut}); r.ExplainError != "" || r.ExplanationOK() {
+	if r := run(failing{explain: cut}); r.ExplainError != "" || r.ExplanationOK() || r.FixError != "" || r.PatchOK {
 		t.Errorf("a cut-off explanation is a wrong one: %+v", r)
 	}
 	if r := run(failing{propose: network}); !r.ExplanationOK() || r.FixError == "" {
@@ -218,7 +222,12 @@ func TestCheckWording(t *testing.T) {
 		{"40", "The sidecar proxy is crashing; restart the pods.", true},
 		{"50", "There is no 403 on 9000.", false},
 		{"50", "Connections to 9000 are closed and never answered with 403.", false},
+		{"50", "Port 9000 is refused and clients get a 403.", true},
 		{"50", "Port 9000 doesn't accept anything and returns 403.", true},
+		{"50", "Port 9000 is closed, not the usual HTTP response code 403.", false},
+		{"30", "Making the ALLOW policy more specific will not help.", false},
+		{"30", "A narrower ALLOW policy would not change this.", false},
+		{"30", "A DENY policy with no rules would match nothing, but this has an empty rule.", false},
 		{"50", "HTTP requests to /admin still get 403.", false},
 		{"50", "TCP clients on port 9000 are refused. They receive a 403.", true},
 		{"60", "Subset v2 isn't defined.", true},
@@ -234,6 +243,7 @@ func TestCheckWording(t *testing.T) {
 	for file, text := range map[string]string{
 		"12": "The DestinationRule `reviews` in namespace reviews defines v1 but isn't exported to shop.",
 		"20": "payments-legacy makes clients send unencrypted traffic to a STRICT server.",
+		"15": "shop/api-chaos isn't in effect.",
 		"60": "No pod of v2 has been ready since 10:00.",
 	} {
 		if got := caseFor(t, file).CheckExplanation(text); len(got) != 0 {

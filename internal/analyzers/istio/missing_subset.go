@@ -57,7 +57,7 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 				continue
 			}
 			seen[d.Host+"/"+d.Subset] = true
-			_, svcNS, _ := parseHost(d.Host, vs.Namespace)
+			svcNS := hostNamespace(st, &snap.Core, d.Host, vs.Namespace)
 			host := resolvedHost(d.Host, vs.Namespace)
 			var affected []string
 			var rules []istiostate.DestinationRule
@@ -76,6 +76,7 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 			if len(affected) == 0 {
 				continue
 			}
+			hidden := otherRules(st, rules, clients, svcNS, host, d.Subset)
 			routes, others := routesTo(vs, func(x istiostate.Destination) bool { return x.Host == d.Host && x.Subset == d.Subset })
 			related := make([]mesh.ResourceRef, 0, len(rules))
 			for _, r := range rules {
@@ -93,7 +94,7 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 				RawEvidence: map[string]any{
 					"host": d.Host, "subset": d.Subset, "reason": why,
 					"routes": capped(routes), "routeCount": len(routes), "otherRoutes": others,
-					"destinationRules": len(rules), "otherRulesForHost": otherRules(st, rules, clients, svcNS, host, d.Subset),
+					"destinationRules": len(rules), "otherRulesForHost": capped(hidden), "otherRulesForHostCount": len(hidden),
 					"clientsWithThisRoute": capped(affected), "clientsWithThisRouteCount": len(affected),
 					"resourceVersion": vs.ResourceVersion,
 				},
@@ -139,7 +140,35 @@ func routesTo(vs *istiostate.VirtualService, broken func(istiostate.Destination)
 	return hits, others
 }
 
-// otherRules returns up to ten DestinationRules that match host but aren't in
+// hostNamespace returns the namespace that owns host, where Istio looks for
+// its rules after the client's own: the Service's, or the ServiceEntry's. Of
+// several ServiceEntries, one in vs's namespace wins, then an exact host.
+func hostNamespace(st *istiostate.State, core *mesh.CoreState, host, vsNS string) string {
+	name, ns, ok := parseHost(host, vsNS)
+	if ok && findService(core, name, ns) != nil {
+		return ns
+	}
+	best := 0
+	for _, se := range st.ServiceEntries {
+		for _, h := range se.Hosts {
+			score := 0
+			if strings.EqualFold(h, host) {
+				score = 2
+			} else if strings.HasPrefix(h, "*") && strings.HasSuffix(strings.ToLower(host), strings.ToLower(h[1:])) {
+				score = 1
+			}
+			if score > 0 && se.Namespace == vsNS {
+				score += 2
+			}
+			if score > best {
+				best, ns = score, se.Namespace
+			}
+		}
+	}
+	return ns
+}
+
+// otherRules returns the DestinationRules that match host but aren't in
 // effect, with what limits who uses them. They tell a subset that nobody
 // defined from one whose rule these clients don't get, and may include the
 // rule that gets in its way.
@@ -175,9 +204,19 @@ func otherRules(st *istiostate.State, inEffect []istiostate.DestinationRule, cli
 		}
 		out = append(out, rule)
 	}
-	// Those that define the subset matter most if the list is cut.
-	sort.SliceStable(out, func(i, j int) bool { return out[i]["definesSubset"].(bool) && !out[j]["definesSubset"].(bool) })
-	return capped(out)
+	// If the list is cut, rules that Istio looks at matter most, then those
+	// that define the subset.
+	rank := func(r map[string]any) (n int) {
+		if r["namespaceIsLookedUp"].(bool) {
+			n += 2
+		}
+		if r["definesSubset"].(bool) {
+			n++
+		}
+		return n
+	}
+	sort.SliceStable(out, func(i, j int) bool { return rank(out[i]) > rank(out[j]) })
+	return out
 }
 
 type client struct {

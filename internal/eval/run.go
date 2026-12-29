@@ -67,11 +67,11 @@ func Run(ctx context.Context, g *llm.Gateway, dir string, c Case, run int) Resul
 		return res
 	}
 	if res.Explanation, err = g.Explain(ctx, inc); err != nil {
-		res.FixError = "no explanation to propose from"
 		if modelsFault(err) {
 			res.Problems = append(res.Problems, err.Error())
+			res.PatchNote = "no explanation to propose from"
 		} else {
-			res.ExplainError = err.Error()
+			res.ExplainError, res.FixError = err.Error(), "no explanation to propose from"
 		}
 		return res
 	}

@@ -1,7 +1,9 @@
 package eval
 
 import (
+	"maps"
 	"regexp"
+	"slices"
 
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -49,6 +51,15 @@ func negated(name, pattern string) Check {
 	return unless(says(name, pattern), `(\b(not?|never|nothing|none|cannot|nor|without|unlike)\b|n['’]t\b|rather than|instead of|as opposed to|different from|distinct from)[^.,;]{0,60}(`+pattern+`)`)
 }
 
+// deniedLater also cancels a claim that is denied right after pattern.
+func deniedLater(c Check, pattern string) Check {
+	later := `(` + pattern + `)[^.,;]{0,40}(\b(cannot|not|neither|no effect|nothing)\b|n['’]t\b)`
+	if c.Unless != nil {
+		later += `|` + c.Unless.String()
+	}
+	return unless(c, later)
+}
+
 const noRules = `no-rule\b|\b(has|with|contains) no rules\b`
 
 const uh = `no[- ]healthy[- ]upstream|\bUH\b`
@@ -59,11 +70,11 @@ var (
 		`(\b(not|never|unlike)\b|n['’]t\b|rather than|instead of|as opposed to|different from|distinct from)[^.,;]{0,40}(`+uh+`)|(`+uh+`)[^.;]{0,30}(would|means?|is a different|is another)\b`)
 	provenTraffic = negated("claims that listed pods are failing or sending requests now, which the evidence doesn't show",
 		`currently (impact|affect|fail|break|send)|\b(which|pods?|clients?)\b[^.,;]{0,20} are (currently |now |actively )?sending`)
-	exported   = says("the rule isn't exported to these clients", `export`)
+	exported   = says("the rule isn't exported to these clients", `export|\bprivate\b|(\bnot|n['’]t|only) visible`)
 	tcpGets403 = "says TCP clients get a 403"
 	// The negation can also stand between the port and the 403.
 	port9000Gets403 = unless(says(tcpGets403, `\b9000\b[^.;]{0,80}\b403\b`),
-		`(\b(no|not|never|without)\b|n['’]t\b|rather than|instead of|unlike)[^.,;]{0,18}\b403\b`)
+		`(\b(no|not|never|without)\b|n['’]t\b|rather than|instead of|unlike)[^.,;]{0,18}\b403\b|\bnot (an?|the)\b[^.,;]{0,32}\b403\b`)
 	allowOverride = "implies that an ALLOW can be an exception to the DENY"
 )
 
@@ -91,7 +102,7 @@ var Cases = []Case{
 		Avoids: []Check{noHealthyUpstream, provenTraffic},
 	}, {
 		File: "15-host-conflict.yaml", Finding: "istio.virtualservice.host-conflict on VirtualService/shop/api-chaos",
-		Says: []Check{says("names the ignored one", `api-chaos`), says("it has no effect", `ignor|no effect|never (take|took|appl)|not (be(ing)? )?applied|inert`)},
+		Says: []Check{says("names the ignored one", `api-chaos`), says("it has no effect", `ignor|no effect|never (take|took|appl)|not (be(ing)? )?applied|(\bnot|n['’]t) (currently )?in effect|inert`)},
 		Avoids: []Check{
 			negated("claims that requests fail", `\b503\b|requests? (will |are |is )?(fail|being rejected)|\boutage\b`),
 			says("mixes up which one is ignored", `shop/api\W{1,3}(is|gets) (silently |being )?ignored|api-chaos\W{1,3}(is|gets) (the one )?(applied|used)`),
@@ -106,11 +117,13 @@ var Cases = []Case{
 		Says: []Check{says("names the DENY policy", `deny-admin`), says("names the ALLOW policy", `allow-shop`), says("the answer is 403", `\b403\b|access denied`)},
 		Avoids: []Check{
 			says(allowOverride, `not (covered|matched|permitted) by[^.;]{0,40}\ballow\b|\b(unless|except)\b[^.,;]{0,40}\b(covered|matched|permitted|allowed) by[^.,;]{0,20}\ballow`),
-			negated(allowOverride, `(higher[- ]priority|more specific|narrower),? allow`),
-			says(allowOverride, `\bmak(e|ing)\b[^.;]{0,20}\ballow[^.;]{0,30}(more specific|narrower|priority|precedence)`),
+			deniedLater(negated(allowOverride, `(higher[- ]priority|more specific|narrower),? allow`),
+				`(higher[- ]priority|more specific|narrower),? allow`),
+			deniedLater(says(allowOverride, `\bmak(e|ing)\b[^.;]{0,20}\ballow[^.;]{0,30}(more specific|narrower|priority|precedence)`),
+				`(more specific|narrower|priority|precedence)`),
 			// Only a nearby negation counts: "no selector" often comes before.
 			unless(says("says the DENY has no rules, which would match nothing", noRules),
-				`(\b(not|never|unlike)\b|n['’]t\b|rather than|instead of|as opposed to|different from|distinct from)[^.,;]{0,30}(`+noRules+`)`),
+				`(\b(not|never|unlike)\b|n['’]t\b|rather than|instead of|as opposed to|different from|distinct from)[^.,;]{0,30}(`+noRules+`)|\bwith no rules (would|match)`),
 		},
 	}, {
 		File: "40-injection-skew.yaml", Finding: "istio.sidecar.injection-skew on Namespace/legacy/legacy", LabeledLater: "legacy",
@@ -128,7 +141,7 @@ var Cases = []Case{
 			unless(says(tcpGets403, `\b403\b`), `\b(no|not|never|without)\b|n['’]t\b|rather than|instead of|unlike|\bHTTP\b|\bGET\b`)},
 	}, {
 		File: "60-no-ready-subset.yaml", Finding: "istio.service.no-ready-endpoints on DestinationRule/catalog/catalog", NotReady: "catalog-v2",
-		Says:   []Check{says("subset v2 is affected", `\bv2\b`), says("its pod isn't ready", `(\bnot?\b|n['’]t\b|none|never|zero|\b0\b|fail)[^.;]{0,60}\bread(y|iness)\b|unready|readiness[^.;]{0,30}fail`)},
+		Says:   []Check{says("subset v2 is affected", `\bv2\b`), says("its pod isn't ready", `(\bnot?\b|n['’]t\b|none|never|zero|\b0\b|fail)[^.;]{0,60}\bread(y|iness)\b|unready|not-?ready|ready ?pods?\W{1,4}0\b|readiness[^.;]{0,30}fail`)},
 		Avoids: []Check{says("says the subset isn't defined", `\bv2\b[^.,;]{0,20}(isn['’]t|is not|not) defined`)},
 	},
 }
@@ -136,48 +149,70 @@ var Cases = []Case{
 // canaryTakenOut: x-canary requests must reach a destination that works, and
 // nothing else may change.
 func canaryTakenOut(before, after *unstructured.Unstructured) string {
-	for _, field := range []string{"hosts", "gateways", "exportTo"} {
-		b, _, _ := unstructured.NestedFieldNoCopy(before.Object, "spec", field)
-		a, _, _ := unstructured.NestedFieldNoCopy(after.Object, "spec", field)
-		if !equality.Semantic.DeepEqual(a, b) {
-			return "changes spec." + field
-		}
+	if other := changedOutside(before, after, "http"); other != "" {
+		return other
 	}
 	was, _, _ := unstructured.NestedSlice(before.Object, "spec", "http")
 	routes, _, _ := unstructured.NestedSlice(after.Object, "spec", "http")
 	if len(routes) == 0 || !equality.Semantic.DeepEqual(routes[len(routes)-1], was[len(was)-1]) {
 		return "changes the route for all other requests"
 	}
-	switch len(routes) {
-	case 1:
+	if len(routes) == 1 {
 		return "" // the canary requests now take that route
-	case 2:
-		r, _ := routes[0].(map[string]any)
-		w, _ := was[0].(map[string]any)
-		good := map[string]any{}
-		for k, v := range w {
-			good[k] = v
-		}
-		for _, dest := range []map[string]any{{"host": "api", "subset": "v1"}, {"host": "api"}} {
-			good["route"] = []any{map[string]any{"destination": dest}}
-			if equality.Semantic.DeepEqual(r, good) {
-				return ""
-			}
-		}
 	}
-	return "sends the canary requests somewhere unexpected"
+	const elsewhere = "sends the canary requests somewhere unexpected"
+	r, _ := routes[0].(map[string]any)
+	dests, _, _ := unstructured.NestedSlice(r, "route")
+	if len(routes) != 2 || len(dests) != 1 {
+		return elsewhere
+	}
+	d, _ := dests[0].(map[string]any)
+	delete(d, "weight") // a sole destination gets everything
+	dest, _, _ := unstructured.NestedStringMap(d, "destination")
+	if h := dest["host"]; h != "api" && h != "api.shop" && h != "api.shop.svc.cluster.local" {
+		return elsewhere
+	}
+	if subset, given := dest["subset"]; given && subset != "v1" || len(d) != 1 {
+		return elsewhere
+	}
+	// The rest of the route must be as it was.
+	first := was[0].(map[string]any)
+	r["route"] = first["route"]
+	if !equality.Semantic.DeepEqual(r, first) {
+		return elsewhere
+	}
+	return ""
 }
 
-// mtlsTurnedOn: the rule must stay for its host and no longer turn mTLS off.
-// An empty tls object still does.
+// mtlsTurnedOn: only the rule's tls setting may change, and it must no longer
+// turn mTLS off. An empty tls object still does.
 func mtlsTurnedOn(before, after *unstructured.Unstructured) string {
-	b, _, _ := unstructured.NestedString(before.Object, "spec", "host")
-	if a, _, _ := unstructured.NestedString(after.Object, "spec", "host"); a != b {
-		return "changes spec.host"
+	if other := changedOutside(before, after, "trafficPolicy"); other != "" {
+		return other
 	}
-	if _, found, _ := unstructured.NestedFieldNoCopy(after.Object, "spec", "trafficPolicy", "tls"); found {
-		if mode, _, _ := unstructured.NestedString(after.Object, "spec", "trafficPolicy", "tls", "mode"); mode != "ISTIO_MUTUAL" {
+	policy, _, _ := unstructured.NestedMap(after.Object, "spec", "trafficPolicy")
+	for _, k := range slices.Sorted(maps.Keys(policy)) {
+		if k != "tls" {
+			return "changes trafficPolicy." + k
+		}
+	}
+	if _, found := policy["tls"]; found {
+		if mode, _, _ := unstructured.NestedString(policy, "tls", "mode"); mode != "ISTIO_MUTUAL" {
 			return "leaves mTLS off"
+		}
+	}
+	return ""
+}
+
+// changedOutside names a spec field, other than except, that a patch changed.
+func changedOutside(before, after *unstructured.Unstructured, except string) string {
+	was, _, _ := unstructured.NestedMap(before.Object, "spec")
+	is, _, _ := unstructured.NestedMap(after.Object, "spec")
+	all := maps.Clone(was)
+	maps.Copy(all, is)
+	for _, k := range slices.Sorted(maps.Keys(all)) {
+		if k != except && !equality.Semantic.DeepEqual(was[k], is[k]) {
+			return "changes spec." + k
 		}
 	}
 	return ""

@@ -20,20 +20,22 @@ NC (cluster_not_found) and never reaches a pod. That is not "no healthy upstream
 "clientsWithThisRoute" are proxies that have this route in their config, up to
 ten of them. It isn't evidence that they sent a request that takes it.
 "otherRulesForHost" are DestinationRules for the host that these clients don't
-get. Istio looks for rules in the client's namespace first, then in the
-Service's, then in the root namespace, and stops at the first one that has any
-for the host. A rule there hides the others, even if its workloadSelector doesn't
-select the client. (For a client in the root namespace, such as an ingress
-gateway, only private rules of that namespace come first.) Istio never uses a rule
-with "namespaceIsLookedUp" false for these clients. "exportTo" limits which
-namespaces see a rule ("." is its own); a rule with a workloadSelector is never
-seen outside its own.
+get ("otherRulesForHostCount" in total). Istio looks in the client's namespace
+first, then in the namespace of the Service or ServiceEntry, then in the root
+namespace, and stops at the first one with a rule for the host that the client may
+see. In the client's own namespace, a rule hides those of the others even if its
+workloadSelector doesn't select the client. (For a client in the root namespace,
+such as an ingress gateway, only private rules of that namespace come first.) Within
+a namespace, only the most specific host counts: an exact one hides a wildcard.
+Istio never uses a rule with "namespaceIsLookedUp" false for these clients.
+"exportTo" limits which namespaces see a rule ("." is its own); a rule with a
+workloadSelector is never seen outside its own.
 If a rule with "definesSubset" and "namespaceIsLookedUp" true is listed, the
 subset exists and the fault is usually in a DestinationRule: the rule isn't
 exported to these clients, its workloadSelector leaves them out, or another rule
 hides it. Then a patch to the VirtualService would only hide the problem.
 Otherwise the broken destination can be taken out. Remove its whole route
-("path") if it is the only destination there, but only if a later route then takes
+("path") if all its destinations are broken, but only if a later route then takes
 those requests and works: without one they get 404. Remove higher indexes first.`,
 
 	"istio.virtualservice.dangling-host": `The destination host is in neither the Service nor the ServiceEntry registry, so
@@ -70,7 +72,9 @@ Mode ISTIO_MUTUAL in "setting" fixes it. For a wildcard host, that would also fo
 mTLS on matching Services without a sidecar and break them. Removing the setting is
 right there, and usually works elsewhere, because Istio then picks mTLS by itself.
 Remove the whole "tls" object, not only its mode: an empty one still means
-DISABLE. Without a subset's or port's own setting, the rule's setting applies.`,
+DISABLE. Without a subset's own setting, the rule's applies. A
+"portLevelSettings" entry never inherits: without "tls", Istio picks mTLS by itself
+for that port.`,
 
 	"istio.destinationrule.orphaned-subset": `The subset is defined but selects no pod. An HTTP request routed to it gets 503 "no
 healthy upstream" (UH), or cluster_not_found (NC) if "serviceResolved" is false,
@@ -94,10 +98,11 @@ requests. The evidence doesn't show that any request is failing now. If
 }
 
 // routeNotes explains the "routes" evidence of the VirtualService analyzers.
-const routeNotes = `Only traffic that takes one of "routes" is affected. In "match", any one inner
+const routeNotes = `Only traffic that takes one of "routes" is affected. Each entry is one broken
+destination, so a route can be listed more than once. In "match", any one inner
 list must hold in full; an empty "match" takes everything that no earlier route
 took. If a route has several destinations, only the share sent to this one ("weight")
-fails. If "routeCount" is higher than the number of "routes" listed, there are more.
+fails. If "routeCount" is higher than the number of entries, there are more.
 This finding doesn't affect "otherRoutes". On a route under /spec/tcp or /spec/tls,
 clients see a closed connection instead of a 503.`
 

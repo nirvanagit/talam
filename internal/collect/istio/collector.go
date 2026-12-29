@@ -107,11 +107,11 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 			}
 			name, _, _ := unstructured.NestedString(sm, "name")
 			labels, _, _ := unstructured.NestedStringMap(sm, "labels")
-			tls, _, _ := unstructured.NestedString(sm, "trafficPolicy", "tls", "mode")
+			tls := tlsMode(sm, "trafficPolicy", "tls")
 			dr.Subsets = append(dr.Subsets, istiostate.Subset{Name: name, Labels: labels, TLSMode: tls,
 				PortTLSModes: portTLSModes(sm, "trafficPolicy", "portLevelSettings")})
 		}
-		dr.TLSMode, _, _ = unstructured.NestedString(u.Object, "spec", "trafficPolicy", "tls", "mode")
+		dr.TLSMode = tlsMode(u.Object, "spec", "trafficPolicy", "tls")
 		dr.PortTLSModes = portTLSModes(u.Object, "spec", "trafficPolicy", "portLevelSettings")
 		st.DestinationRules = append(st.DestinationRules, dr)
 	}); err != nil {
@@ -401,6 +401,20 @@ func nestedString(u *unstructured.Unstructured, fields ...string) string {
 	return v
 }
 
+// tlsMode returns the mode of a client TLS setting, or "" when there is no
+// such setting. DISABLE is the default of the mode field, so a setting
+// without one turns mTLS off.
+func tlsMode(obj map[string]any, fields ...string) string {
+	if v, found, _ := unstructured.NestedFieldNoCopy(obj, fields...); !found || v == nil {
+		return ""
+	}
+	mode, _, _ := unstructured.NestedString(obj, append(fields[:len(fields):len(fields)], "mode")...)
+	if mode == "" {
+		return "DISABLE"
+	}
+	return mode
+}
+
 // portTLSModes reads a portLevelSettings list into port number -> TLS mode,
 // keeping the first entry per port (istiod uses the first match) and
 // recording entries that set no TLS as "", since they still replace the
@@ -424,7 +438,7 @@ func portTLSModes(obj map[string]any, fields ...string) map[string]string {
 		if _, dup := out[key]; dup {
 			continue
 		}
-		out[key], _, _ = unstructured.NestedString(pm, "tls", "mode")
+		out[key] = tlsMode(pm, "tls")
 	}
 	return out
 }
