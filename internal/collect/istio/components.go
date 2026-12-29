@@ -10,13 +10,20 @@ import (
 	"github.com/nirvanagit/talam/pkg/mesh"
 )
 
-// meshComponent says which Istio software a pod runs and its version, with
-// Pods left at 0 (ADR-0013). ok is false for a pod that runs none, or that
+// maxImageTag is the longest tag an image reference can have. Kubernetes
+// doesn't check it, so a pod can name a longer one; it can't be pulled.
+const maxImageTag = 128
+
+// meshComponents says which Istio software a pod runs and its versions, with
+// Pods left at 0 (ADR-0013). It is empty for a pod that runs none, or that
 // has finished. Only the image's tag is kept: its registry and name, and
 // every other container's image, stay in the cluster.
-func meshComponent(u *unstructured.Unstructured) (c mesh.MeshComponent, ok bool) {
+func meshComponents(u *unstructured.Unstructured) (out []mesh.MeshComponent) {
 	if phase := podPhase(u); phase == "Succeeded" || phase == "Failed" {
-		return c, false
+		return nil
+	}
+	add := func(kind, tag string) {
+		out = append(out, mesh.MeshComponent{Component: kind, ImageTag: tag, Namespace: u.GetNamespace(), Workload: workloadName(u)})
 	}
 	app := u.GetLabels()["app"]
 	apps := 0 // containers that aren't the proxy
@@ -32,24 +39,23 @@ func meshComponent(u *unstructured.Unstructured) (c mesh.MeshComponent, ok bool)
 			base, tag := splitImage(image)
 			switch {
 			case name == "discovery" && (app == "istiod" || strings.HasPrefix(base, "pilot")):
-				c.Component, c.ImageTag = mesh.ComponentControlPlane, tag
+				add(mesh.ComponentControlPlane, tag)
+				apps++
 			case name == "istio-proxy" && (app == "ztunnel" || strings.HasPrefix(base, "ztunnel")):
-				c.Component, c.ImageTag = mesh.ComponentZtunnel, tag
+				add(mesh.ComponentZtunnel, tag)
 			case name == "istio-proxy":
-				c.Component, c.ImageTag = mesh.ComponentGateway, tag
+				add(mesh.ComponentGateway, tag)
 			case field == "containers":
 				apps++
 			}
 		}
 	}
-	if c.Component == "" {
-		return c, false
+	for i := range out {
+		if out[i].Component == mesh.ComponentGateway && apps > 0 {
+			out[i].Component = mesh.ComponentSidecar
+		}
 	}
-	if c.Component == mesh.ComponentGateway && apps > 0 {
-		c.Component = mesh.ComponentSidecar
-	}
-	c.Namespace, c.Workload = u.GetNamespace(), workloadName(u)
-	return c, true
+	return out
 }
 
 // splitImage returns an image reference's last path element and its tag, ""
@@ -58,6 +64,9 @@ func splitImage(image string) (base, tag string) {
 	image, _, _ = strings.Cut(image, "@")
 	image = image[strings.LastIndex(image, "/")+1:]
 	base, tag, _ = strings.Cut(image, ":")
+	if len(tag) > maxImageTag {
+		tag = "(invalid tag)" // one bad pod mustn't get the whole report refused
+	}
 	return base, tag
 }
 

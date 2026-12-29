@@ -75,7 +75,7 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 
 	components := map[mesh.MeshComponent]int{}
 	if err := c.each(ctx, gvrPods, func(u *unstructured.Unstructured) {
-		if comp, ok := meshComponent(u); ok {
+		for _, comp := range meshComponents(u) {
 			components[comp]++
 		}
 		snap.Core.Pods = append(snap.Core.Pods, mesh.Pod{

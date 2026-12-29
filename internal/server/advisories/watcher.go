@@ -54,6 +54,9 @@ type State struct {
 	Bulletins map[string]Bulletin `json:"bulletins,omitempty"` // by ID
 	// Parser is the parserVersion that read Bulletins.
 	Parser int `json:"parser,omitempty"`
+	// Unread are the bulletins the index lists whose current text couldn't be
+	// read. Until they are, no version can be called unlisted.
+	Unread []string `json:"unread,omitempty"`
 	// KEV is CISA's known exploited vulnerabilities: CVE to date added.
 	KEV     map[string]string      `json:"kev,omitempty"`
 	Sources map[string]SourceState `json:"sources,omitempty"`
@@ -101,13 +104,13 @@ func (w *Watcher) Run(ctx context.Context) {
 // shown as stale and never as "nothing found".
 func (w *Watcher) Check(ctx context.Context) bool {
 	old := w.Store.Advisories()
-	st := State{Bulletins: old.Bulletins, Parser: old.Parser, KEV: old.KEV, Sources: maps.Clone(old.Sources)}
+	st := State{Bulletins: old.Bulletins, Parser: old.Parser, Unread: old.Unread, KEV: old.KEV, Sources: maps.Clone(old.Sources)}
 	if st.Sources == nil {
 		st.Sources = map[string]SourceState{}
 	}
-	bulletins, istioErr := w.readIstio(ctx, old)
+	bulletins, unread, istioErr := w.readIstio(ctx, old)
 	if bulletins != nil {
-		st.Bulletins, st.Parser = bulletins, parserVersion
+		st.Bulletins, st.Parser, st.Unread = bulletins, parserVersion, unread
 	}
 	kev, kevErr := w.readKEV(ctx)
 	if kevErr == nil {
@@ -135,11 +138,11 @@ func (w *Watcher) Check(ctx context.Context) bool {
 
 // readIstio returns the current bulletins, reusing those whose file hasn't
 // changed. If only some can't be read it returns the rest, with the previous
-// copy of the failed ones, and an error.
-func (w *Watcher) readIstio(ctx context.Context, old State) (map[string]Bulletin, error) {
+// copy of the failed ones, the failed ones' IDs, and an error.
+func (w *Watcher) readIstio(ctx context.Context, old State) (_ map[string]Bulletin, unread []string, _ error) {
 	raw, err := w.get(ctx, w.IstioIndex, maxIndexBytes)
 	if err != nil {
-		return nil, fmt.Errorf("listing bulletins: %w", err)
+		return nil, nil, fmt.Errorf("listing bulletins: %w", err)
 	}
 	var index struct {
 		Truncated bool `json:"truncated"`
@@ -150,10 +153,10 @@ func (w *Watcher) readIstio(ctx context.Context, old State) (map[string]Bulletin
 		} `json:"tree"`
 	}
 	if err := json.Unmarshal(raw, &index); err != nil {
-		return nil, fmt.Errorf("listing bulletins: %w", err)
+		return nil, nil, fmt.Errorf("listing bulletins: %w", err)
 	}
 	if index.Truncated {
-		return nil, errors.New("listing bulletins: the list is incomplete")
+		return nil, nil, errors.New("listing bulletins: the list is incomplete")
 	}
 	out := map[string]Bulletin{}
 	var failed []error
@@ -162,24 +165,26 @@ func (w *Watcher) readIstio(ctx context.Context, old State) (map[string]Bulletin
 			continue
 		}
 		if len(out) == maxBulletins {
-			return nil, fmt.Errorf("listing bulletins: more than %d", maxBulletins)
+			return nil, nil, fmt.Errorf("listing bulletins: more than %d", maxBulletins)
 		}
 		b, err := w.readBulletin(ctx, f.Path, f.SHA, old)
 		if err != nil {
 			failed = append(failed, fmt.Errorf("%s: %w", f.Path, err))
+			unread = append(unread, bulletinID(f.Path))
 			if b.ID == "" {
-				continue // never read before; the error says it's missing
+				continue // never read before
 			}
+			b.Blob = "" // read it again next time, whichever parser read it
 		}
 		out[b.ID] = b
 	}
 	if len(out) == 0 {
-		return nil, errors.Join(append([]error{errors.New("no bulletin could be read")}, failed...)...)
+		return nil, nil, errors.Join(append([]error{errors.New("no bulletin could be read")}, failed...)...)
 	}
 	if len(failed) > 0 {
-		return out, fmt.Errorf("%d bulletin(s) couldn't be read: %w", len(failed), errors.Join(failed...))
+		return out, unread, fmt.Errorf("%d bulletin(s) couldn't be read: %w", len(failed), errors.Join(failed...))
 	}
-	return out, nil
+	return out, nil, nil
 }
 
 // readBulletin returns one bulletin: from old if its file is unchanged, else

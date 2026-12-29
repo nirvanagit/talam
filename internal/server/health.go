@@ -78,7 +78,7 @@ func (h *Health) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 		}
 		gauge("talam_clusters_stale", "Known clusters with no Telltale stream.", int64(stale))
 		gauge("talam_clusters_with_nack", "Clusters that ever had a report or policy set refused.", int64(nacked))
-		sec := securityStatus(store.Advisories(), true, store.ClusterStatuses(connected, nil), store.inventories())
+		sec := securityStatus(store.Advisories(), true, time.Now(), store.ClusterStatuses(connected, nil), store.inventories())
 		affected, exploited, unknown, failing := 0, 0, 0, 0
 		for _, c := range sec.Clusters {
 			for _, v := range c.Versions {

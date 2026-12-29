@@ -2,6 +2,7 @@ package istio
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/nirvanagit/talam/pkg/mesh"
@@ -31,6 +32,7 @@ func TestMeshComponent(t *testing.T) {
 		"tag and digest":      {main: containers("istio-proxy", "reg:5000/proxyv2:1.30.3@sha256:abc"), kind: mesh.ComponentGateway, tag: "1.30.3"},
 		"digest only":         {main: containers("istio-proxy", "reg:5000/proxyv2@sha256:abc"), kind: mesh.ComponentGateway},
 		"port but no tag":     {main: containers("istio-proxy", "reg:5000/proxyv2"), kind: mesh.ComponentGateway},
+		"impossible tag":      {main: containers("istio-proxy", "proxyv2:"+strings.Repeat("x", 129)), kind: mesh.ComponentGateway, tag: "(invalid tag)"},
 		"unrelated discovery": {main: containers("discovery", "mine:1"), noComponent: true},
 		"plain pod":           {main: containers("web", "web:9"), noComponent: true},
 		"finished":            {phase: "Succeeded", main: containers("job", "x", "istio-proxy", "proxyv2:1.30.3"), noComponent: true},
@@ -39,14 +41,27 @@ func TestMeshComponent(t *testing.T) {
 			"spec": map[string]any{"initContainers": tc.init, "containers": tc.main}, "status": map[string]any{"phase": tc.phase},
 		})
 		pod.SetLabels(map[string]string{"app": tc.app})
-		c, ok := meshComponent(pod)
-		if ok == tc.noComponent {
-			t.Errorf("%s: ok = %t", name, ok)
+		got := meshComponents(pod)
+		if tc.noComponent {
+			if len(got) != 0 {
+				t.Errorf("%s: got %+v", name, got)
+			}
 			continue
 		}
-		if ok && (c.Component != tc.kind || c.ImageTag != tc.tag) {
-			t.Errorf("%s: got %+v", name, c)
+		if len(got) != 1 || got[0].Component != tc.kind || got[0].ImageTag != tc.tag {
+			t.Errorf("%s: got %+v", name, got)
 		}
+	}
+}
+
+func TestControlPlaneWithASidecarIsBoth(t *testing.T) {
+	pod := obj("v1", "Pod", "istio-system", "istiod", map[string]any{"spec": map[string]any{
+		"containers": containers("discovery", "istio/pilot:1.30.1", "istio-proxy", "istio/proxyv2:1.30.4"),
+	}})
+	got := meshComponents(pod)
+	if len(got) != 2 || got[0].Component != mesh.ComponentControlPlane || got[0].ImageTag != "1.30.1" ||
+		got[1].Component != mesh.ComponentSidecar || got[1].ImageTag != "1.30.4" {
+		t.Errorf("got %+v", got)
 	}
 }
 

@@ -13,22 +13,25 @@ import (
 
 // InventoryEntry is which mesh versions one cluster runs (ADR-0013).
 type InventoryEntry struct {
-	ReceivedAt time.Time            `json:"receivedAt"`
+	// ScannedAt is when the agent looked. It resends an unchanged report
+	// every few minutes with the time of its newest scan.
+	ScannedAt  time.Time            `json:"scannedAt"`
 	Version    string               `json:"version"`
 	Components []mesh.MeshComponent `json:"components"`
 }
 
 // SetInventory replaces a cluster's inventory and reports whether it changed.
-func (s *Store) SetInventory(cluster, version string, components []mesh.MeshComponent) bool {
+func (s *Store) SetInventory(cluster, version string, scannedAt time.Time, components []mesh.MeshComponent) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := time.Now().UTC()
-	s.clusterLocked(cluster).LastSeen = now
-	if e := s.Inventories[cluster]; e != nil && e.Version == version {
-		s.Inventories[cluster] = &InventoryEntry{ReceivedAt: now, Version: version, Components: e.Components}
+	s.clusterLocked(cluster).LastSeen = time.Now().UTC()
+	e := s.Inventories[cluster]
+	s.Inventories[cluster] = &InventoryEntry{ScannedAt: scannedAt, Version: version, Components: components}
+	// A report cut to the size limit has the version of the full one, so the
+	// version alone doesn't say that nothing changed.
+	if e != nil && e.Version == version && slices.Equal(e.Components, components) {
 		return false
 	}
-	s.Inventories[cluster] = &InventoryEntry{ReceivedAt: now, Version: version, Components: components}
 	s.persistLocked()
 	return true
 }
@@ -70,6 +73,10 @@ func (s *Store) SetAdvisories(st advisories.State) {
 	s.persistLocked()
 }
 
+// inventoryMaxAge is how old the newest scan may be before it is shown as out
+// of date. Agents scan every 30 seconds and resend within 5 minutes.
+const inventoryMaxAge = 15 * time.Minute
+
 // recentBulletins is how many of the newest bulletins are listed even if no
 // cluster is affected, so a reader can see that the watch is up to date.
 const recentBulletins = 10
@@ -77,7 +84,7 @@ const recentBulletins = 10
 // securityStatus works out how the published vulnerabilities apply to the
 // given clusters. It is computed on every read, so a new bulletin applies at
 // once to versions reported long ago.
-func securityStatus(st advisories.State, watching bool, clusters []api.ClusterStatus, inventories map[string]InventoryEntry) api.SecurityStatus {
+func securityStatus(st advisories.State, watching bool, now time.Time, clusters []api.ClusterStatus, inventories map[string]InventoryEntry) api.SecurityStatus {
 	out := api.SecurityStatus{Watching: watching, Sources: []api.SecuritySource{}, Clusters: []api.ClusterSecurity{}, Bulletins: []api.SecurityBulletin{}}
 	for _, id := range []string{advisories.SourceIstio, advisories.SourceKEV} {
 		s := st.Sources[id]
@@ -95,11 +102,11 @@ func securityStatus(st advisories.State, watching bool, clusters []api.ClusterSt
 	affected := map[string][]string{}              // bulletin ID to clusters
 	for _, c := range clusters {
 		cs := api.ClusterSecurity{Cluster: c.Cluster, Connected: c.Connected, Versions: []api.MeshVersion{}}
-		if !c.LastSeen.IsZero() {
-			cs.LastSeen = &c.LastSeen
-		}
 		inv, ok := inventories[c.Cluster]
 		cs.Reported = ok
+		if ok && (!c.Connected || now.Sub(inv.ScannedAt) > inventoryMaxAge) {
+			cs.OutOfDateSince = &inv.ScannedAt
+		}
 		at := map[[2]string]int{} // component and tag to index in cs.Versions
 		for _, comp := range inv.Components {
 			key := [2]string{comp.Component, comp.ImageTag}
@@ -158,5 +165,5 @@ func securityStatus(st advisories.State, watching bool, clusters []api.ClusterSt
 func (s *Server) handleSecurity(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	clusters := slices.DeleteFunc(s.clusterStatuses(), func(c api.ClusterStatus) bool { return !p.InCluster(c.Cluster) })
-	writeJSON(w, http.StatusOK, securityStatus(s.Store.Advisories(), s.WatchingAdvisories, clusters, s.Store.inventories()))
+	writeJSON(w, http.StatusOK, securityStatus(s.Store.Advisories(), s.WatchingAdvisories, time.Now(), clusters, s.Store.inventories()))
 }

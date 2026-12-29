@@ -44,8 +44,12 @@ const (
 	// minor version. Bulletins stop listing versions Istio no longer
 	// supports, so this says nothing about whether it is affected.
 	MatchNotCovered Match = "NotCovered"
-	// MatchUnclear: it describes the affected releases in words.
+	// MatchUnclear: it describes some affected releases in words, such as
+	// "All releases 1.6 and later".
 	MatchUnclear Match = "Unclear"
+	// MatchUnreadable: it lists versions in a form talam doesn't know, so
+	// any version might be among them.
+	MatchUnreadable Match = "Unreadable"
 )
 
 // Match decides how b applies to v.
@@ -57,13 +61,18 @@ func (b Bulletin) Match(v Version) Match {
 		}
 		covered = covered || r.OpenStart || v.compare(r.From.line()) >= 0
 	}
+	for _, s := range b.Unclear {
+		if hasVersionRE.MatchString(s) && !andLaterRE.MatchString(s) {
+			return MatchUnreadable
+		}
+	}
 	switch {
+	case !covered && len(b.Ranges) > 0:
+		return MatchNotCovered
 	case len(b.Unclear) > 0:
 		return MatchUnclear
-	case covered:
-		return MatchNotListed
 	}
-	return MatchNotCovered
+	return MatchNotListed
 }
 
 // FirstUnlisted returns the lowest release from v on that no bulletin lists
@@ -81,9 +90,6 @@ func FirstUnlisted(bulletins []Bulletin, v Version) Version {
 					}
 				}
 			case MatchNotCovered:
-				if len(b.Ranges) == 0 {
-					continue
-				}
 				low := b.Ranges[0].From
 				for _, r := range b.Ranges {
 					if r.From.compare(low) < 0 {
@@ -104,7 +110,7 @@ const (
 
 var (
 	bulletinPathRE = regexp.MustCompile(`^istio-security-\d{4}-\d{3}/index\.md$`)
-	cveRE          = regexp.MustCompile(`^CVE-\d{4}-\d{4,}$`)
+	cveRE          = regexp.MustCompile(`^CVE-\d{4}-\d{4,19}$`)
 	dateRE         = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}`)
 )
 

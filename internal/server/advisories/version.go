@@ -36,6 +36,9 @@ var (
 	versionRE    = regexp.MustCompile(`^(\d{1,4})\.(\d{1,4})(?:\.(\d{1,4}))?$`)
 	toRE         = regexp.MustCompile(`(?i)^(\S+) to (\S+)$`)
 	priorRE      = regexp.MustCompile(`(?i)^all releases prior to (\S+)$`)
+	// What Istio has used to describe affected releases without a range.
+	andLaterRE   = regexp.MustCompile(`(?i)^all releases \S+ and later$`)
+	hasVersionRE = regexp.MustCompile(`\d+\.\d+`)
 	allPatchRE   = regexp.MustCompile(`(?i)^all (\S+) patch releases$`)
 )
 

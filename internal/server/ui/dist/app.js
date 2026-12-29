@@ -286,8 +286,7 @@ function renderSecurity(sec) {
     h('div', { class: 'top' },
       h('strong', null, c.cluster),
       !c.connected && badge('stale', 'agent not connected'),
-      h('span', { class: 'spacer' }),
-      !c.connected && c.lastSeen && h('span', { class: 'muted' }, 'as of ' + fmtTime(c.lastSeen))),
+      c.outOfDateSince && badge('stale', 'versions as of ' + fmtTime(c.outOfDateSince))),
     !c.reported
       ? h('div', { class: 'muted' }, "Not reported: this cluster's agent hasn't said which mesh versions run. It may be older than this feature.")
       : !c.versions.length

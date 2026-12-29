@@ -1,6 +1,7 @@
 package advisories
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -11,7 +12,8 @@ type Verdict string
 const (
 	// VerdictAffected: at least one bulletin lists the version.
 	VerdictAffected Verdict = "Affected"
-	// VerdictNotListed: every bulletin covers the version, and none lists it.
+	// VerdictNotListed: no bulletin lists the version, and every one that
+	// gives versions was read and covers it. Reason names those in words.
 	VerdictNotListed Verdict = "NotListed"
 	// VerdictUnknown: it couldn't be checked. Never shown as good news.
 	VerdictUnknown Verdict = "Unknown"
@@ -46,7 +48,7 @@ func (st State) Assess(tag string) Assessment {
 		return a
 	}
 	all := st.Newest()
-	uncovered := 0
+	uncovered, unreadable, inWords := 0, len(st.Unread), 0
 	for _, b := range all {
 		switch b.Match(v) {
 		case MatchAffected:
@@ -61,18 +63,28 @@ func (st State) Assess(tag string) Assessment {
 			}
 		case MatchNotCovered:
 			uncovered++
+		case MatchUnreadable:
+			unreadable++
+		case MatchUnclear:
+			inWords++
 		}
 	}
-	if uncovered > 0 {
+	switch {
+	case unreadable > 0:
+		a.Reason = fmt.Sprintf("%d bulletin(s) couldn't be read, so they may list this version too", unreadable)
+	case uncovered > 0:
 		a.Reason = "some bulletins list only newer minor versions, so they don't say whether this one is affected"
+	case inWords > 0 && len(a.Bulletins) == 0:
+		a.Reason = fmt.Sprintf("%d bulletin(s) describe affected releases in words; check those yourself", inWords)
 	}
 	switch {
 	case len(a.Bulletins) > 0:
 		a.Verdict = VerdictAffected
-	case uncovered > 0:
+	case uncovered+unreadable > 0:
 		a.Verdict = VerdictUnknown
 	}
-	if a.Verdict != VerdictNotListed {
+	// With a bulletin unread, no release can be named as unlisted.
+	if a.Verdict != VerdictNotListed && unreadable == 0 {
 		if up := FirstUnlisted(all, v); up != v {
 			a.UpgradeTo = up.String()
 		}

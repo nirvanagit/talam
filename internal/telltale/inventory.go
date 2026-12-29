@@ -37,6 +37,9 @@ func InventoryFromProto(r *pb.InventoryReport) ([]mesh.MeshComponent, error) {
 	if r.GetVersion() == "" || r.GetNonce() == "" {
 		return nil, errors.New("version and nonce are required")
 	}
+	if err := r.GetScannedAt().CheckValid(); err != nil {
+		return nil, fmt.Errorf("scanned_at: %w", err)
+	}
 	out := make([]mesh.MeshComponent, 0, len(r.GetComponents()))
 	for i, c := range r.GetComponents() {
 		if c.GetComponent() == "" || c.GetPods() == 0 {

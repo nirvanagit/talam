@@ -636,7 +636,7 @@ func (s *session) applyInventory(m *pb.InventoryReport) error {
 	}
 	var changed bool
 	if err := s.apply(func() {
-		changed = s.t.Store.SetInventory(s.rs.cluster, m.GetVersion(), components)
+		changed = s.t.Store.SetInventory(s.rs.cluster, m.GetVersion(), m.GetScannedAt().AsTime(), components)
 	}); err != nil {
 		return err
 	}

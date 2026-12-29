@@ -86,13 +86,13 @@ func TestSecurityEndpointIsScopedToTheCallersClusters(t *testing.T) {
 	for _, c := range []string{"mine", "theirs", "old-agent"} {
 		store.ClusterConnected(c, "v", "istio", nil)
 	}
-	store.SetInventory("mine", "v1", []mesh.MeshComponent{
+	store.SetInventory("mine", "v1", time.Now(), []mesh.MeshComponent{
 		{Component: mesh.ComponentControlPlane, ImageTag: "1.30.4", Namespace: "istio-system", Workload: "istiod", Pods: 1},
 		{Component: mesh.ComponentSidecar, ImageTag: "1.30.3", Namespace: "shop", Workload: "api", Pods: 3},
 		{Component: mesh.ComponentSidecar, ImageTag: "1.30.3", Namespace: "shop", Workload: "web", Pods: 2},
 		{Component: mesh.ComponentSidecar, ImageTag: "custom", Namespace: "shop", Workload: "x", Pods: 1},
 	})
-	store.SetInventory("theirs", "v1", []mesh.MeshComponent{{Component: mesh.ComponentSidecar, ImageTag: "1.30.2", Namespace: "secret-ns", Workload: "w", Pods: 1}})
+	store.SetInventory("theirs", "v1", time.Now(), []mesh.MeshComponent{{Component: mesh.ComponentSidecar, ImageTag: "1.30.2", Namespace: "secret-ns", Workload: "w", Pods: 1}})
 
 	tok, hash, _ := apiauth.NewToken()
 	dir := t.TempDir()
@@ -152,5 +152,35 @@ func TestSecurityEndpointIsScopedToTheCallersClusters(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "secret-ns") {
 		t.Error("metrics name a namespace")
+	}
+}
+
+func TestOldInventoryIsMarkedOutOfDate(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		connected bool
+		age       time.Duration
+		want      bool
+	}{{true, time.Minute, false}, {true, time.Hour, true}, {false, time.Minute, true}} {
+		got := securityStatus(testAdvisories(), true, now, []api.ClusterStatus{{Cluster: "c", Connected: tc.connected}},
+			map[string]InventoryEntry{"c": {ScannedAt: now.Add(-tc.age)}})
+		if out := got.Clusters[0].OutOfDateSince != nil; out != tc.want {
+			t.Errorf("%+v: out of date = %t", tc, out)
+		}
+	}
+}
+
+func TestSetInventoryReplacesACutReport(t *testing.T) {
+	store, err := NewStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	full := []mesh.MeshComponent{{Component: mesh.ComponentSidecar, ImageTag: "1.30.3", Workload: "web", Pods: 1}}
+	store.SetInventory("c", "v1", time.Now(), []mesh.MeshComponent{{Component: mesh.ComponentSidecar, ImageTag: "1.30.3", Pods: 1}})
+	if !store.SetInventory("c", "v1", time.Now(), full) || store.inventories()["c"].Components[0].Workload != "web" {
+		t.Error("the full report with the same version was ignored")
+	}
+	if store.SetInventory("c", "v1", time.Now(), full) {
+		t.Error("an unchanged report counts as a change")
 	}
 }

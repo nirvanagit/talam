@@ -145,6 +145,29 @@ func TestAssess(t *testing.T) {
 	}
 }
 
+// A format nobody has seen yet must never read as "not listed".
+func TestAssessDoesNotReassureAboutWhatItCannotRead(t *testing.T) {
+	clear := mustParse(t, 1, `"1.30.0 to 1.30.3"`, "5", "")
+	for _, s := range []string{"1.29.0 to 1.30.5", "1.30.0 - 1.30.5", "1.30.0 through 1.30.5", "1.30.5 and earlier"} {
+		if a := state(clear, mustParse(t, 2, `"`+s+`"`, "5", "")).Assess("1.30.4"); a.Verdict != VerdictUnknown || a.Reason == "" {
+			t.Errorf("%q: %+v", s, a)
+		}
+	}
+	for _, s := range []string{"All releases 1.6 and later", "All releases since the introduction of X"} {
+		if a := state(clear, mustParse(t, 2, `"`+s+`"`, "5", "")).Assess("1.30.4"); a.Verdict != VerdictNotListed || a.Reason == "" {
+			t.Errorf("%q: %+v", s, a)
+		}
+	}
+	st := state(clear)
+	st.Unread = []string{"ISTIO-SECURITY-2026-002"}
+	if a := st.Assess("1.30.4"); a.Verdict != VerdictUnknown {
+		t.Errorf("with a bulletin unread: %+v", a)
+	}
+	if a := st.Assess("1.30.3"); a.Verdict != VerdictAffected || a.UpgradeTo != "" {
+		t.Errorf("with a bulletin unread: %+v", a)
+	}
+}
+
 type memStore struct {
 	mu sync.Mutex
 	st State
@@ -232,9 +255,12 @@ func TestWatcher(t *testing.T) {
 	if s := st.Sources[SourceIstio]; s.Error == "" || !s.ReadAt.Equal(readAt) {
 		t.Errorf("a stale file wasn't reported: %+v", s)
 	}
+	if len(st.Unread) != 1 || st.Unread[0] != "ISTIO-SECURITY-2026-001" {
+		t.Errorf("unread = %v", st.Unread)
+	}
 	// Once it catches up, the new one is read.
 	src.served = nil
-	if st = check(true); st.Bulletins["ISTIO-SECURITY-2026-001"].Releases[0] != "1.30.0 to 1.30.5" {
+	if st = check(true); len(st.Unread) != 0 || st.Bulletins["ISTIO-SECURITY-2026-001"].Releases[0] != "1.30.0 to 1.30.5" {
 		t.Error("the changed bulletin wasn't read")
 	}
 

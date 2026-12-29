@@ -262,9 +262,12 @@ type SecuritySource struct {
 
 // ClusterSecurity is the mesh versions one cluster runs.
 type ClusterSecurity struct {
-	Cluster   string     `json:"cluster"`
-	Connected bool       `json:"connected"`
-	LastSeen  *time.Time `json:"lastSeen,omitempty"`
+	Cluster   string `json:"cluster"`
+	Connected bool   `json:"connected"`
+	// OutOfDateSince is set when Versions may no longer be what runs: the
+	// agent isn't connected, or its scans or reports are failing. It is the
+	// time of the last scan the server has.
+	OutOfDateSince *time.Time `json:"outOfDateSince,omitempty"`
 	// Reported is false when the agent hasn't said which versions run: it
 	// is older than this feature, or hasn't scanned yet.
 	Reported bool          `json:"reported"`
