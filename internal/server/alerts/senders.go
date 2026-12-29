@@ -305,7 +305,9 @@ func (s slack) text(m Message) string {
 			b.WriteString("\n")
 		}
 	}
-	list(m.Items)
+	fresh, resolved := m.split()
+	list(fresh)
+	list(resolved)
 	if len(m.StillOpen) > 0 {
 		b.WriteString("*Still open*\n")
 		list(m.StillOpen)
@@ -315,19 +317,12 @@ func (s slack) text(m Message) string {
 
 // headline counts what m says.
 func headline(m Message) string {
-	fresh, resolved := 0, 0
-	for _, it := range m.Items {
-		if it.ResolvedAt.IsZero() {
-			fresh++
-		} else {
-			resolved++
-		}
-	}
+	fresh, resolved := m.split()
 	var parts []string
 	for _, p := range []struct {
 		n    int
 		what string
-	}{{fresh, "new"}, {resolved, "resolved"}, {len(m.StillOpen), "still open"}} {
+	}{{len(fresh), "new"}, {len(resolved), "resolved"}, {len(m.StillOpen), "still open"}} {
 		if p.n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s", p.n, p.what))
 		}

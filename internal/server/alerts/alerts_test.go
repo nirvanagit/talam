@@ -376,3 +376,63 @@ func TestDroppedTrafficEventsAreForgotten(t *testing.T) {
 		t.Errorf("%d remembered", len(w.d.Deliveries))
 	}
 }
+
+func TestAnAlertThatNeverGetsThroughDoesNotBlockTheOthers(t *testing.T) {
+	for _, config := range []string{slackConfig, "type: pagerduty\nroutingKey: 0123456789abcdef0123456789abcdef\n"} {
+		for _, refused := range []bool{true, false} {
+			w := newWorld(t, config, incident("bad"), incident("b"), incident("c"))
+			for range 60 {
+				for _, m := range w.due(time.Minute) {
+					w.d.Begin(m, w.now)
+					if !strings.Contains(strings.Join(describe(m), " "), "bad") {
+						w.d.Sent(m, w.now)
+						continue
+					}
+					w.d.Failed(m, failure{why: "no", refused: refused}, w.now)
+					if !refused {
+						break
+					}
+				}
+			}
+			if n := w.d.Waiting(w.now, func(string) bool { return true }); n != 1 {
+				t.Errorf("%s refused=%v: %d still wait, want only the bad one", w.c.Type, refused, n)
+			}
+		}
+	}
+}
+
+func TestDailySummaryHasEveryTrafficEvent(t *testing.T) {
+	daily := slackConfig + "traffic: true\nwhen: daily 08:00\n"
+	w := newWorld(t, daily)
+	w.round(22*time.Hour + time.Second) // just after 08:00
+	w.open = []Alert{{Key: "traffic/1", Kind: KindTraffic, Severity: Warning, Cluster: "prod"}}
+	w.round(time.Second)
+	w.open = nil // a day old
+	w.want(w.round(24*time.Hour), "+traffic/1")
+	w.round(time.Second)
+	if len(w.d.Deliveries) != 0 {
+		t.Error("remembered after it was told")
+	}
+	w.open = nil
+	for i := range maxEvents + 50 {
+		w.open = append(w.open, Alert{Key: "traffic/x" + strings.Repeat("i", i), Kind: KindTraffic, Cluster: "prod"})
+	}
+	w.round(time.Second)
+	if len(w.d.Deliveries) != maxEvents {
+		t.Errorf("%d events kept", len(w.d.Deliveries))
+	}
+}
+
+func TestAnEarlierSummaryTimeStartsTheNextDay(t *testing.T) {
+	w := newWorld(t, slackConfig+"when: daily 18:00\n", incident("a"))
+	w.want(w.round(0), "")
+	w.want(w.round(8*time.Hour), "+incident/a")
+	w.now = w.now.Add(18 * time.Hour) // noon
+	w.c = mustParse(t, slackConfig+"when: daily 08:00\n")
+	if m := w.due(0); len(m) != 0 {
+		t.Errorf("a summary at %s", w.now)
+	}
+	if m := w.due(20 * time.Hour); len(m) != 1 {
+		t.Errorf("no summary at %s", w.now)
+	}
+}

@@ -135,7 +135,7 @@ talam sends a `POST` with JSON:
 
 ## When a destination is down
 
-talam tries again after 1, 2 and 5 minutes, then every 15 minutes, or later if the destination says so. A problem that ended in the meantime is sent once, as resolved, unless the destination is PagerDuty and was never called. After a restart, or when you change the settings, everything waiting is tried at once. What a destination hasn't accepted 7 days after the problem ended is dropped, and unusual traffic after a day.
+talam tries again after 1, 2 and 5 minutes, then every 15 minutes, or later if the destination says so. A problem that ended in the meantime is sent once, as resolved, unless the destination is PagerDuty and was never called. After a restart, or when you change the settings, everything waiting is tried at once. What a destination hasn't accepted 7 days after the problem ended is dropped, and unusual traffic after a day (two for a daily summary). An alert that fails twice is sent on its own from then on, so one that a destination can't take doesn't hold up the others.
 
 Two metrics on port 8081 help you notice: `talam_alert_destinations_failing` and `talam_alerts_waiting`. talam can't alert you when talam-server itself is down, so watch it from outside.
 

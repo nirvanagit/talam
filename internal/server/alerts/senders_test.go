@@ -233,6 +233,8 @@ func mailServer(t *testing.T, cert *tls.Config, starttls bool) (addr string, got
 				say("354 go")
 			case strings.HasPrefix(cmd, "RCPT TO:<NOBODY"):
 				say("550 no such user")
+			case strings.HasPrefix(cmd, "RCPT TO:<FULL"):
+				say("452 mailbox full")
 			case cmd == "QUIT":
 				say("221 bye")
 				return
@@ -287,10 +289,27 @@ func TestEmail(t *testing.T) {
 
 func TestOneWrongRecipientDoesNotStopTheOthers(t *testing.T) {
 	r := newReceiver(t)
-	addr, got := mailServer(t, r.TLS, true)
-	err := send(t, "type: email\nserver: "+addr+"\nfrom: a@b.c\nto: [nobody@example.com, ops@example.com]\n"+caOf(r.Server), testItem())
-	if f, _ := err.(failure); !f.delivered || !strings.Contains(f.why, "entry 1 of to") || !strings.Contains(got(), "DATA") {
-		t.Errorf("%+v", err)
+	for _, bad := range []string{"nobody", "full"} {
+		addr, got := mailServer(t, r.TLS, true)
+		err := send(t, "type: email\nserver: "+addr+"\nfrom: a@b.c\nto: ["+bad+"@example.com, ops@example.com]\n"+caOf(r.Server), testItem())
+		if f, _ := err.(failure); !f.delivered || !strings.Contains(f.why, "entry 1 of to") || !strings.Contains(got(), "DATA") {
+			t.Errorf("%s: %+v", bad, err)
+		}
+	}
+}
+
+func TestSlackSummaryNamesWhatIsNew(t *testing.T) {
+	var m Message
+	for range 30 {
+		it := testItem()
+		it.ResolvedAt = t0
+		m.Items = append(m.Items, it)
+	}
+	it := testItem()
+	it.Title = "the new one"
+	m.Items, m.Daily = append(m.Items, it), true
+	if text := (slack{}).text(m); !strings.Contains(text, "the new one") {
+		t.Error(text)
 	}
 }
 

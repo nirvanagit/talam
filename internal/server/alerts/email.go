@@ -73,15 +73,17 @@ func (e email) send(ctx context.Context, m Message) error {
 	var rejected error // one wrong address must not cost the others the alert
 	accepted := 0
 	for i, to := range e.c.to {
-		err := step(fmt.Sprintf("sending to entry %d of to", i+1), cl.Rcpt(to.Address))
-		switch f, _ := err.(failure); {
-		case err == nil:
+		err := cl.Rcpt(to.Address)
+		if err == nil {
 			accepted++
-		case !f.refused:
-			return err
-		default:
-			rejected = f
+			continue
 		}
+		var reply *textproto.Error
+		about := errors.As(err, &reply) && reply.Code != 421 // 421: it is hanging up
+		if err = step(fmt.Sprintf("sending to entry %d of to", i+1), err); !about {
+			return err
+		}
+		rejected = err
 	}
 	if accepted == 0 {
 		return rejected
@@ -171,14 +173,7 @@ func (e email) body(m Message) string {
 			b.WriteString("\n")
 		}
 	}
-	var fresh, resolved []Item
-	for _, it := range m.Items {
-		if it.ResolvedAt.IsZero() {
-			fresh = append(fresh, it)
-		} else {
-			resolved = append(resolved, it)
-		}
-	}
+	fresh, resolved := m.split()
 	list("New", fresh)
 	list("Resolved", resolved)
 	list("Still open", m.StillOpen)

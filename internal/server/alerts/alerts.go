@@ -131,9 +131,9 @@ type Destination struct {
 	// nothing is sent before Next.
 	Attempts int       `json:"attempts,omitempty"`
 	Next     time.Time `json:"next,omitzero"`
-	// Daily is whether it gets summaries, and Summary when the last one was
-	// dealt with.
-	Daily   bool      `json:"daily,omitempty"`
+	// When is the setting last used, and Summary when the last daily summary
+	// was dealt with.
+	When    string    `json:"when,omitempty"`
 	Summary time.Time `json:"summary,omitzero"`
 }
 
@@ -149,6 +149,8 @@ const (
 	// TrafficMaxAge: older traffic events are not alerted on, so a new
 	// destination doesn't get the whole history.
 	TrafficMaxAge = 24 * time.Hour
+	// maxEvents is how many traffic events one destination's state holds.
+	maxEvents = 1000
 )
 
 // retryDelays are the waits after each failed try; the last one repeats.
@@ -163,12 +165,25 @@ func delay(attempts int) time.Duration {
 func (d *Destination) Update(c Config, snap Snapshot, now time.Time) bool {
 	changed := false
 	open := make(map[string]bool, len(snap.Open))
+	events := 0
+	for _, dl := range d.Deliveries {
+		if dl.Alert.Kind == KindTraffic {
+			events++
+		}
+	}
 	for _, a := range snap.Open {
 		open[a.Key] = true
 		dl := d.Deliveries[a.Key]
 		if dl == nil {
 			if !c.wants(a) {
 				continue
+			}
+			if a.Kind == KindTraffic {
+				// Workloads can cause any number of events.
+				if events >= maxEvents {
+					continue
+				}
+				events++
 			}
 			id := make([]byte, 12)
 			_, _ = rand.Read(id)
@@ -194,8 +209,8 @@ func (d *Destination) Update(c Config, snap Snapshot, now time.Time) bool {
 			changed = true
 		case dl.Alert.Kind == KindTraffic:
 			// An event that left Open never returns: it is a day old, or was
-			// dropped to stay in bounds, and so is this.
-			if !open[key] {
+			// dropped to stay in bounds. A summary may still have to tell it.
+			if !open[key] && !(c.daily && !dl.Told && now.Sub(dl.OpenedAt) < 2*TrafficMaxAge) {
 				delete(d.Deliveries, key)
 				changed = true
 			}
@@ -210,8 +225,8 @@ func (d *Destination) Update(c Config, snap Snapshot, now time.Time) bool {
 			changed = true
 		}
 	}
-	if d.Daily != c.daily {
-		d.Daily, d.Summary = c.daily, now // the first one is at the next time
+	if d.When != c.When {
+		d.When, d.Summary = c.When, now // the first one is at the next time
 		changed = true
 	}
 	if d.summaryDue(c, now) && !d.anything(now) {
@@ -227,6 +242,7 @@ type Item struct {
 	ID         string
 	OpenedAt   time.Time
 	ResolvedAt time.Time // zero while it is open
+	attempts   int
 }
 
 // Message is one request to a destination.
@@ -238,7 +254,7 @@ type Message struct {
 }
 
 func (dl *Delivery) item() Item {
-	return Item{Alert: dl.Alert, ID: dl.ID, OpenedAt: dl.OpenedAt, ResolvedAt: dl.GoneAt}
+	return Item{Alert: dl.Alert, ID: dl.ID, OpenedAt: dl.OpenedAt, ResolvedAt: dl.GoneAt, attempts: dl.Attempts}
 }
 
 // due reports whether there is something to say about it.
@@ -260,8 +276,10 @@ func (d *Destination) Waiting(now time.Time, in func(cluster string) bool) int {
 	return n
 }
 
-// Due returns the messages to send now, oldest problem first. Each holds at
-// most size alerts, except a daily summary, which is always one message.
+// Due returns the messages to send now. Each holds at most size alerts, except
+// a daily summary, which is always one message. What failed most comes last,
+// and alone once it failed twice, so an alert that the destination can't take
+// doesn't hold up the others.
 func (d *Destination) Due(c Config, size int, now time.Time) []Message {
 	if now.Before(d.Next) || (c.daily && !d.summaryDue(c, now)) {
 		return nil
@@ -278,6 +296,9 @@ func (d *Destination) Due(c Config, size int, now time.Time) []Message {
 		}
 	}
 	order := func(a, b Item) int {
+		if a.attempts != b.attempts {
+			return a.attempts - b.attempts
+		}
 		if n := a.OpenedAt.Compare(b.OpenedAt); n != 0 {
 			return n
 		}
@@ -289,10 +310,29 @@ func (d *Destination) Due(c Config, size int, now time.Time) []Message {
 		return []Message{{Items: items, StillOpen: known, Daily: true}}
 	}
 	var out []Message
-	for chunk := range slices.Chunk(items, size) {
+	alone := slices.IndexFunc(items, func(it Item) bool { return it.attempts > 1 })
+	if alone < 0 {
+		alone = len(items)
+	}
+	for chunk := range slices.Chunk(items[:alone], size) {
 		out = append(out, Message{Items: chunk})
 	}
+	for _, it := range items[alone:] {
+		out = append(out, Message{Items: []Item{it}})
+	}
 	return out
+}
+
+// split returns what is new and what was resolved.
+func (m Message) split() (fresh, resolved []Item) {
+	for _, it := range m.Items {
+		if it.ResolvedAt.IsZero() {
+			fresh = append(fresh, it)
+		} else {
+			resolved = append(resolved, it)
+		}
+	}
+	return fresh, resolved
 }
 
 // anything reports whether a summary would have something in it.
