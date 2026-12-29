@@ -4,7 +4,10 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Security page: which clusters run an Istio version with a published vulnerability** ([ADR-0013](decisions/0013-vulnerability-watch.md)). Agents report the versions of the control plane, sidecars, gateways and ztunnel. talam-server reads Istio's security bulletins and CISA's known exploited vulnerabilities every 6 hours and compares them. The console shows the bulletins, the first release none of them lists, and the workloads that still run the old version. Also at `GET /v1/security` and in `/metrics`. It reports only: it opens no incident and changes nothing.
+- **Upgrade notes.** talam-server now makes outbound HTTPS calls to `api.github.com` and `raw.githubusercontent.com`; nothing about your clusters is sent. Turn it off with `-advisories=false`, or use a mirror. Server and agents can be upgraded in either order; a cluster shows "not reported" until its agent is upgraded.
 
 ## [v0.2.0] — 2026-12-28
 

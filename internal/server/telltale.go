@@ -360,6 +360,9 @@ func (t *Telltale) Report(stream pb.Telltale_ReportServer) error {
 		}
 	}
 	t.Store.ClusterConnected(id.cluster, hello.GetAgentVersion(), hello.GetMeshBackend(), checks)
+	if !slices.Contains(accepted, telltale.CapInventory) {
+		t.Store.ForgetInventory(id.cluster)
+	}
 	log.Info("telltale: agent connected", "agentVersion", hello.GetAgentVersion(), "capabilities", accepted)
 
 	sess := &session{t: t, ctx: ctx, stream: stream, rs: rs, log: log, policies: slices.Contains(accepted, telltale.CapPolicy)}
@@ -391,7 +394,7 @@ func (t *Telltale) awaitHello(ctx context.Context, in <-chan recvResult) (*pb.He
 // server implements. Check IDs are recorded, not negotiated.
 func acceptedCapabilities(offered []string) []string {
 	var out []string
-	for _, c := range []string{telltale.CapReport, telltale.CapPolicy, telltale.CapProbe, telltale.CapTools, telltale.CapFollowUps} {
+	for _, c := range []string{telltale.CapReport, telltale.CapPolicy, telltale.CapProbe, telltale.CapTools, telltale.CapFollowUps, telltale.CapInventory} {
 		if slices.Contains(offered, c) {
 			out = append(out, c)
 		}
@@ -502,6 +505,8 @@ func (s *session) handle(m *pb.AgentMessage) error {
 		return s.applyFindings(msg.Report)
 	case *pb.AgentMessage_Compliance:
 		return s.applyCompliance(msg.Compliance)
+	case *pb.AgentMessage_Inventory:
+		return s.applyInventory(msg.Inventory)
 	case *pb.AgentMessage_Ack:
 		if msg.Ack.GetNonce() == s.pushedNonce && msg.Ack.GetVersion() == s.pushedVersion {
 			t.Store.PolicySetSent(s.rs.cluster, msg.Ack.GetVersion(), true)
@@ -618,6 +623,25 @@ func (s *session) applyCompliance(m *pb.ComplianceReport) error {
 	s.log.Info("telltale: compliance report stored", "version", m.GetVersion(), "policySet", report.PolicySetVersion, "results", len(report.Results), "applied", authoritative)
 	if len(news) > 0 && s.t.OnNewIncidents != nil {
 		go s.t.OnNewIncidents(news)
+	}
+	return s.ackDurable(m.GetNonce(), m.GetVersion())
+}
+
+// applyInventory stores which mesh versions the cluster runs (ADR-0013),
+// then ACKs. It replaces the cluster's previous inventory.
+func (s *session) applyInventory(m *pb.InventoryReport) error {
+	components, err := telltale.InventoryFromProto(m)
+	if err != nil {
+		return s.nack("inventory", m.GetNonce(), m.GetVersion(), err.Error())
+	}
+	var changed bool
+	if err := s.apply(func() {
+		changed = s.t.Store.SetInventory(s.rs.cluster, m.GetVersion(), components)
+	}); err != nil {
+		return err
+	}
+	if changed {
+		s.log.Info("telltale: inventory stored", "version", m.GetVersion(), "components", len(components))
 	}
 	return s.ackDurable(m.GetNonce(), m.GetVersion())
 }

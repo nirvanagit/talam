@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nirvanagit/talam/internal/server/advisories"
 )
 
 // Health serves /healthz, /readyz and /metrics on a plain HTTP port of its
@@ -76,6 +78,30 @@ func (h *Health) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 		}
 		gauge("talam_clusters_stale", "Known clusters with no Telltale stream.", int64(stale))
 		gauge("talam_clusters_with_nack", "Clusters that ever had a report or policy set refused.", int64(nacked))
+		sec := securityStatus(store.Advisories(), true, store.ClusterStatuses(connected, nil), store.inventories())
+		affected, exploited, unknown, failing := 0, 0, 0, 0
+		for _, c := range sec.Clusters {
+			for _, v := range c.Versions {
+				switch v.Verdict {
+				case string(advisories.VerdictAffected):
+					affected += v.Pods
+				case string(advisories.VerdictUnknown):
+					unknown += v.Pods
+				}
+				if len(v.KnownExploited) > 0 {
+					exploited += v.Pods
+				}
+			}
+		}
+		for _, s := range sec.Sources {
+			if s.Error != "" {
+				failing++
+			}
+		}
+		gauge("talam_mesh_pods_affected", "Pods running a mesh version with a published vulnerability.", int64(affected))
+		gauge("talam_mesh_pods_known_exploited", "Pods running a mesh version with a vulnerability on CISA's exploited list.", int64(exploited))
+		gauge("talam_mesh_pods_unassessed", "Pods running a mesh version that couldn't be checked for vulnerabilities.", int64(unknown))
+		gauge("talam_vulnerability_sources_failing", "Vulnerability sources whose last read failed.", int64(failing))
 		persist := int64(1)
 		if store.Durable() != nil {
 			persist = 0

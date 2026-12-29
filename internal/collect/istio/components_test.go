@@ -1,0 +1,76 @@
+package istio
+
+import (
+	"reflect"
+	"testing"
+
+	"github.com/nirvanagit/talam/pkg/mesh"
+)
+
+func containers(pairs ...string) []any {
+	var out []any
+	for i := 0; i < len(pairs); i += 2 {
+		out = append(out, map[string]any{"name": pairs[i], "image": pairs[i+1]})
+	}
+	return out
+}
+
+func TestMeshComponent(t *testing.T) {
+	for name, tc := range map[string]struct {
+		app         string
+		init, main  []any
+		phase       string
+		kind, tag   string // "" for no component
+		noComponent bool
+	}{
+		"istiod":              {app: "istiod", main: containers("discovery", "reg.example:5000/istio/pilot:1.30.3-distroless"), kind: mesh.ComponentControlPlane, tag: "1.30.3-distroless"},
+		"sidecar":             {main: containers("web", "web:9", "istio-proxy", "docker.io/istio/proxyv2:1.30.3"), kind: mesh.ComponentSidecar, tag: "1.30.3"},
+		"native sidecar":      {init: containers("istio-init", "x:1", "istio-proxy", "docker.io/istio/proxyv2:1.30.3"), main: containers("web", "web:9"), kind: mesh.ComponentSidecar, tag: "1.30.3"},
+		"gateway":             {main: containers("istio-proxy", "docker.io/istio/proxyv2:1.29.0"), kind: mesh.ComponentGateway, tag: "1.29.0"},
+		"ztunnel":             {app: "ztunnel", main: containers("istio-proxy", "docker.io/istio/ztunnel:1.30.3"), kind: mesh.ComponentZtunnel, tag: "1.30.3"},
+		"tag and digest":      {main: containers("istio-proxy", "reg:5000/proxyv2:1.30.3@sha256:abc"), kind: mesh.ComponentGateway, tag: "1.30.3"},
+		"digest only":         {main: containers("istio-proxy", "reg:5000/proxyv2@sha256:abc"), kind: mesh.ComponentGateway},
+		"port but no tag":     {main: containers("istio-proxy", "reg:5000/proxyv2"), kind: mesh.ComponentGateway},
+		"unrelated discovery": {main: containers("discovery", "mine:1"), noComponent: true},
+		"plain pod":           {main: containers("web", "web:9"), noComponent: true},
+		"finished":            {phase: "Succeeded", main: containers("job", "x", "istio-proxy", "proxyv2:1.30.3"), noComponent: true},
+	} {
+		pod := obj("v1", "Pod", "shop", "web-abc-1", map[string]any{
+			"spec": map[string]any{"initContainers": tc.init, "containers": tc.main}, "status": map[string]any{"phase": tc.phase},
+		})
+		pod.SetLabels(map[string]string{"app": tc.app})
+		c, ok := meshComponent(pod)
+		if ok == tc.noComponent {
+			t.Errorf("%s: ok = %t", name, ok)
+			continue
+		}
+		if ok && (c.Component != tc.kind || c.ImageTag != tc.tag) {
+			t.Errorf("%s: got %+v", name, c)
+		}
+	}
+}
+
+func TestWorkloadName(t *testing.T) {
+	pod := obj("v1", "Pod", "shop", "web-5f6-xyz", map[string]any{"metadata": map[string]any{
+		"labels":          map[string]any{"pod-template-hash": "5f6"},
+		"ownerReferences": []any{map[string]any{"apiVersion": "apps/v1", "kind": "ReplicaSet", "name": "web-5f6", "uid": "u", "controller": true}},
+	}})
+	pod.SetName("web-5f6-xyz")
+	if got := workloadName(pod); got != "web" {
+		t.Errorf("ReplicaSet pod: %q", got)
+	}
+	if got := workloadName(obj("v1", "Pod", "shop", "alone", nil)); got != "alone" {
+		t.Errorf("bare pod: %q", got)
+	}
+}
+
+func TestSortedComponents(t *testing.T) {
+	a := mesh.MeshComponent{Component: "sidecar", ImageTag: "1", Namespace: "a", Workload: "x"}
+	b := a
+	b.Namespace = "b"
+	got := sortedComponents(map[mesh.MeshComponent]int{b: 1, a: 2})
+	a.Pods, b.Pods = 2, 1
+	if !reflect.DeepEqual(got, []mesh.MeshComponent{a, b}) {
+		t.Errorf("got %+v", got)
+	}
+}

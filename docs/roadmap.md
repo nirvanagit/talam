@@ -70,6 +70,11 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 - [ ] Proposal consistency: same incident type gets same fix everywhere
 - [ ] Cross-cluster dependency detection (e.g., "service A calls service B")
 
+### Security watch ([ADR-0013](decisions/0013-vulnerability-watch.md))
+- [x] Which clusters run an Istio version with a published vulnerability, from Istio's bulletins and CISA's exploited list
+- [ ] Telemetry from the mesh, with detection that records and never blocks
+- [ ] Other images, and more sources
+
 ### Policies and Compliance ([ADR-0011](decisions/0011-mesh-policies-and-compliance.md))
 - [x] `TalamPolicy` CRD, declared once on the server for the whole fleet
 - [x] Built-in checks: `istio.mtls.strict`, `istio.workload.in-mesh`, `istio.authz.default-deny`
