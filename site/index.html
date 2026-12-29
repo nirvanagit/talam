@@ -321,7 +321,7 @@ cd talam
 export ANTHROPIC_API_KEY=your-key
 make up</code></pre></div></li>
     <li><h3>Open the console</h3><div class="cmd"><pre><code>make port-forward</code></pre></div><p>Go to <code>https://localhost:8443</code> and sign in with the token in <code>.telltale/api-admin.token</code>. Your browser will warn about the certificate, because it was created on your machine.</p></li>
-    <li><h3>Review what it found</h3><p>You should see two incidents: a subset with no pods, and a route to a host that doesn't exist. Open one to follow how talam got there, then approve the fix.</p></li>
+    <li><h3>Review what it found</h3><p>Look for the two faults the demo plants: a subset with no pods, and a route to a host that doesn't exist. The other incidents come from the built-in mutual TLS policy. Open one to follow how talam got there.</p></li>
     <li><h3>Break more things</h3><div class="cmd"><pre><code>make scenarios</code></pre></div><p>Applies the wider set of real-world faults and shows each failure as a client sees it.</p></li>
   </ol>
 </div></section>
