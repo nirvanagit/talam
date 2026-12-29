@@ -3,6 +3,7 @@ package istio
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -230,42 +231,128 @@ func otherRules(st *istiostate.State, idx drIndexes, inEffect []istiostate.Desti
 	return out
 }
 
-// whyNotUsed says why each of the clients doesn't get dr, which matches host.
-// The LLM guessed this wrong when it had only the settings.
+// whyNotUsed says why the clients don't get dr, which matches host. The LLM
+// guessed this wrong when it had only the settings. If the reason isn't the
+// same for all clients, each one names a client it holds for.
 func whyNotUsed(idx drIndexes, dr istiostate.DestinationRule, clients []client, serviceNS, host string) []string {
-	var out []string
+	var reasons, out []string
 	for _, c := range clients {
-		considered := idx.rulesFor(c.namespace, serviceNS, host)
-		var names []string
-		among := false
-		for _, r := range considered {
-			for _, x := range r.rules {
-				names = appendNew(names, x.Namespace+"/"+x.Name)
-				among = among || x.Namespace == dr.Namespace && x.Name == dr.Name
+		why := whyNotUsedBy(idx, dr, c, serviceNS, host)
+		if len(appendNew(reasons, why)) > len(reasons) {
+			reasons = append(reasons, why)
+			out = append(out, "for "+c.name+": "+why)
+		}
+	}
+	if len(reasons) == 1 {
+		return reasons
+	}
+	return out
+}
+
+func whyNotUsedBy(idx drIndexes, dr istiostate.DestinationRule, c client, serviceNS, host string) string {
+	holds := func(r *consolidatedRule) bool {
+		for _, x := range r.rules {
+			if x.Namespace == dr.Namespace && x.Name == dr.Name {
+				return true
 			}
 		}
-		exported := len(dr.ExportTo) == 0
+		return false
+	}
+	anyHolds := func(list []*consolidatedRule) bool { return slices.ContainsFunc(list, holds) }
+	// step is where in Istio's lookup a rule is found, as in rulesFor.
+	const root = istiostate.DefaultRootNamespace
+	private := len(dr.WorkloadSelector) > 0 || len(dr.ExportTo) == 1 && (dr.ExportTo[0] == "." || dr.ExportTo[0] == dr.Namespace)
+	step := func(ns string, private bool) int {
+		switch {
+		case ns == c.namespace && (ns != root || private):
+			return 0
+		case ns == serviceNS:
+			return 1
+		case ns == root:
+			return 2
+		}
+		return 3
+	}
+
+	found := idx.rulesFor(c.namespace, serviceNS, host)
+	if anyHolds(found) {
+		if used := ruleFor(found, c.namespace, c.labels); used != nil {
+			if holds(used) {
+				return "it is used, but has no such subset"
+			}
+			why := ruleNames(used) + " is used instead"
+			if !selects(dr.WorkloadSelector, c.labels) {
+				why = "its workloadSelector doesn't select the client; " + why
+			}
+			return why
+		}
+		return "it applies only to pods that a workloadSelector selects, and the client isn't one, but it still hides rules that Istio would look at later"
+	}
+
+	hidden, foundStep := "", 3
+	if len(found) > 0 {
+		first := found[0].rules[0]
+		hidden = ruleNames(found...)
+		foundStep = 2
+		switch {
+		case first.Namespace == c.namespace && (c.namespace != root || idx.rootLocal.lookup(host) != nil):
+			foundStep = 0
+		case first.Namespace == serviceNS:
+			foundStep = 1
+		}
+	}
+	mine := step(dr.Namespace, private)
+	exported := len(dr.WorkloadSelector) > 0 && dr.Namespace == c.namespace || len(dr.WorkloadSelector) == 0 && len(dr.ExportTo) == 0
+	if len(dr.WorkloadSelector) == 0 {
 		for _, to := range dr.ExportTo {
 			exported = exported || to == "*" || to == c.namespace || to == "." && dr.Namespace == c.namespace
 		}
-		why := "hidden by " + strings.Join(names, ", ") + ", which Istio finds first"
-		switch {
-		case among && len(dr.WorkloadSelector) > 0:
-			why = "its workloadSelector doesn't select the client, but it still hides the rules of other namespaces"
-		case among:
-			why = "another rule of its namespace is used instead"
-		case dr.Namespace != c.namespace && dr.Namespace != serviceNS && dr.Namespace != istiostate.DefaultRootNamespace:
-			why = "Istio never looks in its namespace for this client and host"
-		case dr.Namespace != c.namespace && len(dr.WorkloadSelector) > 0:
-			why = "a rule with a workloadSelector only applies in its own namespace"
-		case dr.Namespace != c.namespace && !exported:
-			why = "not exported to the client's namespace " + c.namespace
-		case len(names) == 0:
+	}
+	why := ""
+	switch {
+	case mine == 3:
+		return "Istio never looks in its namespace for this client and host"
+	case !exported && len(dr.WorkloadSelector) > 0:
+		why = "a rule with a workloadSelector only applies in its own namespace"
+	case !exported:
+		why = "not exported to the client's namespace " + c.namespace
+	default:
+		// A more specific host in its own namespace hides it, even if the
+		// client doesn't see that rule.
+		own := idx.exported[dr.Namespace].lookup(host)
+		if mine == 0 {
+			own = idx.namespaceLocal[dr.Namespace].lookup(host)
+			if dr.Namespace == root {
+				own = idx.rootLocal.lookup(host)
+			}
+		}
+		if len(own) > 0 && !anyHolds(own) {
+			why = "hidden by " + ruleNames(own...) + ", which has a more specific host"
+			if foundStep == mine {
+				return why
+			}
+		}
+	}
+	switch {
+	case hidden == "" || foundStep >= mine:
+		if why == "" {
 			why = "not found by Istio's lookup"
 		}
-		out = appendNew(out, why)
+		return why
+	case why == "":
+		return "hidden by " + hidden + ", which Istio finds first"
 	}
-	return out
+	return why + "; also hidden by " + hidden + ", which Istio finds first"
+}
+
+func ruleNames(list ...*consolidatedRule) string {
+	var names []string
+	for _, r := range list {
+		for _, x := range r.rules {
+			names = appendNew(names, x.Namespace+"/"+x.Name)
+		}
+	}
+	return strings.Join(names, ", ")
 }
 
 type client struct {

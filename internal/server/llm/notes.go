@@ -24,11 +24,17 @@ get ("otherRulesForHostCount" in total). "whyNotUsed" is the reason, worked out 
 Istio's lookup: name it, and don't suggest a fix for another reason. Istio looks in
 the client's namespace first, then in the namespace of the Service or ServiceEntry,
 then in the root namespace, and stops at the first one with a rule for the host that
-the client may see. A rule without "exportTo" is exported to every namespace, so
-exporting it changes nothing. If a rule is hidden, the fix is in the rule that hides
-it, for example by adding the subset there, or in where one of them lives.
-If a rule with "definesSubset" and "namespaceIsLookedUp" true is listed, the
-subset exists and the fault is usually in a DestinationRule. Then a patch to the VirtualService would only hide the problem.
+the client may see. (For a client in the root namespace, such as an ingress gateway,
+only private rules of that namespace come first.) Within a namespace, an exact host
+hides a wildcard. A rule with neither "exportTo" nor a workloadSelector is exported to
+every namespace, so exporting it changes nothing.
+If a rule that applies to these clients hides the one with the subset, the subset
+can be added to it. If its workloadSelector leaves them out, that doesn't help:
+delete that rule, or add a rule without a selector, with the subset, in the client's
+namespace.
+If a rule with "definesSubset" and "namespaceIsLookedUp" true is listed, the subset
+exists and the fault is usually in a DestinationRule. Then a patch to the
+VirtualService would only hide the problem.
 Otherwise the broken destination can be taken out. Remove its whole route
 ("path") if all its destinations are broken, but only if a later route then takes
 those requests and works: without one they get 404. Remove higher indexes first.`,

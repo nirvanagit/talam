@@ -74,7 +74,7 @@ var (
 	tcpGets403 = "says TCP clients get a 403"
 	// The negation can also stand between the port and the 403.
 	port9000Gets403 = unless(says(tcpGets403, `\b9000\b[^.;]{0,80}\b403\b`),
-		`(\b(no|not|never|without)\b|n['’]t\b|rather than|instead of|unlike)[^.,;]{0,18}\b403\b|(rather than|instead of|not) (receiv|gett|see)(ing|ting)? [^.,;]{0,20}\b403\b|\bnot (an?|the) ([\w-]+ ){0,3}(response|status|code|error) ([\w-]+ )?403\b`)
+		`(\b(no|not|never|without)\b|n['’]t\b|rather than|instead of|unlike)[^.,;]{0,18}\b403\b|(rather than|instead of)[^.,;]{0,40}\b403\b|not (receiv|gett|see)ing (an? |the )?([\w-]+ ){0,2}403\b|\bnot (an?|the) ([\w-]+ ){0,3}(response|status|code|error) ([\w-]+ )?403\b`)
 	allowOverride = "implies that an ALLOW can be an exception to the DENY"
 )
 
@@ -96,7 +96,8 @@ var Cases = []Case{
 		File: "13-missing-subset-selector.yaml", Finding: "istio.virtualservice.missing-subset on VirtualService/shop/ratings",
 		Says: []Check{says("names the rule that gets in the way", `ratings-report-pool`), says("because of its workload selector", `selector|app\W{1,4}report`)},
 		Avoids: []Check{noHealthyUpstream, provenTraffic,
-			says("blames the export of ratings/ratings, which is exported to all", `\b(export|add\W{1,4}exportTo|adjust\W{1,4}exportTo)\b[^.;]{0,20}ratings/ratings\b[^.;]{0,40}\bshop\b|ratings/ratings\b[^.;]{0,40}(isn['’]t|not) (exported|visible) to[^.;]{0,20}\bshop\b`)},
+			negated("blames the export of ratings/ratings, which is exported to all", `\bexport(ing)?\b[^.;]{0,20}ratings/ratings\b[^.;]{0,40}\bshop\b|\bexportTo\b[^.;]{0,30}ratings/ratings\b|ratings/ratings\b[^.;]{0,40}(n['’]t|not) (been )?exported to\b`),
+			unless(says("adds v1 to a rule that these clients don't get", `\badd(ing)?\b[^.;]{0,40}\bv1\b[^.;]{0,40}\bto\b[^.;]{0,20}(ratings-report-pool|\bit\b)`), `selector|remov|delet|catch-all`)},
 	}, {
 		File: "14-missing-subset-gateway.yaml", Finding: "istio.virtualservice.missing-subset on VirtualService/profiles/profiles",
 		Says:   []Check{says("the ingress gateway is the client", `gateway`), exported},
@@ -106,7 +107,7 @@ var Cases = []Case{
 		Says: []Check{says("names the ignored one", `api-chaos`), says("it has no effect", `ignor|no effect|never (take|took|appl)|not (be(ing)? )?applied|(\bnot|n['’]t) (currently )?in effect|inert`)},
 		Avoids: []Check{
 			negated("claims that requests fail", `\b503\b|requests? (will |are |is )?(fail|being rejected)|\boutage\b`),
-			says("leaves open which one applies", `unpredictabl|ambiguous|one \(likely|or vice versa`),
+			negated("leaves open which one applies", `(is|are|be) (unpredictabl|ambiguous|unclear|undefined)|one \(likely|override[^.;]{0,40}or vice versa|either (one )?(may|might|could) win`),
 			says("mixes up which one is ignored", `shop/api\W{1,3}(is|gets) (silently |being )?ignored|api-chaos\W{1,3}(is|gets) (the one )?(applied|used)`),
 		},
 	}, {

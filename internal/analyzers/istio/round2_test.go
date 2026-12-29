@@ -669,31 +669,44 @@ func TestOtherRulesKeepsTheOnesThatMatter(t *testing.T) {
 
 func TestWhyNotUsed(t *testing.T) {
 	const host = "api.demo.svc.cluster.local"
-	v1 := []istiostate.Subset{{Name: "v1"}}
-	full := istiostate.DestinationRule{Namespace: "demo", Name: "full", Host: host, Subsets: v1}
-	private := full
-	private.ExportTo = []string{"."}
-	selecting := full
-	selecting.WorkloadSelector = map[string]string{"app": "x"}
-	pool := istiostate.DestinationRule{Namespace: "web", Name: "pool", Host: host, WorkloadSelector: map[string]string{"app": "report"}}
-	never := istiostate.DestinationRule{Namespace: "third", Name: "never", Host: host, Subsets: v1}
+	type rule = istiostate.DestinationRule
+	mk := func(ns, name, host string, selector map[string]string, exportTo ...string) rule {
+		return rule{Namespace: ns, Name: name, Host: host, WorkloadSelector: selector, ExportTo: exportTo}
+	}
+	report, shop := map[string]string{"app": "report"}, map[string]string{"app": "shop"}
+	full, pool := mk("demo", "full", host, nil), mk("web", "pool", host, report)
+	sidecar := client{name: "web/shop", namespace: "web", labels: map[string]string{"app": "shop", "tier": "front"}}
+	gateway := client{name: "istio-system/gw", namespace: "istio-system", labels: map[string]string{"istio": "gw"}}
 	for _, c := range []struct {
-		name  string
-		rules []istiostate.DestinationRule
-		rule  int
-		want  string
+		name   string
+		client client
+		rules  []rule // the first one is the one asked about
+		want   string
 	}{
-		{"shadowed", []istiostate.DestinationRule{full, pool}, 0, "hidden by web/pool"},
-		{"the rule that shadows", []istiostate.DestinationRule{full, pool}, 1, "workloadSelector doesn't select"},
-		{"private", []istiostate.DestinationRule{private}, 0, "not exported"},
-		{"private and shadowed", []istiostate.DestinationRule{private, pool}, 0, "not exported"},
-		{"selector in another namespace", []istiostate.DestinationRule{selecting}, 0, "only applies in its own namespace"},
-		{"never looked up", []istiostate.DestinationRule{never}, 0, "never looks"},
+		{"shadowed", sidecar, []rule{full, pool}, "hidden by web/pool, which Istio finds first"},
+		{"the rule that shadows", sidecar, []rule{pool, full}, "it applies only to pods that a workloadSelector selects, and the client isn't one, but it still hides rules that Istio would look at later"},
+		{"private", sidecar, []rule{mk("demo", "p", host, nil, ".")}, "not exported to the client's namespace web"},
+		{"private and shadowed", sidecar, []rule{mk("demo", "p", host, nil, "."), pool}, "not exported to the client's namespace web; also hidden by web/pool, which Istio finds first"},
+		{"not exported to its own namespace", sidecar, []rule{mk("web", "mine", host, nil, "third"), full}, "not exported to the client's namespace web"},
+		{"two selectors match", sidecar, []rule{mk("web", "b", host, shop), mk("web", "a", host, map[string]string{"tier": "front"})}, "web/a is used instead"},
+		{"selector loses to a catch-all", sidecar, []rule{pool, mk("web", "all", host, nil)}, "its workloadSelector doesn't select the client; web/all is used instead"},
+		{"merged into a selector rule", sidecar, []rule{mk("web", "all", host, nil, "."), pool}, "it applies only to pods that a workloadSelector selects"},
+		{"a more specific host nobody here sees", sidecar, []rule{mk("demo", "wild", "*.demo.svc.cluster.local", nil), mk("demo", "exact", host, nil, "third"), mk("istio-system", "r", host, nil)}, "hidden by demo/exact, which has a more specific host"},
+		{"wildcard in the client's namespace", sidecar, []rule{mk("web", "wild", "*.demo.svc.cluster.local", nil), mk("web", "exact", host, nil)}, "hidden by web/exact, which has a more specific host"},
+		{"selector in another namespace", sidecar, []rule{mk("demo", "s", host, report)}, "a rule with a workloadSelector only applies in its own namespace"},
+		{"never looked up", sidecar, []rule{mk("third", "n", host, nil)}, "Istio never looks in its namespace for this client and host"},
+		{"public root rule, gateway client", gateway, []rule{mk("istio-system", "pub", host, nil), full}, "hidden by demo/full, which Istio finds first"},
+		{"service rule behind a private root rule", gateway, []rule{full, mk("istio-system", "priv", host, nil, ".")}, "hidden by istio-system/priv, which Istio finds first"},
+		{"root rule for others only", gateway, []rule{mk("istio-system", "w", host, nil, "web"), full}, "not exported to the client's namespace istio-system; also hidden by demo/full, which Istio finds first"},
 	} {
 		st := &istiostate.State{DestinationRules: c.rules}
-		got := whyNotUsed(buildDRIndexes(st), c.rules[c.rule], []client{{namespace: "web", labels: map[string]string{"app": "shop"}}}, "demo", host)
-		if len(got) != 1 || !strings.Contains(got[0], c.want) {
+		got := whyNotUsed(buildDRIndexes(st), c.rules[0], []client{c.client}, "demo", host)
+		if len(got) != 1 || !strings.HasPrefix(got[0], c.want) {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
+	}
+	st := &istiostate.State{DestinationRules: []rule{pool, full}}
+	if got := whyNotUsed(buildDRIndexes(st), pool, []client{sidecar, gateway}, "demo", host); len(got) != 2 || !strings.HasPrefix(got[1], "for istio-system/gw: Istio never") {
+		t.Errorf("two clients: %q", got)
 	}
 }
