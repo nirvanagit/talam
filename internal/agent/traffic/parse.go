@@ -88,20 +88,20 @@ func parse(r io.Reader, p mesh.Proxy, last map[key]mesh.TrafficCounts) (out map[
 func keyFrom(l map[string]string, p mesh.Proxy) (key, bool) {
 	switch l["reporter"] {
 	case "destination":
+		// Istio says "none" for anything but mutual TLS. So does this for any
+		// other value: EncryptionUnknown means the caller's side counted
+		// (see TrafficPair.Reporter).
 		pair := mesh.TrafficPair{
 			SourceNamespace: known(l["source_workload_namespace"]), SourceWorkload: known(l["source_workload"]),
-			DestinationNamespace: p.Namespace, DestinationWorkload: p.Workload, Encryption: mesh.EncryptionUnknown,
+			DestinationNamespace: p.Namespace, DestinationWorkload: p.Workload, Encryption: mesh.EncryptionNone,
 		}
-		switch l["connection_security_policy"] {
-		case "mutual_tls":
+		if l["connection_security_policy"] == "mutual_tls" {
 			pair.Encryption = mesh.EncryptionMutualTLS
 			pair.SourcePrincipal = known(l["source_principal"])
 			// The certificate proves the namespace; the label is a claim.
 			if ns := principalNamespace(pair.SourcePrincipal); ns != "" {
 				pair.SourceNamespace = ns
 			}
-		case "none":
-			pair.Encryption = mesh.EncryptionNone
 		}
 		return key{TrafficPair: pair}, true
 	case "source":

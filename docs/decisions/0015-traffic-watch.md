@@ -53,7 +53,7 @@ For the first 7 days after the first call it sees (`-traffic-learning`), the ser
 | Many refused calls | 20 or more a minute, from one caller to one destination, answered 401 or 403 |
 | Many calls to missing pages | 50 or more a minute answered 404 |
 
-The last two need no history, so they are recorded from the start. What one caller does within an hour is one event, and five or more new destinations mark it as looking around. A call that wasn't made for 30 days is new again.
+The last two need no history, so they are recorded from the start. What one caller does within an hour is one event, and five or more new destinations mark it as looking around. A call that wasn't made for 30 days is new again. If the agent itself reports nothing for 30 days, talam starts learning afresh.
 
 These are fixed rules ([ADR-0002](0002-deterministic-analyzers-then-llm.md)). No LLM is asked.
 

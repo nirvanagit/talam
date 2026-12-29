@@ -254,6 +254,16 @@ type sinkFunc func(*pb.TrafficReport)
 
 func (f sinkFunc) SubmitTraffic(r *pb.TrafficReport) { f(r) }
 
+// callers is what a made-up proxy might say: many callers, and an encryption
+// Istio never reports.
+func callers(prefix string, n int) string {
+	var b strings.Builder
+	for i := range n {
+		b.WriteString(line(1, fmt.Sprintf(`reporter="destination",source_workload="%s-%d",source_workload_namespace="x",connection_security_policy="unknown",response_code="200"`, prefix, i)))
+	}
+	return b.String()
+}
+
 func hosts(prefix string, n int) string {
 	var b strings.Builder
 	for i := range n {
@@ -263,13 +273,18 @@ func hosts(prefix string, n int) string {
 }
 
 func TestOneProxyCantCrowdOutTheOthers(t *testing.T) {
+	t.Run("outside hosts", func(t *testing.T) { crowdOut(t, hosts) })
+	t.Run("callers", func(t *testing.T) { crowdOut(t, callers) })
+}
+
+func crowdOut(t *testing.T, lines func(prefix string, n int) string) {
 	out := map[string]string{}
 	r, s := newReader(out)
 	good, bad := api, web
 	out[good.UID] = line(1, fromWeb+`,response_code="200"`)
 	r.SetProxies([]mesh.Proxy{good, bad})
 	for round := range 30 { // new names every time, and the old ones again
-		out[bad.UID] = hosts(fmt.Sprint("r", round), 5000) + hosts(fmt.Sprint("r", round-1), 5000)
+		out[bad.UID] = lines(fmt.Sprint("r", round), 5000) + lines(fmt.Sprint("r", round-1), 5000)
 		r.round(context.Background())
 		if n := len(r.pods[bad.UID].last); n > 2*maxPerProxy {
 			t.Fatalf("round %d: %d pairs kept for one proxy", round, n)

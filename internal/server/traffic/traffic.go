@@ -96,6 +96,9 @@ const (
 // recorded from the start, since they need no history.
 func (st *State) Apply(t telltale.Traffic, now time.Time, learning time.Duration) bool {
 	st.Off = false
+	if !st.AppliedAt.IsZero() && now.Sub(st.AppliedAt) > forgetAfter {
+		st.Since = time.Time{} // what was learned has expired: learn again
+	}
 	if st.Since.IsZero() && len(t.Edges) > 0 {
 		st.Since = now
 	}
@@ -181,7 +184,10 @@ func (st *State) Apply(t telltale.Traffic, now time.Time, learning time.Duration
 
 	st.forget(reported, now)
 	st.ObservedAt, st.AppliedAt, st.Epoch = t.ObservedAt, now, t.Epoch
-	st.Proxies, st.Unreachable, st.Truncated = t.Proxies, t.Unreachable, t.Truncated || now.Sub(st.DroppedAt) < 24*time.Hour
+	if t.Truncated {
+		st.DroppedAt = now
+	}
+	st.Proxies, st.Unreachable, st.Truncated = t.Proxies, t.Unreachable, now.Sub(st.DroppedAt) < 24*time.Hour
 	return changed || !sameEpoch
 }
 
@@ -229,7 +235,13 @@ func (st *State) record(kind Kind, p mesh.TrafficPair, count uint64, now time.Ti
 	})
 	for len(st.Events) > maxEvents {
 		most := heaviest(st.Events, Event.reporter)
-		i := slices.IndexFunc(st.Events, func(e Event) bool { return e.reporter() == most })
+		// The oldest with a single target first: whoever makes up callers of
+		// their own workload can't make them call others, but could push out
+		// the event about their own calls.
+		i := slices.IndexFunc(st.Events, func(e Event) bool { return e.reporter() == most && len(e.Targets) == 1 })
+		if i < 0 {
+			i = slices.IndexFunc(st.Events, func(e Event) bool { return e.reporter() == most })
+		}
 		st.Events = slices.Delete(st.Events, i, i+1)
 		st.DroppedAt = now
 	}
@@ -237,16 +249,21 @@ func (st *State) record(kind Kind, p mesh.TrafficPair, count uint64, now time.Ti
 
 // forget drops calls not made for a month, so that if one comes back it is
 // news again, and over the limit, the longest-idle ones of the workload that
-// reported the most.
+// reported the most. Those that the agent still lists go last, because they
+// would be back, as new, in its next report.
 func (st *State) forget(reported map[mesh.TrafficPair]bool, now time.Time) {
 	st.Edges = slices.DeleteFunc(st.Edges, func(e Edge) bool {
 		return now.Sub(e.LastSeen) > forgetAfter && !reported[e.TrafficPair]
 	})
 	for len(st.Edges) > maxEdges {
 		reporter := func(e Edge) string { return e.Reporter() }
-		most := heaviest(st.Edges, reporter)
+		from := slices.DeleteFunc(slices.Clone(st.Edges), func(e Edge) bool { return reported[e.TrafficPair] })
+		if len(from) == 0 {
+			from = st.Edges
+		}
+		most := heaviest(from, reporter)
 		var of []Edge
-		for _, e := range st.Edges {
+		for _, e := range from {
 			if reporter(e) == most {
 				of = append(of, e)
 			}

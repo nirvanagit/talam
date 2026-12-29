@@ -3,6 +3,7 @@ package telltale
 import (
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -72,5 +73,21 @@ func TestOversizedTrafficKeepsWhatWasRefused(t *testing.T) {
 	}
 	if r.Edges[0].Outside != "host-777" {
 		t.Errorf("first kept = %v", r.Edges[0])
+	}
+}
+
+func TestTrimmingCantHideOtherWorkloads(t *testing.T) {
+	r := &pb.TrafficReport{}
+	for i := range 2000 { // one proxy, huge counts and long names
+		r.Edges = append(r.Edges, &pb.TrafficEdge{SourceNamespace: "x", SourceWorkload: strings.Repeat("n", 200) + fmt.Sprint(i),
+			DestinationNamespace: "shop", DestinationWorkload: "evil", Encryption: pb.Encryption_ENCRYPTION_NONE, Requests: 1 << 40, Denied: 1 << 40})
+	}
+	r.Edges = append(r.Edges, &pb.TrafficEdge{SourceNamespace: "shop", SourceWorkload: "web",
+		DestinationNamespace: "shop", DestinationWorkload: "payments", Encryption: pb.Encryption_ENCRYPTION_MUTUAL_TLS, Requests: 1})
+	if !TrimTrafficReport(r, 100_000) || proto.Size(r) > 100_000 || len(r.Edges) < 100 {
+		t.Fatalf("%d edges, %d bytes", len(r.Edges), proto.Size(r))
+	}
+	if !slices.ContainsFunc(r.Edges, func(e *pb.TrafficEdge) bool { return e.DestinationWorkload == "payments" }) {
+		t.Error("the other workload's edge is gone")
 	}
 }

@@ -2,6 +2,7 @@ package telltale
 
 import (
 	"cmp"
+	"maps"
 	"errors"
 	"fmt"
 	"slices"
@@ -63,10 +64,7 @@ func TrafficFromProto(r *pb.TrafficReport) (Traffic, error) {
 	t.ObservedAt = r.GetObservedAt().AsTime()
 	seen := make(map[mesh.TrafficPair]bool, len(r.GetEdges()))
 	for i, e := range r.GetEdges() {
-		p := mesh.TrafficPair{
-			SourceNamespace: e.GetSourceNamespace(), SourceWorkload: e.GetSourceWorkload(), SourcePrincipal: e.GetSourcePrincipal(),
-			DestinationNamespace: e.GetDestinationNamespace(), DestinationWorkload: e.GetDestinationWorkload(), Outside: e.GetOutside(),
-		}
+		p := pairFromProto(e)
 		for _, s := range []string{p.SourceNamespace, p.SourceWorkload, p.SourcePrincipal, p.DestinationNamespace, p.DestinationWorkload, p.Outside} {
 			if len(s) > maxTrafficString {
 				return t, fmt.Errorf("edge %d has a value over %d bytes", i, maxTrafficString)
@@ -74,11 +72,6 @@ func TrafficFromProto(r *pb.TrafficReport) (Traffic, error) {
 		}
 		if (p.DestinationWorkload == "") == (p.Outside == "") {
 			return t, fmt.Errorf("edge %d must have either a destination workload or an outside destination", i)
-		}
-		for name, v := range encryptions {
-			if v == e.GetEncryption() {
-				p.Encryption = name
-			}
 		}
 		if p.Encryption == "" {
 			return t, fmt.Errorf("edge %d has an unknown encryption", i)
@@ -95,20 +88,73 @@ func TrafficFromProto(r *pb.TrafficReport) (Traffic, error) {
 	return t, nil
 }
 
-// TrimTrafficReport makes r fit in max bytes by dropping the edges with the
-// fewest calls that were refused or not found, then the fewest calls, and
-// marks it truncated. It reports whether it had to.
+// pairFromProto leaves Encryption empty if the value is unknown.
+func pairFromProto(e *pb.TrafficEdge) mesh.TrafficPair {
+	p := mesh.TrafficPair{
+		SourceNamespace: e.GetSourceNamespace(), SourceWorkload: e.GetSourceWorkload(), SourcePrincipal: e.GetSourcePrincipal(),
+		DestinationNamespace: e.GetDestinationNamespace(), DestinationWorkload: e.GetDestinationWorkload(), Outside: e.GetOutside(),
+	}
+	for name, v := range encryptions {
+		if v == e.GetEncryption() {
+			p.Encryption = name
+		}
+	}
+	return p
+}
+
+// TrimTrafficReport makes r fit in max bytes and marks it truncated. It
+// drops from the workload whose proxy takes up the most room, so that one
+// that makes things up can't push out what others report: first the edges
+// with the fewest refused or not-found calls, then the fewest calls. It
+// reports whether it had to.
 func TrimTrafficReport(r *pb.TrafficReport, max int) bool {
 	size := proto.Size(r)
 	if size <= max {
 		return false
 	}
 	r.Truncated = true
-	slices.SortStableFunc(r.Edges, func(a, b *pb.TrafficEdge) int {
-		return cmp.Or(cmp.Compare(b.Denied+b.NotFound, a.Denied+a.NotFound), cmp.Compare(b.Requests+b.Connections, a.Requests+a.Connections))
-	})
-	for size = proto.Size(r); size > max && len(r.Edges) > 0; size = proto.Size(r) {
-		r.Edges = r.Edges[:len(r.Edges)*9/10]
+	type group struct {
+		edges []*pb.TrafficEdge
+		size  int
+	}
+	groups := map[string]*group{}
+	edgeSize := func(e *pb.TrafficEdge) int { return proto.Size(e) + 4 } // with its tag and length
+	size = proto.Size(&pb.TrafficReport{Version: r.Version, Nonce: r.Nonce, ObservedAt: r.ObservedAt, Epoch: r.Epoch,
+		Proxies: r.Proxies, Unreachable: r.Unreachable, Truncated: true})
+	for _, e := range r.Edges {
+		rep := pairFromProto(e).Reporter()
+		if groups[rep] == nil {
+			groups[rep] = &group{}
+		}
+		groups[rep].edges = append(groups[rep].edges, e)
+		groups[rep].size += edgeSize(e)
+		size += edgeSize(e)
+	}
+	for _, g := range groups {
+		slices.SortStableFunc(g.edges, func(a, b *pb.TrafficEdge) int {
+			return cmp.Or(cmp.Compare(b.Denied+b.NotFound, a.Denied+a.NotFound), cmp.Compare(b.Requests+b.Connections, a.Requests+a.Connections))
+		})
+	}
+	for size > max {
+		var most *group
+		for _, g := range groups {
+			if most == nil || g.size > most.size {
+				most = g
+			}
+		}
+		if most == nil || len(most.edges) == 0 {
+			break
+		}
+		keep := len(most.edges) * 9 / 10
+		for _, e := range most.edges[keep:] {
+			most.size -= edgeSize(e)
+			size -= edgeSize(e)
+		}
+		most.edges = most.edges[:keep]
+	}
+	r.Edges = nil
+	for _, rep := range slices.Sorted(maps.Keys(groups)) {
+		r.Edges = append(r.Edges, groups[rep].edges...)
 	}
 	return true
 }

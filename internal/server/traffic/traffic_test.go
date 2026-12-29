@@ -194,8 +194,13 @@ func TestCountsSurviveAnAgentRestartAndAGap(t *testing.T) {
 func TestCallsNotMadeForAMonthAreNewAgain(t *testing.T) {
 	c := learned(t)
 	// The agent still lists the call, with the same counts.
-	c.now = c.now.Add(forgetAfter + time.Hour)
-	c.report()
+	month := func() {
+		for range 32 {
+			c.now = c.now.Add(24 * time.Hour)
+			c.report()
+		}
+	}
+	month()
 	c.want()
 	c.add(pair("web", "api"), mesh.TrafficCounts{Requests: 1})
 	c.report()
@@ -204,14 +209,57 @@ func TestCallsNotMadeForAMonthAreNewAgain(t *testing.T) {
 	// The agent restarted and doesn't.
 	c = learned(t)
 	c.order, c.epoch = nil, "b"
-	c.now = c.now.Add(forgetAfter + time.Hour)
-	c.report()
+	month()
 	if len(c.st.Edges) != 0 {
 		t.Fatalf("edges = %+v", c.st.Edges)
 	}
 	c.order = []mesh.TrafficPair{pair("web", "api")}
 	c.report()
 	c.want(KindNewCaller)
+}
+
+func TestNoReportsForAMonthStartsLearningAgain(t *testing.T) {
+	c := learned(t)
+	c.now = c.now.Add(forgetAfter + time.Hour)
+	c.add(pair("web", "api"), mesh.TrafficCounts{Requests: 1})
+	c.report()
+	c.want()
+}
+
+// Someone controls the pod "evil" and what its proxy reports.
+func TestAnIntruderCantEraseTheEventAboutItself(t *testing.T) {
+	c := learned(t)
+	c.add(pair("evil", "evil"), mesh.TrafficCounts{Requests: 1})
+	c.report()
+	c.add(pair("evil", "payments"), mesh.TrafficCounts{Requests: 1})
+	c.report()
+	for i := range maxEvents + 100 {
+		c.add(pair(fmt.Sprint("made-up-", i), "evil"), mesh.TrafficCounts{Requests: 1})
+	}
+	c.report()
+	if !slices.ContainsFunc(c.st.Events, func(e Event) bool { return slices.Contains(e.Targets, "shop/payments") }) {
+		t.Error("the event is gone")
+	}
+}
+
+func TestCallsStillListedAreDroppedLast(t *testing.T) {
+	c := learned(t)
+	old := telltale.Traffic{Epoch: "1"}
+	for i := range 15000 {
+		old.Edges = append(old.Edges, mesh.TrafficEdge{TrafficPair: pair(fmt.Sprint("old", i), "api")})
+	}
+	c.st.Apply(old, c.now, learning)
+	listed := telltale.Traffic{Epoch: "2"}
+	for i := range 8000 {
+		listed.Edges = append(listed.Edges, mesh.TrafficEdge{TrafficPair: pair(fmt.Sprint("new", i), "payments")})
+	}
+	c.st.Apply(listed, c.now, learning)
+	if len(c.st.Edges) > maxEdges {
+		t.Errorf("%d edges", len(c.st.Edges))
+	}
+	if c.st.Apply(listed, c.now.Add(time.Minute), learning) {
+		t.Error("the same report again is news")
+	}
 }
 
 func TestACallerThatHidesItsNameIsNew(t *testing.T) {
