@@ -129,7 +129,7 @@ footer h3{font-size:15px}
 <header><div class="in">
   <a class="logo" href="#top"><svg viewBox="0 0 48 48" width="32" height="32" aria-hidden="true"><path d="M12 14H36L24 36Z" stroke="#fff" stroke-width="2.5" fill="none"/><circle cx="12" cy="14" r="5.5" fill="#fff"/><circle cx="36" cy="14" r="5.5" fill="#67e8f9"/><circle cx="24" cy="36" r="5.5" fill="#5eead4"/></svg>talam</a>
   <nav aria-label="Main">
-    <a href="#how">How it works</a><a href="#finds">What it finds</a><a href="#vulnerabilities">Vulnerabilities</a><a href="#architecture">Architecture</a><a class="keep" href="#start">Get started</a><a class="keep" href="https://github.com/nirvanagit/talam">GitHub</a>
+    <a href="#how">How it works</a><a href="#finds">What it finds</a><a href="#vulnerabilities">Security</a><a href="#architecture">Architecture</a><a class="keep" href="#start">Get started</a><a class="keep" href="https://github.com/nirvanagit/talam">GitHub</a>
   </nav>
 </div></header>
 
@@ -325,7 +325,28 @@ spec:
   </div>
 </div></section>
 
-<section class="band tint" id="start"><div class="in duo">
+<section class="band tint" id="traffic"><div class="in duo">
+  <div>
+    <h2>Notice calls your services never made before</h2>
+    <p class="lead">Someone who takes over one workload usually looks around next. They call services it never calls, get refused, or send data out. Every such call through a sidecar or gateway is already counted by Envoy.</p>
+    <ul class="plain">
+      <li><b>talam reads the counters</b> every minute. It never sees a path, a header or a body.</li>
+      <li><b>It learns for 7 days</b> which calls are normal, then records new ones. Bursts of refused calls are recorded from the start.</li>
+      <li><b>It records and never blocks.</b> A new release can look just like an intruder's first call, so a person decides.</li>
+    </ul>
+    <p class="fine" style="margin-top:12px">Off by default, and on <code>main</code> for the release after v0.2.0. It can miss slow or careful attackers, treats whatever happens while it learns as normal, and doesn't cover ambient mode yet.</p>
+  </div>
+  <div class="sheet"><h3>Unusual traffic in one cluster</h3>
+    <dl class="ans">
+      <dt>New caller</dt><dd><code>shop/web</code> called <code>shop/payments</code> for the first time.</dd>
+      <dt>New outside address</dt><dd><code>shop/web</code> called <code>203.0.113.9</code>, outside the mesh, for the first time.</dd>
+      <dt>Many refused calls</dt><dd><code>shop/web</code> was refused 60 times by <code>shop/payments</code>.</dd>
+      <dt>Unencrypted calls</dt><dd>An unknown caller reached <code>shop/api</code> without mutual TLS.</dd>
+    </dl><p>Events from a test cluster.</p>
+  </div>
+</div></section>
+
+<section class="band" id="start"><div class="in duo">
   <div>
     <h2>Try it on your own machine</h2>
     <p class="lead">One command creates a throwaway cluster with Istio, talam and a mesh that is broken on purpose.</p>
@@ -348,13 +369,13 @@ make up</code></pre></div></li>
   </ol>
 </div></section>
 
-<section class="band" id="status"><div class="in">
+<section class="band tint" id="status"><div class="in">
   <h2>What to know before you rely on it</h2>
   <p class="lead">talam is young and developed in the open. This is where it stands.</p>
   <div class="trio">
-    <div><h3>Works today</h3><ul class="plain"><li>Ten Istio analyzers and three policy checks</li><li>Vulnerability watch for Istio versions</li><li>Console, command line tool and REST API</li><li>Encrypted connections, roles and per-cluster access</li><li>Many clusters reporting to one server</li></ul></div>
+    <div><h3>Works today</h3><ul class="plain"><li>Ten Istio analyzers and three policy checks</li><li>Vulnerability watch for Istio versions</li><li>Unusual traffic watch, on <code>main</code></li><li>Console, command line tool and REST API</li><li>Encrypted connections, roles and per-cluster access</li><li>Many clusters reporting to one server</li></ul></div>
     <div><h3>Current limits</h3><ul class="plain"><li>Istio only, with partial support for ambient mode</li><li>No single sign-on or rate limiting, so keep it off the public internet</li><li>History is a file on one volume, with no backup</li><li>The LLM can be wrong, above all in the fixes it drafts, so check every patch</li></ul></div>
-    <div><h3>Planned</h3><ul class="plain"><li>Linkerd and other meshes</li><li>Approved fixes opened as pull requests</li><li>Slack, email and PagerDuty notifications</li><li>Traffic telemetry, with detection that only records</li><li>A Helm chart</li></ul></div>
+    <div><h3>Planned</h3><ul class="plain"><li>Linkerd and other meshes</li><li>Approved fixes opened as pull requests</li><li>Slack, email and PagerDuty notifications</li><li>Traffic watch for ambient mode</li><li>A Helm chart</li></ul></div>
   </div>
   <p class="fine" style="margin-top:24px">See the <a href="https://github.com/nirvanagit/talam/blob/main/docs/roadmap.md">roadmap</a> and the <a href="https://github.com/nirvanagit/talam/blob/main/docs/changelog.md">changelog</a>.</p>
 </div></section>
