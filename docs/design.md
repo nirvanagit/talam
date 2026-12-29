@@ -115,6 +115,10 @@ No "Apply" button exists anywhere in the UI — the strongest signal that talam 
 - **Technical but accessible:** Assume kubectl familiarity, not Istio mastery
 - **Action-oriented:** Every message should point to next steps (approve, investigate, check logs)
 
+## Project website
+
+The website is one HTML file, [`site/index.html`](../site/index.html), with no build step. Open it in a browser to preview it. A push to `main` that changes `site/` publishes it to GitHub Pages. Update it in the same PR when a change makes something it says untrue, such as an analyzer, a limit or the current release.
+
 ## Contributing
 
 Maintain consistency:
