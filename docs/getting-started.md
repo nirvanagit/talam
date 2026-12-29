@@ -20,7 +20,7 @@ make up
 
 ## 2. Look at what talam found
 
-The demo mesh trips two analyzers: `istio.destinationrule.orphaned-subset` (a `DestinationRule` subset that matches no pods) and `istio.virtualservice.dangling-host` (a `VirtualService` routing to a host that doesn't exist). See the [analyzer catalog](api/analyzer-catalog.md).
+The demo mesh trips two analyzers: `istio.destinationrule.orphaned-subset` (a `DestinationRule` subset that matches no pods) and `istio.virtualservice.dangling-host` (a `VirtualService` routing to a host that doesn't exist). See the [analyzer catalog](api/analyzer-catalog.md). You'll also see an incident from the baseline policy `mtls-strict` for each namespace that accepts plaintext.
 
 ```bash
 make port-forward          # leave it running
@@ -87,7 +87,7 @@ On its next scan, within 30 seconds, the agent no longer finds the problem and t
 - Check `ANTHROPIC_API_KEY` was set before `make deploy` — without it, findings are ingested but explanations fail
 
 **`talamctl` answers `401 Unauthorized`?**
-- Set `TALAM_TOKEN_FILE`. A token you just added works after about a minute, once the kubelet has updated the Secret in the server's pod.
+- Set `TALAM_TOKEN_FILE`. A token you just added works within about two minutes, once the kubelet has updated the Secret in the server's pod.
 
 **The agent isn't connected?**
 - `kubectl get talamagent kind-local -o yaml` shows why, under `status.conditions`

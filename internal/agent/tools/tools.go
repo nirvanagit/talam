@@ -19,6 +19,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
+
+	"github.com/nirvanagit/talam/internal/istiostate"
 )
 
 func istioNetworking(resource string) schema.GroupVersionResource {
@@ -61,7 +63,7 @@ func addBuiltins(s *mcp.Server, dyn dynamic.Interface) {
 	mcp.AddTool(s, &mcp.Tool{Name: "get_destination_rule",
 		Description: "One DestinationRule: its host, subsets in order with their labels, and TLS modes."}, b.destinationRule)
 	mcp.AddTool(s, &mcp.Tool{Name: "get_virtual_service",
-		Description: "One VirtualService: its hosts, gateways and the destinations (host, subset, port, weight) of every route. Match conditions are only counted."}, b.virtualService)
+		Description: "One VirtualService: its hosts, gateways and the destinations (host, subset, port, weight) of every route, with its match conditions: which header, path or port they look at, never the values."}, b.virtualService)
 	mcp.AddTool(s, &mcp.Tool{Name: "get_service",
 		Description: "One Kubernetes Service: type, selector and ports."}, b.service)
 	mcp.AddTool(s, &mcp.Tool{Name: "list_pods",
@@ -101,7 +103,7 @@ func (b *builtins) virtualService(ctx context.Context, _ *mcp.CallToolRequest, i
 		for _, proto := range []string{"http", "tls", "tcp"} {
 			put(out, proto, each(o, func(r obj) obj {
 				matches, _, _ := unstructured.NestedSlice(r, "match")
-				return obj{"matchConditions": len(matches), "destinations": each(r, func(d obj) obj {
+				return obj{"match": istiostate.MatchConditions(matches), "destinations": each(r, func(d obj) obj {
 					dst := obj{"host": str(d, "destination", "host")}
 					put(dst, "subset", str(d, "destination", "subset"))
 					put(dst, "port", num(d, "destination", "port", "number"))

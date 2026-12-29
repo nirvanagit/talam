@@ -74,7 +74,11 @@ type TelltaleClient struct {
 	mu         sync.Mutex
 	findings   slot
 	compliance slot
-	state      ClientState
+	inventory  slot
+	// inventoryOK is whether the server on the current stream takes
+	// inventory reports; one that predates them ends the stream instead.
+	inventoryOK bool
+	state       ClientState
 }
 
 // wakeCh signals the connected session that a report is waiting.
@@ -99,7 +103,7 @@ type ClientState struct {
 // about it. At most one report per kind is in flight; a newer report
 // replaces a waiting one rather than queueing behind it.
 type slot struct {
-	latest   proto.Message // *pb.FindingsReport or *pb.ComplianceReport
+	latest   proto.Message // *pb.FindingsReport, *pb.ComplianceReport or *pb.InventoryReport
 	version  string
 	acked    string // last version the server ACKed (on any stream)
 	nacked   string // last version the server NACKed: not resent on this stream
@@ -149,6 +153,21 @@ func (c *TelltaleClient) SubmitCompliance(r *pb.ComplianceReport) {
 	c.submit(&c.compliance, r, r.GetVersion())
 }
 
+// SubmitInventory makes r the latest inventory report. Never blocks.
+func (c *TelltaleClient) SubmitInventory(r *pb.InventoryReport) {
+	c.submit(&c.inventory, r, r.GetVersion())
+}
+
+// slots are the reports the client sends, in sending order.
+func (c *TelltaleClient) slots() []namedSlot {
+	return []namedSlot{{"findings", &c.findings}, {"compliance", &c.compliance}, {"inventory", &c.inventory}}
+}
+
+type namedSlot struct {
+	kind string
+	*slot
+}
+
 func (c *TelltaleClient) submit(s *slot, m proto.Message, version string) {
 	c.mu.Lock()
 	s.latest, s.version = m, version
@@ -168,8 +187,10 @@ func (c *TelltaleClient) State() ClientState {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	st := c.state
-	if st.Refused = c.findings.refusal; st.Refused == "" {
-		st.Refused = c.compliance.refusal
+	for _, s := range c.slots() {
+		if st.Refused == "" {
+			st.Refused = s.refusal
+		}
 	}
 	return st
 }
@@ -331,7 +352,7 @@ func (c *TelltaleClient) session(ctx context.Context) (o outcome) {
 		o.err = err
 		return o
 	}
-	caps := []string{telltale.CapReport, telltale.CapPolicy}
+	caps := []string{telltale.CapReport, telltale.CapPolicy, telltale.CapInventory}
 	if c.Tools != nil {
 		caps = append(caps, telltale.CapTools)
 		if c.LLMFollowUps {
@@ -403,7 +424,8 @@ func (c *TelltaleClient) session(ctx context.Context) (o outcome) {
 	// rolled back, or its size limit raised, since it refused it. Streams
 	// are rate-limited by backoff and the maximum stream age, so this can't
 	// loop hot.
-	for _, s := range []*slot{&c.findings, &c.compliance} {
+	c.inventoryOK = slices.Contains(welcome.GetCapabilities(), telltale.CapInventory)
+	for _, s := range c.slots() {
 		s.inflight, s.resend, s.nacked = nil, true, ""
 	}
 	c.mu.Unlock()
@@ -549,7 +571,7 @@ func (s *clientSession) ackOverdue() bool {
 	c := s.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for _, sl := range []*slot{&c.findings, &c.compliance} {
+	for _, sl := range c.slots() {
 		if sl.inflight != nil && time.Since(sl.inflight.at) > s.ackTimeout {
 			return true
 		}
@@ -559,8 +581,9 @@ func (s *clientSession) ackOverdue() bool {
 
 // flush sends whichever latest reports are due.
 func (s *clientSession) flush() error {
-	for _, kind := range []string{"findings", "compliance"} {
-		m, err := s.next(kind)
+	for _, sl := range s.c.slots() {
+		kind := sl.kind
+		m, err := s.next(sl)
 		if err != nil {
 			s.c.Log.Error("telltale: report can't be sent", "kind", kind, "err", err)
 			continue
@@ -575,17 +598,16 @@ func (s *clientSession) flush() error {
 	return nil
 }
 
-// next returns the message to send for kind, or nil if nothing is due: the
+// next returns the message to send for sl, or nil if nothing is due: the
 // latest report is sent when none is in flight and it is new on this
 // stream, changed since the last ACK, or older than the keepalive interval.
 // A version NACKed on this stream isn't resent on it; a changed report is.
-func (s *clientSession) next(kind string) (*pb.AgentMessage, error) {
+func (s *clientSession) next(sl namedSlot) (*pb.AgentMessage, error) {
 	c := s.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	sl := &c.findings
-	if kind == "compliance" {
-		sl = &c.compliance
+	if sl.slot == &c.inventory && !c.inventoryOK {
+		return nil, nil
 	}
 	if sl.latest == nil || sl.inflight != nil || sl.version == sl.nacked {
 		return nil, nil
@@ -612,6 +634,12 @@ func (s *clientSession) next(kind string) (*pb.AgentMessage, error) {
 			return nil, err
 		}
 		msg = &pb.AgentMessage{Msg: &pb.AgentMessage_Compliance{Compliance: r}}
+	case *pb.InventoryReport:
+		r.Nonce = nonce
+		if telltale.TrimInventoryReport(r, s.maxBytes-1024) {
+			c.Log.Warn("telltale: inventory report over the size limit; sending totals per version without workload names")
+		}
+		msg = &pb.AgentMessage{Msg: &pb.AgentMessage_Inventory{Inventory: r}}
 	}
 	sl.inflight = &inflight{nonce: nonce, version: sl.version, at: time.Now()}
 	sl.resend = false
@@ -648,7 +676,8 @@ func (s *clientSession) handle(m *pb.ServerMessage) error {
 func (c *TelltaleClient) settle(nonce, version, reason string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for kind, sl := range map[string]*slot{"findings": &c.findings, "compliance": &c.compliance} {
+	for _, sl := range c.slots() {
+		kind := sl.kind
 		if sl.inflight == nil || sl.inflight.nonce != nonce || sl.inflight.version != version {
 			continue
 		}

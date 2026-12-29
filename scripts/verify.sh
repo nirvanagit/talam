@@ -15,6 +15,9 @@ DIR="${TELLTALE_DIR:-.telltale}"
 # The token goes to curl through a file descriptor, never on its command line.
 api() { curl -sf --cacert "$DIR/ca-bundle.crt" -H @<(printf 'Authorization: Bearer %s' "$(cat "$DIR/api-admin.token")") "https://localhost:${LOCAL_PORT}$1"; }
 TIMEOUT_SECS="${TIMEOUT_SECS:-180}"
+# How many times a pattern occurs in the incidents. grep exits 1 when there are
+# none, which pipefail and -e would turn into a silent failure of this script.
+count() { echo "$incidents_json" | { grep -o "$1" || true; } | wc -l | tr -d ' '; }
 
 echo "==> Waiting for talam-agent to be deployed by the operator..."
 for i in $(seq 1 30); do
@@ -47,9 +50,9 @@ explained_count=0
 incidents_json=""
 while [ $SECONDS -lt $deadline ]; do
   incidents_json=$(api /v1/incidents || echo "[]")
-  total=$(echo "$incidents_json" | grep -o '"id":"' | wc -l | tr -d ' ')
-  explained_count=$(echo "$incidents_json" | grep -o '"explanation":"[^"]\+' | wc -l | tr -d ' ')
-  errored_count=$(echo "$incidents_json" | grep -o '"explainError":"[^"]\+' | wc -l | tr -d ' ')
+  total=$(count '"id":"')
+  explained_count=$(count '"explanation":"[^"]\+')
+  errored_count=$(count '"explainError":"[^"]\+')
   echo "    incidents=${total} explained=${explained_count} explainErrors=${errored_count}"
   if [ "$explained_count" -ge 1 ]; then
     break

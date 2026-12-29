@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nirvanagit/talam/internal/server/advisories"
 	"github.com/nirvanagit/talam/pkg/api"
 	"github.com/nirvanagit/talam/pkg/mesh"
 	"github.com/nirvanagit/talam/pkg/policy"
@@ -54,6 +55,10 @@ type Store struct {
 	Compliance map[string]*ComplianceEntry `json:"compliance"`
 	// Traces is each incident's investigation trace (ADR-0012).
 	Traces map[string][]api.TraceEvent `json:"traces"`
+	// Inventories is which mesh versions each cluster last reported, and
+	// Advisory what the vulnerability sources last said (ADR-0013).
+	Inventories map[string]*InventoryEntry `json:"inventories"`
+	Advisory    advisories.State           `json:"advisories"`
 	// Clusters is what the server knows about each cluster's agent and its
 	// Telltale stream (ADR-0010), by authenticated cluster identity.
 	Clusters map[string]*ClusterRecord `json:"clusters"`
@@ -128,6 +133,9 @@ func (s *Store) initMaps() {
 	}
 	if s.Traces == nil {
 		s.Traces = map[string][]api.TraceEvent{}
+	}
+	if s.Inventories == nil {
+		s.Inventories = map[string]*InventoryEntry{}
 	}
 	if s.Clusters == nil {
 		s.Clusters = map[string]*ClusterRecord{}
@@ -297,6 +305,7 @@ func (s *Store) IngestFindings(cluster, version string, findings []mesh.Finding,
 // (resolvable). Caller must hold s.mu.
 func (s *Store) ingestLocked(cluster string, findings []mesh.Finding, resolvable func(analyzerID string) bool) (newIncidents []api.Incident) {
 	seen := map[string]bool{}
+	var opened []*api.Incident
 	for _, f := range findings {
 		if f.Cluster == "" {
 			f.Cluster = cluster
@@ -314,7 +323,7 @@ func (s *Store) ingestLocked(cluster string, findings []mesh.Finding, resolvable
 			s.Incidents[inc.ID] = inc
 			inc.Findings = append(inc.Findings, f)
 			inc.LastSeen = f.DetectedAt
-			newIncidents = append(newIncidents, *inc)
+			opened = append(opened, inc)
 			s.traceLocked(inc.ID, api.TraceEvent{
 				Kind: api.TraceIncidentOpened, Actor: "agent:" + f.Cluster,
 				Summary: fmt.Sprintf("%s reported %s on %s", f.Cluster, f.AnalyzerID, f.Resource),
@@ -324,7 +333,7 @@ func (s *Store) ingestLocked(cluster string, findings []mesh.Finding, resolvable
 		}
 		if inc.State == api.IncidentResolved {
 			inc.State = api.IncidentOpen
-			newIncidents = append(newIncidents, *inc)
+			opened = append(opened, inc)
 			s.traceLocked(inc.ID, api.TraceEvent{
 				Kind: api.TraceIncidentReopened, Actor: "agent:" + f.Cluster,
 				Summary: fmt.Sprintf("%s reported %s on %s again", f.Cluster, f.AnalyzerID, f.Resource),
@@ -336,6 +345,10 @@ func (s *Store) ingestLocked(cluster string, findings []mesh.Finding, resolvable
 			inc.Findings = inc.Findings[len(inc.Findings)-maxFindingsPerIncident:]
 		}
 		inc.LastSeen = f.DetectedAt
+	}
+	// Copied only now, so that they hold all of this report's findings.
+	for _, inc := range opened {
+		newIncidents = append(newIncidents, *inc)
 	}
 
 	// Auto-resolve open incidents this report no longer contains, except

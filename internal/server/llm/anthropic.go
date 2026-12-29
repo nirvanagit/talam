@@ -11,6 +11,10 @@ import (
 	"time"
 )
 
+// maxOutputTokens limits one reply. Current models spend part of it on
+// thinking, so it is far above what an explanation or a patch needs.
+const maxOutputTokens = 8192
+
 // Anthropic calls the Anthropic Messages API directly. Selected when
 // ANTHROPIC_API_KEY is set.
 type Anthropic struct {
@@ -36,7 +40,7 @@ func (a *Anthropic) Name() string { return "anthropic:" + a.Model }
 func (a *Anthropic) Complete(ctx context.Context, system, user string) (string, error) {
 	payload := map[string]any{
 		"model":      a.Model,
-		"max_tokens": 2048,
+		"max_tokens": maxOutputTokens,
 		"system":     system,
 		"messages": []map[string]any{
 			{"role": "user", "content": user},
@@ -71,9 +75,18 @@ func (a *Anthropic) Complete(ctx context.Context, system, user string) (string, 
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
+		StopReason string `json:"stop_reason"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return "", err
+	}
+	// A reply that was cut off can read like a complete one, so it is never
+	// used.
+	switch parsed.StopReason {
+	case "max_tokens", "model_context_window_exceeded":
+		return "", fmt.Errorf("the reply was cut off (stop_reason %q)", parsed.StopReason)
+	case "refusal":
+		return "", fmt.Errorf("the model declined to answer (stop_reason %q)", parsed.StopReason)
 	}
 	var out string
 	for _, c := range parsed.Content {

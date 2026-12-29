@@ -8,7 +8,7 @@ Nothing yet.
 
 ## [v0.2.0] — 2026-12-28
 
-**Secure connections, and more to find.** The REST API, the console and agent connections are encrypted and need a token. Incidents live on the server, a second server can stand by, and the server can look at any cluster through its agent. Seven new analyzers cover common production failures.
+**Secure connections, and more to find.** The REST API, the console and agent connections are encrypted and need a token. Incidents live on the server, a second server can stand by, and the server can look at any cluster through its agent. Seven new analyzers cover common production failures, and the console shows which clusters run an Istio version with a published vulnerability.
 
 **This release breaks v0.1.0 setups.** Agents need new credentials, the REST API and console need HTTPS and a token, and `MeshDiagnostics` is now `TalamAgent`. Follow [Upgrade from v0.1.0](install.md#upgrade-from-v010); incidents and proposals are kept.
 
@@ -56,7 +56,7 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
   - Every report is acknowledged (ACK) or refused with a reason (NACK).
   - The server applies an unchanged report only once, including after a restart, and resolves an incident only when the analyzer that raised it ran.
   - One agent per cluster: a newer stream supersedes an older one, and the superseded agent waits 5 minutes before trying again.
-  - Tokens can be rotated with no downtime (two per cluster), and a revoked token ends its stream once the kubelet has updated the mounted Secret (about a minute), or at once if you restart talam-server.
+  - Tokens can be rotated with no downtime (two per cluster), and a revoked token ends its stream once the kubelet has updated the mounted Secret (up to about two minutes), or at once if you restart talam-server.
   - Streams end after at most 30 minutes, and on shutdown the server says Goodbye.
   - Agents reconnect with jittered exponential backoff.
   - Policy sets are pushed to agents as soon as they change.
@@ -64,6 +64,18 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 - **Certificate expiry:** talam-server logs when its Telltale certificate expires, warns every hour in the last 30 days, and shows `telltaleCertNotAfter` in `GET /v1/stats`.
 - `make proto-breaking` (in CI) refuses an incompatible change to `telltale.proto`. `ResourceRef` has an API `group`, so a Gateway API `Gateway` and an Istio `Gateway` can't share an incident.
 - `make deploy` creates the Telltale credentials for the local kind cluster once (`scripts/telltale-credentials.sh`) and keeps them on later runs.
+
+### Added: LLM accuracy
+
+- **The LLM gets facts it used to guess.** `missing-subset` and `dangling-host` say which routes are broken, which requests take them (the header or path they match on, never its value) and where the route is in the VirtualService, so a patch can name it. `missing-subset` also lists the DestinationRules these clients don't get and why, and calls the clients `clientsWithThisRoute` instead of `affectedClients`. `deny-all-shadow` says which rule has no conditions.
+- **Notes on Istio's behavior** for each analyzer are part of the prompt, for example that no ALLOW policy can override a matching DENY.
+- `get_virtual_service` returns which conditions a route matches on, without their values, instead of only counting them.
+- **`talam-eval`** scores the LLM's explanations and fixes on the scenario lab, without a cluster. See [Measure the LLM's accuracy](contribute.md#measure-the-llms-accuracy).
+
+### Added: vulnerability watch
+
+- **Security page: which clusters run an Istio version with a published vulnerability** ([ADR-0013](decisions/0013-vulnerability-watch.md)). Agents report the versions of the control plane, sidecars, gateways and ztunnel. talam-server reads Istio's security bulletins and CISA's known exploited vulnerabilities every 6 hours and compares them. The console shows the bulletins, the first release none of them lists, and the workloads that still run the old version. Also at `GET /v1/security` and in `/metrics`. It reports only: it opens no incident and changes nothing.
+- **Upgrade notes.** talam-server now makes outbound HTTPS calls to `api.github.com` and `raw.githubusercontent.com`; nothing about your clusters is sent. Turn it off with `-advisories=false`, or use a mirror. Server and agents can be upgraded in either order; a cluster shows "not reported" until its agent is upgraded.
 
 ### Added: analyzers
 
@@ -78,9 +90,18 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 - **Fewer false incidents from the v0.1.0 analyzers.** `orphaned-subset` and `unbound-selector` count pods that are starting as live, so a rollout no longer opens and then resolves an incident. `dangling-host` no longer reports VirtualServices that Istio ignores.
 - **Scenario lab** (`deploy/scenarios`, `make scenarios`): each misconfiguration on a live kind cluster next to a healthy namespace, showing what a client actually gets.
 
+### Fixed
+
+- **A reply from the LLM that was cut off is no longer used.** It could be stored as if it were a whole explanation. Replies may now be up to 8,192 tokens, because current models spend part of that on thinking.
+- **`mtls-mismatch` sees a `tls` setting without a mode.** Istio reads that as DISABLE; talam read it as not set.
+- **`missing-subset` finds the DestinationRules of external hosts.** Istio also looks for them in the namespace of the host's ServiceEntry, so talam reported subsets as missing that weren't.
+- **The LLM sees only the latest scan's findings.** It used to get an incident's older findings too, and when an incident came back, only those. The proposed patch was also pinned to the resource's oldest known version, so the API server refused it.
+
 ### Known limitations
 
 - `TalamAgent.spec.scanInterval` has no effect, as in v0.1.0: every agent scans every 30 seconds.
+- An incident whose explanation failed, for example because there was no LLM credential yet, isn't explained again until it resolves and comes back.
+- An incident that comes back gets no new proposal if it already has one that wasn't rejected and didn't fail. The old patch is then refused if the resource has changed.
 
 ## [v0.1.0] — 2026-12-28
 

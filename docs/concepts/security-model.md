@@ -1,6 +1,6 @@
 # Security model
 
-**Related:** reads [`ADR-0001`](../decisions/0001-server-agent-operator-split.md), [`ADR-0007`](../decisions/0007-agent-never-applies-remediation.md), [`ADR-0011`](../decisions/0011-mesh-policies-and-compliance.md), [`ADR-0012`](../decisions/0012-fleet-console-and-investigation-trace.md); read by [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`finding-and-incident.md`](finding-and-incident.md)
+**Related:** reads [`ADR-0001`](../decisions/0001-server-agent-operator-split.md), [`ADR-0007`](../decisions/0007-agent-never-applies-remediation.md), [`ADR-0011`](../decisions/0011-mesh-policies-and-compliance.md), [`ADR-0012`](../decisions/0012-fleet-console-and-investigation-trace.md), [`ADR-0013`](../decisions/0013-vulnerability-watch.md); read by [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`finding-and-incident.md`](finding-and-incident.md)
 
 The server/agent/operator split ([ADR-0001](../decisions/0001-server-agent-operator-split.md)) exists partly to keep trust boundaries small and legible. These mechanisms enforce it:
 
@@ -14,7 +14,7 @@ Agents report over **Telltale** ([ADR-0010](../decisions/0010-telltale-agent-ser
 
 - **Encrypted, TLS 1.3 only.** The port refuses plaintext and older TLS versions. The agent verifies the server's certificate against the CA bundle in its own Secret, so a server that can't present a certificate from that CA never sees the token.
 - **Authenticated per cluster.** Each cluster has its own bearer token. The server stores only SHA-256 hashes of tokens and takes the cluster's identity from the token alone, never from message contents. One cluster can't report as another, and a stream with no token or an unknown one is refused (`UNAUTHENTICATED`) before any message is read.
-- **Rotation and revocation.** A cluster can hold two valid tokens while one is rotated. Removing a hash ends that cluster's stream once the server sees the change: the kubelet first updates the mounted Secret (typically about a minute), and the server rereads it every 10 seconds. A stream still in its handshake is refused too. For an urgent revocation, also restart talam-server (`kubectl -n talam-system rollout restart deploy/talam-server`): the new pod mounts the current Secret. Every stream ends after at most 30 minutes anyway, so it reauthenticates. A token file with more than two hashes, or a hash listed under two clusters, is refused rather than guessed at.
+- **Rotation and revocation.** A cluster can hold two valid tokens while one is rotated. Removing a hash ends that cluster's stream once the server sees the change: the kubelet first updates the mounted Secret (up to about two minutes), and the server rereads it every 10 seconds. A stream still in its handshake is refused too. For an urgent revocation, also restart talam-server (`kubectl -n talam-system rollout restart deploy/talam-server`): the new pod mounts the current Secret. Every stream ends after at most 30 minutes anyway, so it reauthenticates. A token file with more than two hashes, or a hash listed under two clusters, is refused rather than guessed at.
 - **Nothing secret in logs.** Neither side logs a token or a hash. The server logs refused streams with the peer address only. `talamctl telltale token` writes the token to a file with mode 0600 and prints only the hash.
 - **Bounded.** One stream per cluster; at most 16 handshakes in progress; a Hello within 10 seconds; messages over 4 MiB refused.
 
@@ -50,9 +50,17 @@ talam-server can call read-only tools that the agent serves over the connection 
 - **Prompt injection.** Whoever can create a resource controls some of the text a tool returns. The prompts mark it as data. If it still steers the LLM, the LLM can reach only what is above, and a person approves every fix.
 - **`MCPServer` tools run with their own credentials**, so the agent's read-only role doesn't limit them; the list in `spec.tools` does. Calls without a `namespace` argument are refused unless `allowUnscopedCalls` is set, and always if `spec.tools.namespaces` is. The agent can't see other ways a tool may reach a namespace, such as a query language. Creating an `MCPServer` is an administrator's action. Its Secret must be named `talam-mcp-*`, so one can't be used to send the agent's token or a TLS key to an endpoint. The operator mounts that Secret; neither it nor the agent can read Secrets through the API.
 
+## What talam-server fetches from the internet
+
+Besides the LLM provider, talam-server reads two public lists over HTTPS, from `api.github.com` and `raw.githubusercontent.com` ([ADR-0013](../decisions/0013-vulnerability-watch.md)). It downloads whole lists and compares them itself, so the requests say nothing about your clusters beyond the server's address and talam's version. `-advisories=false` turns this off, and the addresses can point at a mirror.
+
+What the lists say is untrusted: talam keeps only the fields it parses, limits their size, shows them as text, and doesn't send them to the LLM. Someone who can change those repositories, or your mirror, can make talam miss or invent a vulnerability; they can't change anything in a cluster.
+
+The agent reports the image tags of mesh components for this, to talam-server only.
+
 ## Evidence redaction
 
-Collectors strip `Secret` contents and header/payload bodies before evidence ever reaches the [`Finding.RawEvidence`](finding-and-incident.md#finding) field — only config shape and metadata are eligible to leave the cluster, and only config shape and metadata are what the LLM gateway ever sees.
+Collectors strip `Secret` contents and header/payload bodies before evidence ever reaches the [`Finding.RawEvidence`](finding-and-incident.md#finding) field — only config shape and metadata are eligible to leave the cluster, and only config shape and metadata are what the LLM gateway ever sees. For a VirtualService's match conditions, that is the kind of condition and the name of the header, query parameter or label, never the value it is compared with.
 
 ## Approval audit trail
 

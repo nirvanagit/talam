@@ -38,8 +38,11 @@ type Engine struct {
 	// Compliance, if set, evaluates policies on each scan's snapshot
 	// (ADR-0011).
 	Compliance *Compliance
-	Interval   time.Duration
-	Log        *slog.Logger
+	// Inventory takes which mesh versions the cluster runs (ADR-0013); nil
+	// doesn't report them.
+	Inventory InventorySink
+	Interval  time.Duration
+	Log       *slog.Logger
 }
 
 // Run blocks until ctx is cancelled, scanning immediately and then every
@@ -98,7 +101,15 @@ func (e *Engine) scanOnce(ctx context.Context) {
 	} else {
 		e.Reporter.SubmitFindings(report)
 	}
+	if e.Inventory != nil {
+		e.Inventory.SubmitInventory(telltale.NewInventoryReport(snap.CollectedAt, snap.Components))
+	}
 	if e.Compliance != nil {
 		e.Compliance.Evaluate(ctx, snap)
 	}
+}
+
+// InventorySink takes the latest inventory report. It must not block.
+type InventorySink interface {
+	SubmitInventory(*pb.InventoryReport)
 }

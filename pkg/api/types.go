@@ -239,3 +239,80 @@ type Nack struct {
 	Reason  string    `json:"reason"`
 	At      time.Time `json:"at"`
 }
+
+// SecurityStatus is which clusters run mesh versions with published
+// vulnerabilities (ADR-0013), served by GET /v1/security.
+type SecurityStatus struct {
+	// Watching is false when the server doesn't read the sources
+	// (-advisories=false); what it shows is then what it read before.
+	Watching  bool               `json:"watching"`
+	Sources   []SecuritySource   `json:"sources"`
+	Clusters  []ClusterSecurity  `json:"clusters"`
+	Bulletins []SecurityBulletin `json:"bulletins"`
+}
+
+// SecuritySource is one published list and when it was last read.
+type SecuritySource struct {
+	ID        string     `json:"id"` // "istio" or "cisa-kev"
+	CheckedAt *time.Time `json:"checkedAt,omitempty"`
+	// ReadAt is the last time all of it was read.
+	ReadAt *time.Time `json:"readAt,omitempty"`
+	Error  string     `json:"error,omitempty"`
+}
+
+// ClusterSecurity is the mesh versions one cluster runs.
+type ClusterSecurity struct {
+	Cluster   string `json:"cluster"`
+	Connected bool   `json:"connected"`
+	// OutOfDateSince is set when Versions may no longer be what runs: the
+	// agent isn't connected, or its scans or reports are failing. It is the
+	// time of the last scan the server has.
+	OutOfDateSince *time.Time `json:"outOfDateSince,omitempty"`
+	// Reported is false when the agent hasn't said which versions run: it
+	// is older than this feature, or hasn't scanned yet.
+	Reported bool          `json:"reported"`
+	Versions []MeshVersion `json:"versions"`
+}
+
+// MeshVersion is one version of one component, and what is published about it.
+type MeshVersion struct {
+	Component string `json:"component"`
+	ImageTag  string `json:"imageTag"`
+	// Version is the Istio release the tag names, "" if it names none.
+	Version string `json:"version,omitempty"`
+	// Verdict is "Affected", "NotListed" or "Unknown".
+	Verdict string `json:"verdict"`
+	Reason  string `json:"reason,omitempty"`
+	// Bulletins are the IDs of those that list this version.
+	Bulletins      []string `json:"bulletins"`
+	WorstCVSS      *float64 `json:"worstCvss,omitempty"`
+	KnownExploited []string `json:"knownExploited,omitempty"`
+	// UpgradeTo is the first later release no bulletin lists.
+	UpgradeTo string `json:"upgradeTo,omitempty"`
+	Pods      int    `json:"pods"`
+	// Workloads is empty when the report was too large to name them.
+	Workloads []MeshWorkload `json:"workloads,omitempty"`
+}
+
+// MeshWorkload is one workload running a version.
+type MeshWorkload struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+	Pods      int    `json:"pods"`
+}
+
+// SecurityBulletin is one published Istio security bulletin.
+type SecurityBulletin struct {
+	ID             string   `json:"id"`
+	URL            string   `json:"url"`
+	Published      string   `json:"published"`
+	Description    string   `json:"description"`
+	CVEs           []string `json:"cves,omitempty"`
+	CVSS           *float64 `json:"cvss,omitempty"`
+	Releases       []string `json:"releases"`
+	KnownExploited []string `json:"knownExploited,omitempty"`
+	// Unclear are the affected releases talam can't read as versions, so a
+	// person has to decide whether the bulletin applies.
+	Unclear          []string `json:"unclear,omitempty"`
+	AffectedClusters []string `json:"affectedClusters,omitempty"`
+}

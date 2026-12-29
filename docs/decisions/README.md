@@ -18,6 +18,7 @@ ADRs capture *why*, not *what* — the "what" lives in [`architecture/`](../arch
 | [ADR-0010](0010-telltale-agent-server-protocol.md) | Telltale: agent and server talk over one agent-initiated gRPC connection; incident state lives only on the server | Accepted | [agent](../components/agent/README.md), [server](../components/server/README.md), [operator](../components/operator/README.md); replaces [ADR-0005](0005-crd-native-incidents-and-resolutions.md) and [ADR-0008](0008-kubernetes-native-fleet-transport.md) |
 | [ADR-0011](0011-mesh-policies-and-compliance.md) | Mesh policies are declared on the server, checked by agents, and reported as compliance | Accepted | [agent](../components/agent/README.md), [server](../components/server/README.md), [policy-and-compliance](../concepts/policy-and-compliance.md), [policy-catalog](../api/policy-catalog.md); extends [ADR-0010](0010-telltale-agent-server-protocol.md) |
 | [ADR-0012](0012-fleet-console-and-investigation-trace.md) | The server's console shows how each conclusion was reached, and treats everything it shows as untrusted | Accepted | [server](../components/server/README.md), [investigation-trace](../concepts/investigation-trace.md), [security-model](../concepts/security-model.md) |
+| [ADR-0013](0013-vulnerability-watch.md) | The server watches published Istio vulnerabilities and matches them to running versions in code | Accepted | [server](../components/server/README.md), [agent](../components/agent/README.md), [security-model](../concepts/security-model.md) |
 
 ## Template
 
