@@ -31,6 +31,7 @@ func TestSnapshotCollectsPolicyInputs(t *testing.T) {
 		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
+		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
 		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
 	}
 	ns := obj("v1", "Namespace", "", "shop", nil)
@@ -114,6 +115,7 @@ func TestSnapshotSurvivesPolicyOnlyListFailures(t *testing.T) {
 		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
+		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
 		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
 	}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds)
@@ -148,6 +150,7 @@ func TestSnapshotCollectsRoutingAndTLSDetail(t *testing.T) {
 		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
+		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
 		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
 	}
 	objects := []runtime.Object{
@@ -229,6 +232,7 @@ func TestSnapshotCollectsRound2Inputs(t *testing.T) {
 		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
+		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
 		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
 	}
 	pod := obj("v1", "Pod", "shop", "db-0", map[string]any{
@@ -326,6 +330,7 @@ func TestSnapshotCollectsRound2Inputs(t *testing.T) {
 		To:       []istiostate.PortCondition{{}, {Ports: []string{"8080"}, NotPorts: []string{"9090"}}},
 		WhenTCP:  []string{"source.ip"},
 		WhenPort: istiostate.PortCondition{Ports: []string{"8080"}},
+		From:     []istiostate.AuthzSource{{}, {Namespaces: []string{"web"}}},
 	}
 	if !reflect.DeepEqual(r, want) {
 		t.Errorf("rule = %+v\nwant   %+v", r, want)

@@ -78,6 +78,13 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 - **Unusual traffic on the Security page** ([ADR-0015](decisions/0015-traffic-watch.md)). Set `spec.telemetry.enabled: true` in a `TalamAgent`, and its agent reads Envoy's request counters every minute. After learning a cluster's normal calls for 7 days, talam-server records workloads that call something new, reach a new outside address or send unencrypted calls. Bursts of refused or not-found requests are recorded from the start. Also at `GET /v1/security/events` and in `/metrics`. Off by default; nothing is blocked and no incident is opened. To use it, apply the new `TalamAgent` CRD and upgrade the operator, the agent and the server.
 - **Upgrade notes.** talam-server now makes outbound HTTPS calls to `api.github.com` and `raw.githubusercontent.com`; nothing about your clusters is sent. Turn it off with `-advisories=false`, or use a mirror. Server and agents can be upgraded in either order; a cluster shows "not reported" until its agent is upgraded.
 
+### Added: blast radius
+
+- **Blast radius page: if a workload is taken over, what can it reach?** ([ADR-0014](decisions/0014-blast-radius.md)). For each workload: which others it can call, whether it can connect to the internet, to the cloud's metadata address and to the Kubernetes API, and which policy decides. It assumes an attacker who can skip the pod's own sidecar. Also at `GET /v1/blast-radius`. It reports only: it opens no incident and changes nothing.
+- **Four policy checks** ([catalog](api/policy-catalog.md)), in `deploy/policies/baseline.yaml`: `network.egress.restricted`, `network.metadata.blocked`, `istio.proxy.no-bypass` and `istio.authz.no-allow-all`.
+- **A lab that checks the report against real traffic**: `deploy/blast-radius/lab.yaml` and `scripts/blast-radius-lab.py`.
+- **Upgrade notes.** The agent now also reads `networkpolicies`. Apply the operator's new `ClusterRole` before its new image; until the agent has the permission, the page shows "unknown" and the two `network.*` checks report `Error`. Server and agents can be upgraded in either order.
+
 ### Added: analyzers
 
 - **Seven analyzers for common production failures** ([catalog](api/analyzer-catalog.md)):

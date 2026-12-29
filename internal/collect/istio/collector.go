@@ -26,6 +26,8 @@ import (
 var (
 	gvrNamespaces       = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
 	gvrServices         = schema.GroupVersionResource{Version: "v1", Resource: "services"}
+	gvrNetworkPolicies  = schema.GroupVersionResource{Group: "networking.k8s.io", Version: "v1", Resource: "networkpolicies"}
+	gvrEndpoints        = schema.GroupVersionResource{Version: "v1", Resource: "endpoints"}
 	gvrPods             = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
 	gvrDestinationRules = schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "destinationrules"}
 	gvrVirtualServices  = schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "virtualservices"}
@@ -67,7 +69,7 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		selector, _, _ := unstructured.NestedStringMap(u.Object, "spec", "selector")
 		snap.Core.Services = append(snap.Core.Services, mesh.Service{
 			Namespace: u.GetNamespace(), Name: u.GetName(), Selector: selector,
-			Ports: servicePorts(u),
+			Ports: servicePorts(u), Type: nestedString(u, "spec", "type"),
 		})
 	}); err != nil {
 		return nil, err
@@ -79,10 +81,16 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		for _, comp := range comps {
 			components[comp]++
 		}
+		ownerKind, ownerName := workload(u)
 		if p, ok := proxy(u, comps); ok {
 			snap.Proxies = append(snap.Proxies, p)
 		}
 		snap.Core.Pods = append(snap.Core.Pods, mesh.Pod{
+			CaptureAnnotations: captureAnnotations(u),
+			ServiceAccount:     nestedString(u, "spec", "serviceAccountName"),
+			APIToken:           mountsAPIToken(u),
+			OwnerKind:          ownerKind, OwnerName: ownerName,
+			IP:        nestedString(u, "status", "podIP"),
 			Namespace: u.GetNamespace(), Name: u.GetName(),
 			Labels: u.GetLabels(), Ready: podReady(u),
 			Phase:            podPhase(u),
@@ -190,6 +198,9 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		return nil, err
 	}
 
+	c.networkPolicies(ctx, snap)
+	c.apiServers(ctx, snap)
+
 	c.optional(ctx, snap, gvrPeerAuths, func(u *unstructured.Unstructured) {
 		pa := istiostate.PeerAuthentication{
 			Namespace: u.GetNamespace(), Name: u.GetName(),
@@ -227,7 +238,7 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		}
 		for _, field := range []string{"targetRef", "targetRefs"} {
 			if _, found, _ := unstructured.NestedFieldNoCopy(u.Object, "spec", field); found {
-				ap.Targeted = true
+				ap.Targeted, ap.TargetRef = true, true
 			}
 		}
 		ap.Action, _, _ = unstructured.NestedString(u.Object, "spec", "action")
@@ -492,6 +503,7 @@ func authzRule(rm map[string]any) istiostate.AuthzRule {
 			}
 		}
 		r.FromTCP = append(r.FromTCP, tcp)
+		r.From = append(r.From, authzSource(src))
 	}
 	to, _, _ := unstructured.NestedSlice(rm, "to")
 	for _, t := range to {

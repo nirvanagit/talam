@@ -52,6 +52,7 @@ var resources = map[string]schema.GroupVersionResource{
 	"DestinationRule": gvr(networking, "destinationrules"), "VirtualService": gvr(networking, "virtualservices"),
 	"Gateway": gvr(networking, "gateways"), "ServiceEntry": gvr(networking, "serviceentries"),
 	"PeerAuthentication": gvr(security, "peerauthentications"), "AuthorizationPolicy": gvr(security, "authorizationpolicies"),
+	"NetworkPolicy": gvr("networking.k8s.io", "networkpolicies"),
 }
 
 // Cluster is a fake cluster that holds one scenario.

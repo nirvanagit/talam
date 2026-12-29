@@ -77,30 +77,39 @@ func splitImage(image string) (base, tag string) {
 
 var cronJobRun = regexp.MustCompile(`-\d{8,10}$`)
 
-// workloadName is the name of what created the pod, the same from one
-// release or run to the next, as Istio names it: the Deployment rather than
-// its ReplicaSet, the CronJob rather than its Job. A pod nothing owns is its own workload.
+// workloadName is the name of what created the pod.
 func workloadName(u *unstructured.Unstructured) string {
+	_, name := workload(u)
+	return name
+}
+
+// workload is the kind and name of what created the pod: the Deployment
+// rather than its ReplicaSet. A pod nothing owns is its own workload.
+func workload(u *unstructured.Unstructured) (kind, name string) {
 	for _, o := range u.GetOwnerReferences() {
 		if o.Controller == nil || !*o.Controller {
 			continue
 		}
-		if len(o.Name) > maxName {
-			break // Kubernetes doesn't check it; no real object has this name
+		if len(o.Name) > maxName || len(o.Kind) > maxName {
+			break // Kubernetes doesn't check them; no real object has these
 		}
 		switch o.Kind {
 		case "ReplicaSet": // of a Deployment, or of an Argo Rollout
-			for _, label := range []string{"pod-template-hash", "rollouts-pod-template-hash"} {
+			for label, kind := range map[string]string{"pod-template-hash": "Deployment", "rollouts-pod-template-hash": "Rollout"} {
 				if hash := u.GetLabels()[label]; hash != "" {
-					return strings.TrimSuffix(o.Name, "-"+hash)
+					if name, ok := strings.CutSuffix(o.Name, "-"+hash); ok {
+						return kind, name
+					}
 				}
 			}
 		case "Job": // of a CronJob, which adds the time of the run
-			return cronJobRun.ReplaceAllString(o.Name, "")
+			if name := cronJobRun.ReplaceAllString(o.Name, ""); name != o.Name {
+				return "CronJob", name
+			}
 		}
-		return o.Name
+		return o.Kind, o.Name
 	}
-	return u.GetName()
+	return "Pod", u.GetName()
 }
 
 // sortedComponents turns the counts into a stable list.

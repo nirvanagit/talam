@@ -37,6 +37,7 @@ message AgentMessage {
     Ack ack = 5;                     // for a PolicySet
     Nack nack = 6;                   // for a PolicySet the agent can't decode
     InventoryReport inventory = 7;   // ADR-0013; only if "inventory.v1" was accepted
+    ReachReport reach = 8;           // ADR-0014; only if "reach.v1" was accepted
     TrafficReport traffic = 10;      // ADR-0015; only if "traffic.v1" was accepted
   }
 }
@@ -265,6 +266,56 @@ message MeshComponent {
   // and its workloads were added up.
   string workload = 4;
   uint32 pods = 5;
+}
+
+// --- Blast radius (ADR-0014) --------------------------------------------------
+
+// ReachReport is state of the world: what each workload could reach if it
+// were taken over, according to the cluster's configuration. It replaces the
+// cluster's previous one.
+message ReachReport {
+  string version = 1; // hash of everything below except scanned_at
+  string nonce = 2;
+  google.protobuf.Timestamp scanned_at = 3;
+  repeated WorkloadReach workloads = 4;
+  // How many workloads the cluster has, if the report was too large to list
+  // them all; otherwise len(workloads).
+  uint32 workloads_total = 5;
+}
+
+message WorkloadReach {
+  string namespace = 1;
+  string kind = 2; // "Deployment", "StatefulSet", ... or "Pod"
+  string name = 3;
+  uint32 pods = 4;
+  string service_account = 5;
+  bool in_mesh = 6;
+  // What makes it reachable from outside the cluster, e.g.
+  // "VirtualService shop/web". Empty if talam knows of nothing.
+  repeated string exposed_by = 7;
+  Access internet = 8;
+  Access metadata = 9;
+  Access kube_api = 10;
+  bool api_token = 11; // a Kubernetes API token is mounted
+  // Counts of the other workloads by verdict; complete even if targets is
+  // cut short.
+  uint32 open = 12;
+  uint32 limited = 13;
+  uint32 unknown = 14;
+  uint32 blocked = 15;
+  repeated ReachTarget targets = 16; // those not blocked, the worst first
+}
+
+message Access {
+  string verdict = 1; // "Blocked", "Unknown", "Limited" or "Open"
+  string why = 2;
+}
+
+message ReachTarget {
+  string namespace = 1;
+  string name = 2;
+  string ports = 3;
+  Access access = 4;
 }
 
 // --- Traffic (ADR-0015) --------------------------------------------------------

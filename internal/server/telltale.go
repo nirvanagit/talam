@@ -367,6 +367,9 @@ func (t *Telltale) Report(stream pb.Telltale_ReportServer) error {
 	if !slices.Contains(accepted, telltale.CapInventory) {
 		t.Store.ForgetInventory(id.cluster)
 	}
+	if !slices.Contains(accepted, telltale.CapReach) {
+		t.Store.ForgetReach(id.cluster)
+	}
 	if !slices.Contains(accepted, telltale.CapTraffic) {
 		t.Store.TrafficOff(id.cluster)
 	}
@@ -401,7 +404,7 @@ func (t *Telltale) awaitHello(ctx context.Context, in <-chan recvResult) (*pb.He
 // server implements. Check IDs are recorded, not negotiated.
 func acceptedCapabilities(offered []string) []string {
 	var out []string
-	for _, c := range []string{telltale.CapReport, telltale.CapPolicy, telltale.CapProbe, telltale.CapTools, telltale.CapFollowUps, telltale.CapInventory, telltale.CapTraffic} {
+	for _, c := range []string{telltale.CapReport, telltale.CapPolicy, telltale.CapProbe, telltale.CapTools, telltale.CapFollowUps, telltale.CapInventory, telltale.CapReach, telltale.CapTraffic} {
 		if slices.Contains(offered, c) {
 			out = append(out, c)
 		}
@@ -514,6 +517,8 @@ func (s *session) handle(m *pb.AgentMessage) error {
 		return s.applyCompliance(msg.Compliance)
 	case *pb.AgentMessage_Inventory:
 		return s.applyInventory(msg.Inventory)
+	case *pb.AgentMessage_Reach:
+		return s.applyReach(msg.Reach)
 	case *pb.AgentMessage_Traffic:
 		return s.applyTraffic(msg.Traffic)
 	case *pb.AgentMessage_Ack:
@@ -651,6 +656,26 @@ func (s *session) applyInventory(m *pb.InventoryReport) error {
 	}
 	if changed {
 		s.log.Info("telltale: inventory stored", "version", m.GetVersion(), "components", len(components))
+	}
+	return s.ackDurable(m.GetNonce(), m.GetVersion())
+}
+
+// applyReach stores what each workload could reach (ADR-0014), then ACKs. It
+// replaces the cluster's previous report.
+func (s *session) applyReach(m *pb.ReachReport) error {
+	workloads, err := telltale.ReachFromProto(m)
+	if err != nil {
+		return s.nack("reach", m.GetNonce(), m.GetVersion(), err.Error())
+	}
+	var changed bool
+	if err := s.apply(func() {
+		changed = s.t.Store.SetReach(s.rs.cluster, &ReachEntry{ScannedAt: m.GetScannedAt().AsTime(), Version: m.GetVersion(),
+			Total: int(m.GetWorkloadsTotal()), Workloads: workloads})
+	}); err != nil {
+		return err
+	}
+	if changed {
+		s.log.Info("telltale: blast radius stored", "version", m.GetVersion(), "workloads", len(workloads))
 	}
 	return s.ackDurable(m.GetNonce(), m.GetVersion())
 }
