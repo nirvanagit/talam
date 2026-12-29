@@ -16,8 +16,10 @@ This page is for v0.2.0 and later. Agents, people and scripts all need credentia
 
 ## 1. Install talam
 
+`VERSION` is the release to install.
+
 ```bash
-VERSION=v0.2.0   # the release you're installing
+VERSION=v0.2.0
 BASE=https://github.com/nirvanagit/talam/releases/download/$VERSION
 
 kubectl apply -f $BASE/talam-crds.yaml
@@ -39,25 +41,32 @@ talam-server needs a certificate, used on both its ports, and two lists of token
 
 Run these on a trusted machine. The CA key and the tokens stay in `./telltale`. Keep that directory safe, or delete it once the Secrets exist: you'll need the CA key again only to issue a new server certificate.
 
+Create a CA, and a certificate for every name agents reach the server by. `CLUSTER` is the name the console shows for this cluster.
+
 ```bash
 NS=talam-system
-CLUSTER=this-cluster   # the name the console shows for this cluster
+CLUSTER=this-cluster
 umask 077
 
-# A CA, and a certificate for every name agents reach the server by
 talamctl telltale ca -out telltale/ca
 talamctl telltale server-cert -ca telltale/ca -out telltale/server \
   -hosts talam-server.$NS.svc,talam-server.$NS.svc.cluster.local,localhost
 kubectl -n $NS create secret generic talam-server-tls --type=kubernetes.io/tls \
   --from-file=tls.crt=telltale/server/tls.crt --from-file=tls.key=telltale/server/tls.key
+```
 
-# A token for this cluster. talamctl prints only its hash.
+In the same terminal, create a token for this cluster. `talamctl` prints only its hash.
+
+```bash
 HASH=$(talamctl telltale token -out telltale/$CLUSTER.token)
 kubectl -n $NS create secret generic talam-agent-tokens --from-literal=$CLUSTER=$HASH
 kubectl -n $NS create secret generic talam-agent-credentials \
   --from-file=token=telltale/$CLUSTER.token --from-file=ca.crt=telltale/ca/ca.crt
+```
 
-# A REST API token for yourself. talamctl prints the entry the server needs.
+Then create a REST API token for yourself. `talamctl` prints the entry the server needs.
+
+```bash
 talamctl auth token -roles approver -clusters '*' -out telltale/me.token > telltale/me.entry
 kubectl -n $NS create secret generic talam-api-tokens --from-file=your-name=telltale/me.entry
 
@@ -113,9 +122,9 @@ YAML
 
 talam-server can read only the Secret its Role names, `talam-llm-credentials`. If your `ModelBinding` uses another name, add it to `resourceNames` in the `talam-server` Role.
 
-talam-server picks up a `ModelBinding` within 30 seconds. Wait that long before the next step: an incident gets its explanation when it opens, and a failed one isn't tried again.
+talam-server picks up a `ModelBinding` within 30 seconds. Wait that long before the next step, so that the first incidents are explained right away. talam retries [explanations that failed](components/server/README.md#when-an-llm-call-fails).
 
-Without a credential, talam still scans, opens incidents and checks policies, but explanations and proposals fail. See [`ModelBinding`](api/crds.md#modelbinding) for other providers.
+Without a credential, talam still scans, opens incidents and checks policies, but explanations and proposals fail. **v0.2.0 and earlier still send each new incident's evidence, including resource names and settings, to Anthropic without a key.** Anthropic refuses the request, but the evidence has left your network. To prevent that on these versions, block talam-server's outbound access to `api.anthropic.com`. Later versions send nothing without a key. See [`ModelBinding`](api/crds.md#modelbinding) for other providers.
 
 ## 4. Deploy the agent for this cluster
 
@@ -143,10 +152,15 @@ kubectl get talamagent this-cluster \
   -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason} {.message}{"\n"}{end}'
 ```
 
-`Connected` should be `True`. `Superseded` is `True` if another agent is using the same token, and `ReportsAccepted` is `False` if the server refused a report. If the agent can't connect, `message` says why, for example `Unauthenticated` for a token the server doesn't know, or a certificate error for a CA that didn't sign the server's certificate. To check the token and CA from your machine without involving the agent, run:
+`Connected` should be `True`. `Superseded` is `True` if another agent is using the same token, and `ReportsAccepted` is `False` if the server refused a report. If the agent can't connect, `message` says why, for example `Unauthenticated` for a token the server doesn't know, or a certificate error for a CA that didn't sign the server's certificate. To check the token and CA from your machine without involving the agent, forward the port in a second terminal and leave it running:
 
 ```bash
-kubectl -n talam-system port-forward svc/talam-server 9443:9443 &
+kubectl -n talam-system port-forward svc/talam-server 9443:9443
+```
+
+Then run:
+
+```bash
 talamctl telltale ping -address localhost:9443 -server-name talam-server.talam-system.svc \
   -ca telltale/ca/ca.crt -token telltale/$CLUSTER.token
 ```
@@ -234,11 +248,14 @@ If you have several clusters:
    ```bash
    kubectl wait talamagent/this-cluster --for=condition=Connected --timeout=120s
    ```
-4. Remove the old resources. Do this only after step 3: until the `TalamAgent` owns them, deleting the `MeshDiagnostics` deletes the agent.
+4. Remove the old resources. Do this only after step 3: until the `TalamAgent` owns them, deleting the `MeshDiagnostics` deletes the agent. The first command must print `TalamAgent`; if it doesn't, stop there.
 
    ```bash
    kubectl get deploy -n talam-system -l talam.dev/component=agent \
-     -o jsonpath='{.items[*].metadata.ownerReferences[*].kind}'   # must print TalamAgent
+     -o jsonpath='{.items[*].metadata.ownerReferences[*].kind}'
+   ```
+
+   ```bash
    kubectl delete crd meshdiagnostics.talam.dev meshincidents.talam.dev meshresolutions.talam.dev
    ```
 
@@ -262,11 +279,10 @@ To roll back before step 4, delete the `TalamAgent`, then apply v0.1.0's `talam-
 kubectl delete talamagents --all --wait
 kubectl delete -f $BASE/talam-install.yaml
 kubectl delete -f $BASE/talam-crds.yaml
-# Agent RBAC created by an operator older than v0.1.0, which didn't set owners:
 kubectl delete clusterrole,clusterrolebinding -l talam.dev/managed-by=talam-operator
 ```
 
-Each `TalamAgent` owns the agent objects the operator created for it: the Deployment, ServiceAccount, Role and RoleBinding, and the cluster-wide ClusterRole and ClusterRoleBinding. Deleting it lets Kubernetes garbage-collect them. Deleting `talam-install.yaml` removes the `talam-system` namespace, and with it talam-server's volume and all its history. Deleting `talam-crds.yaml` removes every remaining talam object. The last command finds nothing on a cluster that only ever ran v0.1.0 or later.
+Each `TalamAgent` owns the agent objects the operator created for it: the Deployment, ServiceAccount, Role and RoleBinding, and the cluster-wide ClusterRole and ClusterRoleBinding. Deleting it lets Kubernetes garbage-collect them. Deleting `talam-install.yaml` removes the `talam-system` namespace, and with it talam-server's volume and all its history. Deleting `talam-crds.yaml` removes every remaining talam object. The last command removes agent RBAC created by an operator older than v0.1.0, which didn't set owners. It finds nothing on a cluster that only ever ran v0.1.0 or later.
 
 ## Related
 
