@@ -62,7 +62,11 @@ type Store struct {
 	// Clusters is what the server knows about each cluster's agent and its
 	// Telltale stream (ADR-0010), by authenticated cluster identity.
 	Clusters map[string]*ClusterRecord `json:"clusters"`
-	seq      int
+	// LLMRetries holds the LLM steps that are running or failed, by incident ID.
+	LLMRetries map[string]*LLMRetry `json:"llmRetries"`
+	// llmProvider counts the changes of LLM provider since the start.
+	llmProvider int
+	seq         int
 	// dirty is set by Record, which doesn't write the file itself: trace
 	// events arrive several per LLM round, and rewriting the whole store for
 	// each would block ingest. Flush (periodic, and at shutdown) or the next
@@ -139,6 +143,9 @@ func (s *Store) initMaps() {
 	}
 	if s.Clusters == nil {
 		s.Clusters = map[string]*ClusterRecord{}
+	}
+	if s.LLMRetries == nil {
+		s.LLMRetries = map[string]*LLMRetry{}
 	}
 }
 
