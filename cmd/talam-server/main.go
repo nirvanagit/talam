@@ -131,6 +131,7 @@ func main() {
 		} else {
 			resolver.Dynamic = dyn
 			resolver.Core = core
+			resolver.OnChange = func() { store.RestartLLMRetries(time.Now()) }
 			go resolver.Start(context.Background(), 30*time.Second)
 			log.Info("watching ModelBinding for LLM provider selection", "namespace", *bindingNamespace, "name", *bindingName)
 
@@ -219,6 +220,7 @@ func main() {
 	} else {
 		log.Warn("telltale disabled (-telltale-addr is empty): no agent can report")
 	}
+	go orchestrator.RunRetries(ctx)
 	flushed := make(chan struct{})
 	go func() {
 		store.StartFlusher(ctx, 5*time.Second)

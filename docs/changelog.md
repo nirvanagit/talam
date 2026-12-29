@@ -8,7 +8,7 @@ All notable changes to talam are documented here. This project follows [semantic
 
 - **Unusual traffic on the Security page** ([ADR-0015](decisions/0015-traffic-watch.md)). Set `spec.telemetry.enabled: true` in a `TalamAgent`, and its agent reads Envoy's request counters every minute. After learning a cluster's normal calls for 7 days, talam-server records workloads that call something new, reach a new outside address or send unencrypted calls. Bursts of refused or not-found requests are recorded from the start. Also at `GET /v1/security/events` and in `/metrics`. Off by default; nothing is blocked and no incident is opened. To use it, apply the new `TalamAgent` CRD and upgrade the operator, the agent and the server.
 
-## [v0.2.0] — 2026-12-28
+## [v0.2.0] — 2026-12-29
 
 **Secure connections, and more to find.** The REST API, the console and agent connections are encrypted and need a token. Incidents live on the server, a second server can stand by, and the server can look at any cluster through its agent. Seven new analyzers cover common production failures, and the console shows which clusters run an Istio version with a published vulnerability.
 
@@ -94,6 +94,7 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 
 ### Fixed
 
+- **A failed LLM call is tried again.** Before, an incident whose explanation failed kept the error until it resolved and came back, even after you added a working key. talam now retries up to 4 times over about 80 minutes, and at once when the ModelBinding or its key changes. See [retries](components/server/README.md#when-an-llm-call-fails).
 - **A reply from the LLM that was cut off is no longer used.** It could be stored as if it were a whole explanation. Replies may now be up to 8,192 tokens, because current models spend part of that on thinking.
 - **`mtls-mismatch` sees a `tls` setting without a mode.** Istio reads that as DISABLE; talam read it as not set.
 - **`missing-subset` finds the DestinationRules of external hosts.** Istio also looks for them in the namespace of the host's ServiceEntry, so talam reported subsets as missing that weren't.
@@ -102,7 +103,6 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 ### Known limitations
 
 - `TalamAgent.spec.scanInterval` has no effect, as in v0.1.0: every agent scans every 30 seconds.
-- An incident whose explanation failed, for example because there was no LLM credential yet, isn't explained again until it resolves and comes back.
 - An incident that comes back gets no new proposal if it already has one that wasn't rejected and didn't fail. The old patch is then refused if the resource has changed.
 
 ## [v0.1.0] — 2026-12-28
