@@ -322,9 +322,9 @@ func (s *Store) ingestLocked(cluster string, findings []mesh.Finding, resolvable
 			})
 			continue
 		}
-		if inc.State == api.IncidentResolved {
+		reopened := inc.State == api.IncidentResolved
+		if reopened {
 			inc.State = api.IncidentOpen
-			newIncidents = append(newIncidents, *inc)
 			s.traceLocked(inc.ID, api.TraceEvent{
 				Kind: api.TraceIncidentReopened, Actor: "agent:" + f.Cluster,
 				Summary: fmt.Sprintf("%s reported %s on %s again", f.Cluster, f.AnalyzerID, f.Resource),
@@ -336,6 +336,9 @@ func (s *Store) ingestLocked(cluster string, findings []mesh.Finding, resolvable
 			inc.Findings = inc.Findings[len(inc.Findings)-maxFindingsPerIncident:]
 		}
 		inc.LastSeen = f.DetectedAt
+		if reopened { // with the finding that reopened it, for the LLM
+			newIncidents = append(newIncidents, *inc)
+		}
 	}
 
 	// Auto-resolve open incidents this report no longer contains, except

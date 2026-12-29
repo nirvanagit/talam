@@ -66,8 +66,8 @@ kubectl -n $NS rollout restart deploy/talam-server
 Use `kubectl create`, not `kubectl apply`, for Secrets: `apply` copies their data into an annotation.
 
 - **More clusters.** Create a token for each one, add its hash as another key of `talam-agent-tokens`, and give its agent a `talam-agent-credentials` Secret with its own token. A remote agent needs to reach port 9443 only. Add the server's external name to `-hosts` if agents reach it through a load balancer. A cluster is identified only by its token.
-- **Rotating a token.** Add the new token's hash to that cluster's key, on a line of its own after the old one. A key holds at most two hashes; with more, the server refuses the cluster. Replace the agent's Secret; the agent reconnects with the new token within seconds. Then remove the old hash. The server sees a change to `talam-agent-tokens` after about a minute: the kubelet updates the mounted Secret, and the server rereads it every 10 seconds.
-- **Revoking a cluster.** Delete its key from `talam-agent-tokens`. Its stream ends when the server sees the change, after about a minute, and it can't reconnect. If it's urgent, also run `kubectl -n $NS rollout restart deploy/talam-server`.
+- **Rotating a token.** Add the new token's hash to that cluster's key, on a line of its own after the old one. A key holds at most two hashes; with more, the server refuses the cluster. Replace the agent's Secret; the agent reconnects with the new token within seconds. Then remove the old hash. The server sees a change to `talam-agent-tokens` within about two minutes: the kubelet updates the mounted Secret, and the server rereads it every 10 seconds.
+- **Revoking a cluster.** Delete its key from `talam-agent-tokens`. Its stream ends when the server sees the change, within about two minutes, and it can't reconnect. If it's urgent, also run `kubectl -n $NS rollout restart deploy/talam-server`.
 - **Renewing the server certificate.** It's valid for 365 days, and no agent can connect once it expires. talam-server warns in its log during the last 30 days, and `talamctl stats` shows `telltaleCertNotAfter`. Run the `server-cert` command above again with the same CA, then replace the Secret. Agents and the server need no restart:
 
   ```bash
@@ -88,7 +88,7 @@ Each key of `talam-api-tokens` is a **principal**: a person or a system. talam r
 
 `-clusters` is `*` or a comma-separated list. A principal sees nothing of other clusters: their incidents and proposals look like they don't exist. Policies apply to the whole fleet, so every principal can read them.
 
-To add, rotate or revoke a principal, edit the Secret as for agent tokens above. The server sees the change after about a minute, and a console session ends with the token that opened it. A malformed entry is refused as a whole, and the server's log says which principal and why.
+To add, rotate or revoke a principal, edit the Secret as for agent tokens above. The server sees the change within about two minutes, and a console session ends with the token that opened it. A malformed entry is refused as a whole, and the server's log says which principal and why.
 
 ## 3. Give talam-server an LLM credential
 
@@ -111,6 +111,8 @@ YAML
 ```
 
 talam-server can read only the Secret its Role names, `talam-llm-credentials`. If your `ModelBinding` uses another name, add it to `resourceNames` in the `talam-server` Role.
+
+talam-server picks up a `ModelBinding` within 30 seconds. Wait that long before the next step: an incident gets its explanation when it opens, and a failed one isn't tried again.
 
 Without a credential, talam still scans, opens incidents and checks policies, but explanations and proposals fail. See [`ModelBinding`](api/crds.md#modelbinding) for other providers.
 

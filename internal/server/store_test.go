@@ -122,6 +122,9 @@ func TestIngestReopensResolvedIncident(t *testing.T) {
 	if len(news) != 1 {
 		t.Fatalf("reopening a resolved incident should be treated as new for LLM purposes, got %d", len(news))
 	}
+	if f := news[0].Findings; len(f) != 2 || !f[1].DetectedAt.Equal(t0.Add(time.Hour)) || !news[0].LastSeen.Equal(t0.Add(time.Hour)) {
+		t.Errorf("the LLM must get the finding that reopened the incident, got %+v", f)
+	}
 	incidents := s.ListIncidents("")
 	if incidents[0].State != api.IncidentOpen {
 		t.Fatalf("expected incident reopened, got %+v", incidents[0])
