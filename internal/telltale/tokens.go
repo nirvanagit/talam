@@ -33,6 +33,8 @@ const (
 	// CapInventory: the agent reports which mesh versions the cluster runs
 	// (ADR-0013), once the server has accepted it.
 	CapInventory = "inventory.v1"
+	// CapTraffic: the agent reports who calls whom (ADR-0015).
+	CapTraffic = "traffic.v1"
 	// CapCheckPrefix advertises one policy check the agent can evaluate,
 	// e.g. "check:istio.mtls.strict".
 	CapCheckPrefix = "check:"

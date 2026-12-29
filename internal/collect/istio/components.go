@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -103,4 +104,23 @@ func sortedComponents(counts map[mesh.MeshComponent]int) []mesh.MeshComponent {
 			cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Workload, b.Workload))
 	})
 	return out
+}
+
+// proxy returns the pod's Envoy if traffic counts can be read from it. A
+// pod on the host's network has the node's address, so what answers there
+// may not be its proxy.
+func proxy(u *unstructured.Unstructured, comps []mesh.MeshComponent) (mesh.Proxy, bool) {
+	ip := nestedString(u, "status", "podIP")
+	if podPhase(u) != "Running" || ip == "" || hostNetwork(u) {
+		return mesh.Proxy{}, false
+	}
+	for _, c := range comps {
+		if c.Component != mesh.ComponentSidecar && c.Component != mesh.ComponentGateway {
+			continue
+		}
+		started, _ := time.Parse(time.RFC3339, nestedString(u, "status", "startTime"))
+		return mesh.Proxy{Namespace: u.GetNamespace(), Pod: u.GetName(), UID: string(u.GetUID()), Workload: c.Workload,
+			IP: ip, Gateway: c.Component == mesh.ComponentGateway, StartedAt: started}, true
+	}
+	return mesh.Proxy{}, false
 }

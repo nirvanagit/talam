@@ -37,6 +37,7 @@ message AgentMessage {
     Ack ack = 5;                     // for a PolicySet
     Nack nack = 6;                   // for a PolicySet the agent can't decode
     InventoryReport inventory = 7;   // ADR-0013; only if "inventory.v1" was accepted
+    TrafficReport traffic = 10;      // ADR-0015; only if "traffic.v1" was accepted
   }
 }
 
@@ -264,6 +265,56 @@ message MeshComponent {
   // and its workloads were added up.
   string workload = 4;
   uint32 pods = 5;
+}
+
+// --- Traffic (ADR-0015) --------------------------------------------------------
+
+// TrafficReport is who called whom, counted by Envoy since the agent
+// started. The counts only grow, so a report that is lost or replaced by a
+// newer one loses nothing: the server takes the difference between two
+// reports of the same epoch.
+message TrafficReport {
+  string version = 1; // hash of everything below except observed_at
+  string nonce = 2;
+  google.protobuf.Timestamp observed_at = 3;
+  // Changes when the counts start again from zero: at an agent restart.
+  string epoch = 4;
+  repeated TrafficEdge edges = 5;
+  // How many proxies the agent should read, and how many it couldn't at its
+  // last attempt. What those saw is missing.
+  uint32 proxies = 6;
+  uint32 unreachable = 7;
+  // Set if there were more edges than the agent keeps or a report holds.
+  bool truncated = 8;
+}
+
+// TrafficEdge is the calls from one workload to one destination. Paths,
+// methods, headers and addresses of callers are never sent.
+message TrafficEdge {
+  // The caller. Empty if the proxy doesn't know it: it sent no mutual TLS,
+  // or called an ingress gateway from outside.
+  string source_namespace = 1;
+  string source_workload = 2;
+  // The identity in the caller's certificate, e.g.
+  // "spiffe://cluster.local/ns/shop/sa/web". Empty without mutual TLS; the
+  // caller's name is then only what it claimed.
+  string source_principal = 3;
+  string destination_namespace = 4;
+  string destination_workload = 5;
+  // Set instead of a destination workload for calls that leave the mesh's
+  // known workloads: a host name, an address, or "unknown".
+  string outside = 6;
+  Encryption encryption = 7;
+  uint64 requests = 8;   // HTTP and gRPC
+  uint64 denied = 9;     // of those, answered 401 or 403
+  uint64 not_found = 10; // of those, answered 404
+  uint64 connections = 11; // TCP
+}
+
+enum Encryption {
+  ENCRYPTION_UNSPECIFIED = 0; // the proxy that counted can't tell
+  ENCRYPTION_MUTUAL_TLS = 1;
+  ENCRYPTION_NONE = 2;
 }
 
 // --- Tools ------------------------------------------------------------------

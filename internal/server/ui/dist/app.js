@@ -330,6 +330,57 @@ function renderSecurity(sec) {
   ] : empty('No bulletins read yet.'));
 }
 
+// --- Unusual traffic (ADR-0015) --------------------------------------------
+
+const eventText = {
+  'new-caller': 'New caller', 'new-outside': 'New outside address', 'plaintext': 'Unencrypted calls',
+  'denied': 'Many refused calls', 'not-found': 'Many calls to missing pages',
+};
+const eventHelp = {
+  'new-caller': 'called something in the cluster it never called before',
+  'new-outside': 'called an address outside the mesh it never called before',
+  'plaintext': 'sent calls without mutual TLS, which it did not do before',
+  'denied': 'got many 401 or 403 answers',
+  'not-found': 'got many 404 answers, as when someone looks for pages that might exist',
+};
+
+function trafficEvent(e) {
+  const name = e.sourceWorkload ? `${e.sourceNamespace}/${e.sourceWorkload}` : 'Unknown caller';
+  return h('tr', null,
+    h('td', { class: 'nowrap' }, badge(e.kind === 'new-caller' && !e.wide ? 'Info' : 'Warning', eventText[e.kind] || e.kind)),
+    h('td', null, h('strong', null, name), ' ' + (eventHelp[e.kind] || ''),
+      e.wide && h('div', null, 'It reached many new destinations, as when something is looking around.'),
+      h('div', { class: 'muted' }, e.sourcePrincipal ? 'Identity proven by its certificate: ' + e.sourcePrincipal
+        : e.sourceWorkload ? 'The name is not proven by a certificate.' : 'It sent no certificate, or came from outside the cluster.')),
+    h('td', { class: 'res' }, e.targets.slice(0, 5).map((t) => h('div', null, t)),
+      e.targets.length > 5 && h('details', null, h('summary', null, `${e.targets.length - 5} more`), e.targets.slice(5).map((t) => h('div', null, t)))),
+    h('td', null, e.count || ''),
+    h('td', { class: 'nowrap' }, fmtTime(e.firstSeen), e.lastSeen !== e.firstSeen && h('div', { class: 'muted' }, 'last ' + fmtTime(e.lastSeen))));
+}
+
+function renderTraffic(list) {
+  fill('#security-events', [
+    h('div', { class: 'muted' }, 'Recorded from the request counts of Envoy proxies. talam blocks nothing: decide yourself whether a call is expected.'),
+    ...list.map((c) => h('div', { class: 'row mt-s' },
+      h('div', { class: 'top' },
+        h('strong', null, c.cluster),
+        c.learningUntil && badge('Info', 'learning until ' + fmtTime(c.learningUntil)),
+        c.outOfDateSince && badge('stale', 'no new counts since ' + fmtTime(c.outOfDateSince)),
+        c.unreachable > 0 && badge('stale', `${c.unreachable} of ${c.proxies} proxies can't be read`),
+        c.truncated && badge('stale', 'incomplete: too many different calls'),
+        h('span', { class: 'spacer' }),
+        c.reported && h('span', { class: 'muted' }, `${c.knownCalls} known calls`)),
+      !c.reported
+        ? h('div', { class: 'muted' }, 'Off. Set spec.telemetry.enabled in the TalamAgent to turn it on.')
+        : [
+          c.learningUntil && h('div', { class: 'muted' }, 'Learning which calls are normal. New calls are recorded as unusual after that; bursts of refused or missing-page calls already are.'),
+          c.events.length
+            ? h('table', null, h('tr', null, ['What', 'Who', 'Called', 'Calls', 'When'].map((t) => h('th', null, t))), c.events.map(trafficEvent))
+            : h('div', { class: 'muted' }, 'Nothing unusual recorded.'),
+        ])),
+  ]);
+}
+
 // --- Refresh loop -----------------------------------------------------------
 
 // Changes at every sign-in and sign-out. An answer that was asked for by the
@@ -340,8 +391,8 @@ async function refresh() {
   if (!me) return;
   const at = signedInSince;
   try {
-    const [stats, incidents, proposals, compliance, policies, security] = await Promise.all([
-      j('/v1/stats'), j('/v1/incidents'), j('/v1/proposals'), j('/v1/compliance'), j('/v1/policies'), j('/v1/security'),
+    const [stats, incidents, proposals, compliance, policies, security, traffic] = await Promise.all([
+      j('/v1/stats'), j('/v1/incidents'), j('/v1/proposals'), j('/v1/compliance'), j('/v1/policies'), j('/v1/security'), j('/v1/security/events'),
     ]);
     if (at !== signedInSince) return;
     $('#provider').textContent = 'LLM: ' + (stats.llmProvider || 'unresolved');
@@ -360,6 +411,7 @@ async function refresh() {
     if (changed('compliance', compliance)) renderCompliance(compliance);
     if (changed('policies', policies)) renderPolicies(policies);
     if (changed('security', security)) renderSecurity(security);
+    if (changed('traffic', traffic)) renderTraffic(traffic);
     await renderIncidentDetail();
   } catch (e) {
     if (at !== signedInSince) return;
@@ -382,7 +434,7 @@ function showLogin() {
   for (const k of Object.keys(rendered)) delete rendered[k];
   // Leave no cluster data on a signed-out page.
   ['#stats', '#incidents', '#incident-detail', '#proposals', '#compliance', '#policies',
-    '#security-sources', '#security-clusters', '#security-bulletins'].forEach((s) => fill(s, []));
+    '#security-sources', '#security-clusters', '#security-events', '#security-bulletins'].forEach((s) => fill(s, []));
   $('#app').hidden = true;
   $('#user').hidden = true;
   $('#login').hidden = false;

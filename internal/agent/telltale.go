@@ -53,6 +53,8 @@ type TelltaleClient struct {
 	Checks []string
 	// OnPolicySet installs a set the server pushed. An error NACKs it.
 	OnPolicySet func(policy.PolicySet) error
+	// Traffic says this agent reports who calls whom (ADR-0015).
+	Traffic bool
 	// Tools, if set, answers the server's tool calls on a Tools stream.
 	Tools ToolServer
 	// LLMFollowUps tells the server its LLM may choose calls. The tool
@@ -75,10 +77,11 @@ type TelltaleClient struct {
 	findings   slot
 	compliance slot
 	inventory  slot
-	// inventoryOK is whether the server on the current stream takes
-	// inventory reports; one that predates them ends the stream instead.
-	inventoryOK bool
-	state       ClientState
+	traffic    slot
+	// accepted is what the server on the current stream takes. One that
+	// predates a kind of report would end the stream on it.
+	accepted []string
+	state    ClientState
 }
 
 // wakeCh signals the connected session that a report is waiting.
@@ -103,7 +106,7 @@ type ClientState struct {
 // about it. At most one report per kind is in flight; a newer report
 // replaces a waiting one rather than queueing behind it.
 type slot struct {
-	latest   proto.Message // *pb.FindingsReport, *pb.ComplianceReport or *pb.InventoryReport
+	latest   proto.Message // *pb.FindingsReport, *pb.ComplianceReport, *pb.InventoryReport or *pb.TrafficReport
 	version  string
 	acked    string // last version the server ACKed (on any stream)
 	nacked   string // last version the server NACKed: not resent on this stream
@@ -158,13 +161,23 @@ func (c *TelltaleClient) SubmitInventory(r *pb.InventoryReport) {
 	c.submit(&c.inventory, r, r.GetVersion())
 }
 
+// SubmitTraffic makes r the latest traffic report. Never blocks.
+func (c *TelltaleClient) SubmitTraffic(r *pb.TrafficReport) {
+	c.submit(&c.traffic, r, r.GetVersion())
+}
+
 // slots are the reports the client sends, in sending order.
 func (c *TelltaleClient) slots() []namedSlot {
-	return []namedSlot{{"findings", &c.findings}, {"compliance", &c.compliance}, {"inventory", &c.inventory}}
+	return []namedSlot{
+		{"findings", "", &c.findings}, {"compliance", "", &c.compliance},
+		{"inventory", telltale.CapInventory, &c.inventory}, {"traffic", telltale.CapTraffic, &c.traffic},
+	}
 }
 
 type namedSlot struct {
 	kind string
+	// needs is the capability the server must have accepted, "" for none.
+	needs string
 	*slot
 }
 
@@ -353,6 +366,9 @@ func (c *TelltaleClient) session(ctx context.Context) (o outcome) {
 		return o
 	}
 	caps := []string{telltale.CapReport, telltale.CapPolicy, telltale.CapInventory}
+	if c.Traffic {
+		caps = append(caps, telltale.CapTraffic)
+	}
 	if c.Tools != nil {
 		caps = append(caps, telltale.CapTools)
 		if c.LLMFollowUps {
@@ -424,7 +440,7 @@ func (c *TelltaleClient) session(ctx context.Context) (o outcome) {
 	// rolled back, or its size limit raised, since it refused it. Streams
 	// are rate-limited by backoff and the maximum stream age, so this can't
 	// loop hot.
-	c.inventoryOK = slices.Contains(welcome.GetCapabilities(), telltale.CapInventory)
+	c.accepted = welcome.GetCapabilities()
 	for _, s := range c.slots() {
 		s.inflight, s.resend, s.nacked = nil, true, ""
 	}
@@ -606,7 +622,7 @@ func (s *clientSession) next(sl namedSlot) (*pb.AgentMessage, error) {
 	c := s.c
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if sl.slot == &c.inventory && !c.inventoryOK {
+	if sl.needs != "" && !slices.Contains(c.accepted, sl.needs) {
 		return nil, nil
 	}
 	if sl.latest == nil || sl.inflight != nil || sl.version == sl.nacked {
@@ -640,6 +656,12 @@ func (s *clientSession) next(sl namedSlot) (*pb.AgentMessage, error) {
 			c.Log.Warn("telltale: inventory report over the size limit; sending totals per version without workload names")
 		}
 		msg = &pb.AgentMessage{Msg: &pb.AgentMessage_Inventory{Inventory: r}}
+	case *pb.TrafficReport:
+		r.Nonce = nonce
+		if telltale.TrimTrafficReport(r, s.maxBytes-1024) {
+			c.Log.Warn("telltale: traffic report over the size limit; the least used connections are missing")
+		}
+		msg = &pb.AgentMessage{Msg: &pb.AgentMessage_Traffic{Traffic: r}}
 	}
 	sl.inflight = &inflight{nonce: nonce, version: sl.version, at: time.Now()}
 	sl.resend = false

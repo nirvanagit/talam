@@ -36,6 +36,7 @@ type TelltaleConfig struct {
 	MaxStreamAge            time.Duration // 30m, ±10% jitter: bounds how long a revoked token keeps working
 	HelloTimeout            time.Duration // 10s: a stream must say Hello within this
 	MaxConcurrentSetups     int           // 16: streams between connect and Welcome
+	TrafficLearning         time.Duration // 7 days: how long a cluster's calls are learned before new ones are events
 }
 
 func (c TelltaleConfig) withDefaults() TelltaleConfig {
@@ -56,6 +57,9 @@ func (c TelltaleConfig) withDefaults() TelltaleConfig {
 	}
 	if c.MaxConcurrentSetups == 0 {
 		c.MaxConcurrentSetups = 16
+	}
+	if c.TrafficLearning == 0 {
+		c.TrafficLearning = 7 * 24 * time.Hour // covers calls made once a week
 	}
 	return c
 }
@@ -394,7 +398,7 @@ func (t *Telltale) awaitHello(ctx context.Context, in <-chan recvResult) (*pb.He
 // server implements. Check IDs are recorded, not negotiated.
 func acceptedCapabilities(offered []string) []string {
 	var out []string
-	for _, c := range []string{telltale.CapReport, telltale.CapPolicy, telltale.CapProbe, telltale.CapTools, telltale.CapFollowUps, telltale.CapInventory} {
+	for _, c := range []string{telltale.CapReport, telltale.CapPolicy, telltale.CapProbe, telltale.CapTools, telltale.CapFollowUps, telltale.CapInventory, telltale.CapTraffic} {
 		if slices.Contains(offered, c) {
 			out = append(out, c)
 		}
@@ -507,6 +511,8 @@ func (s *session) handle(m *pb.AgentMessage) error {
 		return s.applyCompliance(msg.Compliance)
 	case *pb.AgentMessage_Inventory:
 		return s.applyInventory(msg.Inventory)
+	case *pb.AgentMessage_Traffic:
+		return s.applyTraffic(msg.Traffic)
 	case *pb.AgentMessage_Ack:
 		if msg.Ack.GetNonce() == s.pushedNonce && msg.Ack.GetVersion() == s.pushedVersion {
 			t.Store.PolicySetSent(s.rs.cluster, msg.Ack.GetVersion(), true)
@@ -642,6 +648,26 @@ func (s *session) applyInventory(m *pb.InventoryReport) error {
 	}
 	if changed {
 		s.log.Info("telltale: inventory stored", "version", m.GetVersion(), "components", len(components))
+	}
+	return s.ackDurable(m.GetNonce(), m.GetVersion())
+}
+
+// applyTraffic merges who called whom into what is known about the cluster
+// (ADR-0015), then ACKs. Counts alone may not be on disk yet: they are totals,
+// so the next report repeats them.
+func (s *session) applyTraffic(m *pb.TrafficReport) error {
+	report, err := telltale.TrafficFromProto(m)
+	if err != nil {
+		return s.nack("traffic", m.GetNonce(), m.GetVersion(), err.Error())
+	}
+	var events int
+	if err := s.apply(func() {
+		events = s.t.Store.ApplyTraffic(s.rs.cluster, report, s.t.cfg.TrafficLearning)
+	}); err != nil {
+		return err
+	}
+	if events > 0 {
+		s.log.Info("telltale: unusual traffic recorded", "newEvents", events)
 	}
 	return s.ackDurable(m.GetNonce(), m.GetVersion())
 }

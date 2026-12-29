@@ -316,3 +316,43 @@ type SecurityBulletin struct {
 	Unclear          []string `json:"unclear,omitempty"`
 	AffectedClusters []string `json:"affectedClusters,omitempty"`
 }
+
+// TrafficStatus is what is known about one cluster's traffic (ADR-0015),
+// served by GET /v1/security/events. Events are recorded, never acted on.
+type TrafficStatus struct {
+	Cluster string `json:"cluster"`
+	// Reported is false when the agent sends no traffic counts: telemetry
+	// is off in its TalamAgent, or the agent is older than this feature.
+	Reported bool `json:"reported"`
+	// LearningUntil is set while the cluster's normal calls are being
+	// learned. Until then new calls aren't events.
+	LearningUntil *time.Time `json:"learningUntil,omitempty"`
+	// OutOfDateSince is set when the newest reading is old.
+	OutOfDateSince *time.Time `json:"outOfDateSince,omitempty"`
+	KnownCalls     int        `json:"knownCalls"`
+	Proxies        int        `json:"proxies"`
+	// Unreachable proxies couldn't be read; what they saw is missing.
+	Unreachable int `json:"unreachable"`
+	// Truncated is true if there were more calls than the agent keeps.
+	Truncated bool           `json:"truncated,omitempty"`
+	Events    []TrafficEvent `json:"events"`
+}
+
+// TrafficEvent is something unusual one caller did.
+type TrafficEvent struct {
+	ID string `json:"id"`
+	// Kind is "new-caller", "new-outside", "plaintext", "denied" or
+	// "not-found".
+	Kind            string    `json:"kind"`
+	FirstSeen       time.Time `json:"firstSeen"`
+	LastSeen        time.Time `json:"lastSeen"`
+	SourceNamespace string    `json:"sourceNamespace,omitempty"`
+	SourceWorkload  string    `json:"sourceWorkload,omitempty"`
+	// SourcePrincipal is proven by the caller's certificate. Without it the
+	// caller's name is only what it claimed.
+	SourcePrincipal string   `json:"sourcePrincipal,omitempty"`
+	Targets         []string `json:"targets"`
+	Count           uint64   `json:"count,omitempty"`
+	// Wide is true when one caller reached 5 or more new destinations.
+	Wide bool `json:"wide,omitempty"`
+}

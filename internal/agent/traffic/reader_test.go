@@ -1,0 +1,193 @@
+package traffic
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	pb "github.com/nirvanagit/talam/api/telltale/v1"
+	"github.com/nirvanagit/talam/pkg/mesh"
+)
+
+var (
+	web  = mesh.Proxy{Namespace: "shop", Pod: "web-1", UID: "u-web", Workload: "web"}
+	api  = mesh.Proxy{Namespace: "shop", Pod: "api-1", UID: "u-api", Workload: "api"}
+	edgy = mesh.Proxy{Namespace: "istio-system", Pod: "gw-1", UID: "u-gw", Workload: "gw", Gateway: true}
+)
+
+func onlyShop(ns, name string) bool { return ns == "shop" && (name == "web" || name == "api") }
+
+// line is a sample as Istio 1.30 writes it, with the labels that matter.
+func line(n int, labels string) string {
+	return fmt.Sprintf("istio_requests_total{%s,destination_cluster=\"Kubernetes\"} %d\n", labels, n)
+}
+
+const (
+	fromWeb = `reporter="destination",source_workload="web",source_workload_namespace="shop",source_principal="spiffe://cluster.local/ns/shop/sa/web",destination_workload="api",destination_workload_namespace="shop",destination_service_name="api",connection_security_policy="mutual_tls"`
+	webCert = "spiffe://cluster.local/ns/shop/sa/web"
+)
+
+func one(t *testing.T, text string, p mesh.Proxy) (mesh.TrafficPair, mesh.TrafficCounts, bool) {
+	t.Helper()
+	got, err := parse(strings.NewReader(text), p, onlyShop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) > 1 {
+		t.Fatalf("got %v", got)
+	}
+	for k, v := range got {
+		return k, v, true
+	}
+	return mesh.TrafficPair{}, mesh.TrafficCounts{}, false
+}
+
+func TestParse(t *testing.T) {
+	ok, denied, missing := fromWeb+`,response_code="200"`, fromWeb+`,response_code="403"`, fromWeb+`,response_code="404"`
+	pair, n, _ := one(t, "# TYPE istio_requests_total counter\n"+line(5, ok)+line(2, denied)+line(3, missing), api)
+	if want := (mesh.TrafficPair{SourceNamespace: "shop", SourceWorkload: "web", SourcePrincipal: webCert,
+		DestinationNamespace: "shop", DestinationWorkload: "api", Encryption: mesh.EncryptionMutualTLS}); pair != want {
+		t.Errorf("pair = %+v", pair)
+	}
+	if n != (mesh.TrafficCounts{Requests: 10, Denied: 2, NotFound: 3}) {
+		t.Errorf("counts = %+v", n)
+	}
+
+	// A pod's proxy is believed only about its own pod.
+	forged := strings.ReplaceAll(ok, `destination_workload="api"`, `destination_workload="payments"`)
+	if pair, _, _ := one(t, line(1, forged), api); pair.DestinationWorkload != "api" {
+		t.Errorf("forged destination accepted: %+v", pair)
+	}
+	// The certificate's namespace wins over the label.
+	forged = strings.ReplaceAll(ok, `source_workload_namespace="shop"`, `source_workload_namespace="admin"`)
+	if pair, _, _ := one(t, line(1, forged), api); pair.SourceNamespace != "shop" {
+		t.Errorf("forged source namespace accepted: %+v", pair)
+	}
+
+	plain := `reporter="destination",source_workload="unknown",source_workload_namespace="unknown",source_principal="unknown",connection_security_policy="none",response_code="200"`
+	if pair, _, _ := one(t, line(1, plain), api); pair.Encryption != mesh.EncryptionNone || pair.SourceWorkload != "" {
+		t.Errorf("plaintext: %+v", pair)
+	}
+
+	src := func(ns, wl, service, name string) string {
+		return fmt.Sprintf(`reporter="source",destination_workload_namespace=%q,destination_workload=%q,destination_service=%q,destination_service_name=%q,response_code="404"`, ns, wl, service, name)
+	}
+	if pair, _, found := one(t, line(1, src("shop", "api", "api.shop.svc.cluster.local", "api")), web); found {
+		t.Errorf("counted twice: %+v", pair)
+	}
+	if pair, _, _ := one(t, line(1, src("legacy", "old", "old.legacy.svc.cluster.local", "old")), web); pair.DestinationWorkload != "old" || pair.SourceWorkload != "web" {
+		t.Errorf("destination without a proxy: %+v", pair)
+	}
+	if pair, _, _ := one(t, line(1, src("unknown", "unknown", "1.2.3.4", "PassthroughCluster")), web); pair.Outside != "1.2.3.4" {
+		t.Errorf("outside: %+v", pair)
+	}
+	if pair, _, _ := one(t, line(1, src("unknown", "unknown", "unknown", "unknown")), edgy); pair.DestinationWorkload != "gw" || pair.SourceWorkload != "" {
+		t.Errorf("no route at a gateway: %+v", pair)
+	}
+	tcp := `istio_tcp_connections_opened_total{reporter="source",destination_workload="unknown",destination_service="unknown",destination_service_name="PassthroughCluster"} 4` + "\n"
+	if pair, n, _ := one(t, tcp, web); pair.Outside != "unknown" || n.Connections != 4 {
+		t.Errorf("tcp: %+v %+v", pair, n)
+	}
+}
+
+func TestParseRefusesGarbage(t *testing.T) {
+	for _, s := range []string{
+		`istio_requests_total{a="b} 1`, `istio_requests_total{a="b"} x`, `istio_requests_total{a="b"} -1`, `istio_requests_total{a="b"}`,
+		`istio_requests_total{a="b"} NaN`, `istio_requests_total{`, `istio_requests_total{x="` + strings.Repeat("y", maxLine) + `"} 1`,
+	} {
+		if got, err := parse(strings.NewReader(s), api, onlyShop); err == nil {
+			t.Errorf("%.40q: accepted as %v", s, got)
+		}
+	}
+	labels, n, err := parseSample(`m{a="q\"\\\n",b=""} 1.2e+02 1700000000`)
+	if err != nil || n != 120 || labels["a"] != "q\"\\\n" {
+		t.Errorf("got %q %d %v", labels, n, err)
+	}
+}
+
+type sink struct{ last *pb.TrafficReport }
+
+func (s *sink) SubmitTraffic(r *pb.TrafficReport) { s.last = r }
+
+func newReader(output map[string]string) (*Reader, *sink) {
+	s := &sink{}
+	r := &Reader{Sink: s, Log: slog.New(slog.DiscardHandler), fetch: func(_ context.Context, p mesh.Proxy) (io.ReadCloser, error) {
+		text, ok := output[p.UID]
+		if !ok {
+			return nil, errors.New("refused")
+		}
+		return io.NopCloser(strings.NewReader(text)), nil
+	}}
+	r.init()
+	return r, s
+}
+
+func TestReaderCountsOnlyWhatHappensWhileItRuns(t *testing.T) {
+	out := map[string]string{}
+	r, s := newReader(out)
+	ctx := context.Background()
+	requests := func() uint64 {
+		t.Helper()
+		if len(s.last.Edges) != 1 {
+			t.Fatalf("edges = %v", s.last.Edges)
+		}
+		return s.last.Edges[0].Requests
+	}
+	at := func(n int) string { return line(n, fromWeb+`,response_code="200"`) }
+
+	// The pod is older than the agent: its history is an edge, not calls.
+	old := api
+	old.StartedAt = r.started.Add(-time.Hour)
+	r.SetProxies([]mesh.Proxy{old})
+	out[old.UID] = at(100)
+	if r.round(ctx); requests() != 0 {
+		t.Errorf("history counted: %d", requests())
+	}
+	out[old.UID] = at(107)
+	if r.round(ctx); requests() != 7 {
+		t.Errorf("got %d, want 7", requests())
+	}
+	// Its proxy restarts and counts from zero.
+	out[old.UID] = at(2)
+	if r.round(ctx); requests() != 9 {
+		t.Errorf("got %d, want 9", requests())
+	}
+	// It can't be read for a while: nothing is lost, and it's reported.
+	delete(out, old.UID)
+	if r.round(ctx); requests() != 9 || s.last.Unreachable != 1 || s.last.Proxies != 1 {
+		t.Errorf("unreachable: %v", s.last)
+	}
+	out[old.UID] = at(5)
+	if r.round(ctx); requests() != 12 || s.last.Unreachable != 0 {
+		t.Errorf("got %d, want 12", requests())
+	}
+	// A new pod of the same workload: all its calls are new. The old one is
+	// gone and its calls stay counted.
+	fresh := api
+	fresh.UID, fresh.StartedAt = "u-api-2", r.started.Add(time.Minute)
+	r.SetProxies([]mesh.Proxy{fresh})
+	out[fresh.UID] = at(3)
+	if r.round(ctx); requests() != 15 {
+		t.Errorf("got %d, want 15", requests())
+	}
+}
+
+func TestReaderIsBounded(t *testing.T) {
+	out := map[string]string{}
+	r, s := newReader(out)
+	var b strings.Builder
+	for i := range maxEdges + 10 {
+		b.WriteString(line(1, fmt.Sprintf(`reporter="source",destination_workload="unknown",destination_service="host-%d",destination_service_name="PassthroughCluster",response_code="200"`, i)))
+	}
+	out[web.UID] = b.String()
+	r.SetProxies([]mesh.Proxy{web})
+	r.round(context.Background())
+	if len(s.last.Edges) > maxEdges || !s.last.Truncated {
+		t.Errorf("%d edges, truncated %t", len(s.last.Edges), s.last.Truncated)
+	}
+}
