@@ -102,6 +102,18 @@ func (h *Health) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 		gauge("talam_mesh_pods_known_exploited", "Pods running a mesh version with a vulnerability on CISA's exploited list.", int64(exploited))
 		gauge("talam_mesh_pods_unassessed", "Pods running a mesh version that couldn't be checked for vulnerabilities.", int64(unknown))
 		gauge("talam_vulnerability_sources_failing", "Vulnerability sources whose last read failed.", int64(failing))
+		events, unreachable := 0, 0
+		now := time.Now()
+		for _, t := range store.TrafficStatuses(store.ClusterStatuses(connected, nil), 0, now) {
+			unreachable += t.Unreachable
+			for _, e := range t.Events {
+				if now.Sub(e.LastSeen) < 24*time.Hour {
+					events++
+				}
+			}
+		}
+		gauge("talam_traffic_events_last_day", "Unusual traffic events seen in the last 24 hours.", int64(events))
+		gauge("talam_traffic_proxies_unreachable", "Proxies whose traffic counts couldn't be read.", int64(unreachable))
 		persist := int64(1)
 		if store.Durable() != nil {
 			persist = 0

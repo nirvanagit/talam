@@ -167,6 +167,86 @@ type MeshComponent struct {
 	Pods      int    `json:"pods"`
 }
 
+// Proxy is one pod's Envoy.
+type Proxy struct {
+	Namespace string `json:"namespace"`
+	Pod       string `json:"pod"`
+	UID       string `json:"uid"`
+	// Workload is what created the pod, as in MeshComponent.
+	Workload string `json:"workload"`
+	IP       string `json:"ip"`
+	// Gateway is true for a proxy with no application next to it.
+	Gateway bool `json:"gateway"`
+	// StartedAt is status.startTime.
+	StartedAt time.Time `json:"startedAt"`
+}
+
+// Encryption of a call, as the proxy that counted it saw it.
+type Encryption string
+
+const (
+	EncryptionUnknown   Encryption = "unknown" // counted by the caller's proxy, which can't tell
+	EncryptionMutualTLS Encryption = "mutual_tls"
+	EncryptionNone      Encryption = "none"
+)
+
+// TrafficPair is who calls what (ADR-0015).
+type TrafficPair struct {
+	// The caller; empty if the proxy doesn't know it.
+	SourceNamespace string `json:"sourceNamespace,omitempty"`
+	SourceWorkload  string `json:"sourceWorkload,omitempty"`
+	// SourcePrincipal is the identity in the caller's certificate. Without
+	// it, the names above are only what the caller claimed.
+	SourcePrincipal      string `json:"sourcePrincipal,omitempty"`
+	DestinationNamespace string `json:"destinationNamespace,omitempty"`
+	DestinationWorkload  string `json:"destinationWorkload,omitempty"`
+	// Outside is set instead of a destination workload for calls to
+	// something that isn't a known workload: a host, an address or "unknown".
+	Outside    string     `json:"outside,omitempty"`
+	Encryption Encryption `json:"encryption"`
+}
+
+// Reporter is the workload whose proxy counted the pair, as namespace/name:
+// the destination's if it has one, else the caller's. What a pair says is
+// only as good as that proxy.
+func (p TrafficPair) Reporter() string {
+	if p.Outside != "" || (p.Encryption == EncryptionUnknown && p.SourceWorkload != "") {
+		return p.SourceNamespace + "/" + p.SourceWorkload
+	}
+	return p.DestinationNamespace + "/" + p.DestinationWorkload
+}
+
+// TrafficCounts only grow while the agent runs.
+type TrafficCounts struct {
+	Requests    uint64 `json:"requests"`    // HTTP and gRPC
+	Denied      uint64 `json:"denied"`      // answered 401 or 403
+	NotFound    uint64 `json:"notFound"`    // answered 404
+	Connections uint64 `json:"connections"` // TCP
+	// How many of Denied and NotFound came in bursts.
+	DeniedInBursts   uint64 `json:"deniedInBursts,omitempty"`
+	NotFoundInBursts uint64 `json:"notFoundInBursts,omitempty"`
+}
+
+// Since returns what was counted after last. Counts that went down started
+// again from zero, so all of them are new.
+func (c TrafficCounts) Since(last TrafficCounts) TrafficCounts {
+	if c.Requests < last.Requests || c.Denied < last.Denied || c.NotFound < last.NotFound || c.Connections < last.Connections ||
+		c.DeniedInBursts < last.DeniedInBursts || c.NotFoundInBursts < last.NotFoundInBursts {
+		return c
+	}
+	return TrafficCounts{
+		Requests: c.Requests - last.Requests, Denied: c.Denied - last.Denied,
+		NotFound: c.NotFound - last.NotFound, Connections: c.Connections - last.Connections,
+		DeniedInBursts: c.DeniedInBursts - last.DeniedInBursts, NotFoundInBursts: c.NotFoundInBursts - last.NotFoundInBursts,
+	}
+}
+
+// TrafficEdge is a pair and its counts.
+type TrafficEdge struct {
+	TrafficPair
+	TrafficCounts
+}
+
 // MeshSnapshot is a point-in-time view of collected mesh state, built once per
 // scan tick and handed to every registered analyzer for its backend.
 // BackendState holds the backend-specific portion (e.g. *istio.State); the
@@ -180,6 +260,9 @@ type MeshSnapshot struct {
 	// Components is which mesh software the cluster runs, by workload and
 	// version (ADR-0013).
 	Components []MeshComponent `json:"components,omitempty"`
+	// Proxies is the running Envoy proxies the agent can read traffic counts
+	// from (ADR-0015).
+	Proxies []Proxy `json:"proxies,omitempty"`
 	// Unavailable lists resources (by plural name, e.g. "namespaces") the
 	// collector couldn't list this tick, with the error. Only resources the
 	// analyzers don't depend on may be missing; whatever reads them must

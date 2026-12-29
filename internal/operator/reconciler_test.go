@@ -389,3 +389,20 @@ func TestConnectedIsUnknownWhileTheAgentIsNotRunning(t *testing.T) {
 		t.Errorf("Connected = %v, Superseded = %v without a running agent", c, s)
 	}
 }
+
+// Reading the mesh's traffic counts is the cluster owner's choice.
+func TestTelemetryIsOffUnlessTurnedOn(t *testing.T) {
+	for _, on := range []bool{false, true} {
+		rec, core := newTestReconciler(t)
+		ta := newTestTalamAgent("kind-local")
+		if on {
+			_ = unstructured.SetNestedField(ta.Object, true, "spec", "telemetry", "enabled")
+		}
+		if err := rec.reconcileOne(context.Background(), ta); err != nil {
+			t.Fatal(err)
+		}
+		if got := slices.Contains(deployment(t, core).Containers[0].Args, "-telemetry"); got != on {
+			t.Errorf("enabled = %t: flag set = %t", on, got)
+		}
+	}
+}
