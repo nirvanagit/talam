@@ -4,20 +4,31 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [v0.2.0] — 2026-12-28
+
+**Secure connections, and more to find.** The REST API, the console and agent connections are encrypted and need a token. Incidents live on the server, a second server can stand by, and the server can look at any cluster through its agent. Seven new analyzers cover common production failures.
+
+**This release breaks v0.1.0 setups.** Agents need new credentials, the REST API and console need HTTPS and a token, and `MeshDiagnostics` is now `TalamAgent`. Follow [Upgrade from v0.1.0](install.md#upgrade-from-v010); incidents and proposals are kept.
+
+Still a preview: there is no single sign-on, rate limiting, backup or retention yet.
+
 ### Changed — Breaking
 
-Every connection to talam-server is now encrypted and authenticated, and incidents live on the server only ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md)). To upgrade an existing v0.1.0 install, follow [Upgrade from v0.1.0](install.md#upgrade-from-v010).
+The design is in [ADR-0010](decisions/0010-telltale-agent-server-protocol.md).
 
 - **The REST API and console need HTTPS and a token.** Port 8443 no longer accepts plain HTTP. Create principals with `talamctl auth token` in the `talam-api-tokens` Secret; without it nobody has access. Requests that send `decidedBy` or `appliedBy` get `400`, because those names now come from the token.
 - **`MeshDiagnostics` is renamed to `TalamAgent`**, without `spec.serverEndpoint`. Create a `TalamAgent` with the same name and the operator takes over the running agent.
 - **`MeshIncident` and `MeshResolution` are removed**, with the agent's sync loops. A system that watched `MeshResolution` now [claims approved proposals over the REST API](concepts/remediation-flow.md#hand-off-to-the-system-that-applies-the-fix) and reports the outcome there.
 - **`talamctl`**: `approve` and `reject` no longer take a name. `-server` must be an `https://` URL. Set `-token-file` and `-ca-file`, or `TALAM_TOKEN_FILE` and `TALAM_CA_FILE`.
-- **Flags.** Server: new `-tls-dir` (a separate certificate for REST and the console; default: the Telltale one), `-api-tokens-dir`, `-health-addr`, `-leader-elect` and `-leader-elect-namespace`. `/healthz` moved to port 8081. Agent: `-server`, `-namespace`, `-sync-interval` and `-reconcile-interval` are gone; new `-talamagent`.
+- **Flags.** Server: new `-tls-dir` (a separate certificate for REST and the console; default: the Telltale one), `-api-tokens-dir`, `-health-addr`, `-leader-elect` and `-leader-elect-namespace`. `/healthz` moved to port 8081. Agent: `-server`, `-namespace`, `-sync-interval` and `-reconcile-interval` are gone; new `-talamagent`, `-tools`, `-tools-*` and `-mcp-*`, which the operator sets.
 - **Decisions and outcomes must be explicit.** `POST …/decision` without `approve` and `POST …/outcome` without `success` get `400`. Before, a missing field meant "reject" or "failed".
+- **Other REST changes.** Any unknown field in a request body gets `400`. A successful `POST …/outcome` returns `204`, not `200`. Only the principal that reported an outcome can correct it; anyone else gets `409`. A decision on an unknown proposal returns `404`, not `409`. Proposals have a new state, `InProgress`.
 - **talam-server needs the Kubernetes API server.** It exits if it can't renew its lease for 10 seconds, even as the only replica, and serves again once the API server is back. A single-replica install can opt out with `-leader-elect=false`; see [install](install.md#7-optional-a-standby-server).
-- **`talam-mesh-mcp` is gone.** The agent serves its tools. Delete the old deployment when you upgrade ([install](install.md#upgrade-from-v010)); there is no `mesh-mcp` image any more.
+- **`talam-mesh-mcp` is gone.** The agent serves its tools. Delete the old deployment when you upgrade; there is no `mesh-mcp` image any more.
 - **`MCPServer` belongs to the agent's cluster and namespace** and is read by the agent. `spec.toolset` is removed; `spec.tools` lists the tools to expose, and without it none is. Its Secret's name must start with `talam-mcp-`.
-- **RBAC.** The agent lost its Role in `talam-system` and gained access to the status of its own `TalamAgent`. The server gained access to one Lease.
+- **RBAC.** The agent's Role in `talam-system` no longer covers `MeshIncident` and `MeshResolution`; it now reads `MCPServer` objects and updates their status. The agent can also update the status of its own `TalamAgent`. The server can create Leases and update its own, and no longer reads `MCPServer`.
 
 Agents talk to talam-server over **Telltale**: one gRPC stream that the agent opens, encrypted with TLS 1.3 and authenticated with a per-cluster token. Agents from v0.1.0 can't report to this server, and agents from this release can't report to a v0.1.0 server.
 
@@ -30,7 +41,7 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 - **talam-server reads one Secret by name:** `talam-llm-credentials`. Before, its Role could read every Secret in `talam-system`, which would now include a co-located agent's plaintext token. If your `ModelBinding` names another Secret, add it to the Role's `resourceNames`.
 - **Agent pods** run as a non-root user (65532), with a read-only root filesystem and every capability dropped. The talam-server container also has a read-only root filesystem and drops every capability.
 
-### Added
+### Added: connections, access and the server
 
 - **Tools over Telltale.** talam-server looks at an incident's cluster through read-only MCP tools the agent serves, so explanations use live state in every cluster, not only the server's own. Eight tools return selected fields of Istio resources, Services and pods. The agent enforces `TalamAgent.spec.tools` (namespaces, calls per minute) and logs every call. See [the agent's tools](components/agent/tools.md).
 - **LLM follow-up calls, off by default.** With `spec.tools.llmFollowUps: true`, the LLM may choose up to 3 more tool calls per incident before it explains it. The trace shows each request before it is sent.
@@ -54,27 +65,22 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 - `make proto-breaking` (in CI) refuses an incompatible change to `telltale.proto`. `ResourceRef` has an API `group`, so a Gateway API `Gateway` and an Istio `Gateway` can't share an incident.
 - `make deploy` creates the Telltale credentials for the local kind cluster once (`scripts/telltale-credentials.sh`) and keeps them on later runs.
 
-### Added
+### Added: analyzers
 
-- **Five analyzers for common production failures** ([catalog](api/analyzer-catalog.md)):
-  - `istio.virtualservice.missing-subset`: a route names a subset the DestinationRule in effect doesn't define (503 `NC`).
+- **Seven analyzers for common production failures** ([catalog](api/analyzer-catalog.md)):
+  - `istio.virtualservice.missing-subset`: a route names a subset the DestinationRule in effect doesn't define (503 `NC`). It picks that rule the way istiod does, including `exportTo`, `workloadSelector`, wildcard hosts and merging. For a VirtualService bound to gateways, it evaluates the gateway pods.
+  - `istio.virtualservice.host-conflict`: a second VirtualService for the same host in the same namespace, which Istio silently ignores.
   - `istio.peerauth.mtls-mismatch`: a DestinationRule disables or replaces Istio mTLS toward STRICT workloads (connection resets).
   - `istio.authz.deny-all-shadow`: a DENY policy with an empty rule overrides ALLOW policies (403).
+  - `istio.authz.http-rule-on-tcp`: an AuthorizationPolicy rule with HTTP attributes applies to a port Istio proxies as TCP. A DENY rule then refuses more connections than intended, and an ALLOW rule never matches.
   - `istio.sidecar.injection-skew`: pods in an injection-enabled namespace running without a proxy.
-  - `istio.virtualservice.host-conflict`: a second VirtualService for the same host in the same namespace, which Istio silently ignores.
+  - `istio.service.no-ready-endpoints`: a Service or routed subset whose pods exist but none has been ready for 10 minutes, including pods stuck Pending (503 `UH`, "no healthy upstream").
+- **Fewer false incidents from the v0.1.0 analyzers.** `orphaned-subset` and `unbound-selector` count pods that are starting as live, so a rollout no longer opens and then resolves an incident. `dangling-host` no longer reports VirtualServices that Istio ignores.
 - **Scenario lab** (`deploy/scenarios`, `make scenarios`): each misconfiguration on a live kind cluster next to a healthy namespace, showing what a client actually gets.
-- **Fewer false incidents**, found by the scenario lab:
-  - `orphaned-subset` and `unbound-selector` opened and then resolved an incident whenever a pod was still starting during a rollout. They now count pods that are starting as live.
-  - `missing-subset` and `dangling-host` no longer report VirtualServices that Istio ignores.
-- The collector reads DestinationRule TLS modes (rule, port and subset level), VirtualService destination subsets, ports and `exportTo`, AuthorizationPolicy selectors and empty rules, Service ports with their target ports, and each pod's `sidecar.istio.io/inject` annotation and `hostNetwork`.
-- **Two more analyzers** ([catalog](api/analyzer-catalog.md)):
-  - `istio.authz.http-rule-on-tcp`: an AuthorizationPolicy rule with HTTP attributes applies to a port Istio proxies as TCP. A DENY rule then refuses every TCP connection (Critical), or every one matching its remaining source or `when` conditions (Warning); an ALLOW rule never matches TCP, so connections are refused when no other rule allows them (Warning).
-  - `istio.service.no-ready-endpoints`: a Service or routed subset whose pods exist but none has been ready for 10 minutes, including pods stuck Pending (503 `UH`, "no healthy upstream"). The grace period keeps rollouts and first deploys from opening incidents.
-- **More precise existing analyzers:**
-  - `missing-subset` picks the DestinationRule in effect the way istiod does, including `exportTo`, `workloadSelector`, wildcard hosts and merging. It now reports a rule kept private to another namespace, and a workload-selector rule that leaves the other clients in its namespace without any rule. For a VirtualService bound to gateways, it evaluates the gateway pods.
-  - `mtls-mismatch` resolves named `targetPort`s through container port names, and reads a subset's own `portLevelSettings`. A port-level entry without TLS now resets TLS to auto, as in istiod, where it was reported as the rule's mode. Of two wildcard rules, only the more specific applies, and a wildcard rule outside the root namespace no longer applies mesh-wide.
-- The collector also reads each pod's named container ports, creation and start times, Ready transition time and whether it's terminating; Service port names, `appProtocol` and protocol; DestinationRule `exportTo`, `workloadSelector`, creation time and subset port-level settings; and, per AuthorizationPolicy rule, which HTTP-only attributes and TCP conditions it uses (attribute names and ports only, no values).
-- **Scenario lab:** `12`/`13`/`14` (subset hidden by `exportTo` from sidecars or from the ingress gateway, or by a workload-selector rule), `22` (wildcard specificity, a trap), `25` (now also a named `targetPort`), `50`/`51` (HTTP-only DENY and ALLOW rules on a TCP port) and `60` (a routed subset that never becomes ready).
+
+### Known limitations
+
+- `TalamAgent.spec.scanInterval` has no effect, as in v0.1.0: every agent scans every 30 seconds.
 
 ## [v0.1.0] — 2026-12-28
 
@@ -217,7 +223,7 @@ None (initial release).
 - [ ] Analyzer support for Linkerd, Amazon Mesh
 - [ ] Auto-*approval* policies (`spec.approved` set automatically for allowlisted low-risk classes — still never applied by talam itself, see [ADR-0007](decisions/0007-agent-never-applies-remediation.md)); GitOps-native mode (proposals rendered as PRs)
 - [ ] Cluster federation (multi-cluster incident correlation)
-- [ ] Authenticated agent↔server transport and console ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md))
+- [x] Authenticated agent↔server transport and console, in v0.2.0 ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md))
 - [ ] More policy checks, admin-written CEL checks, compliance history
 - [ ] Slack/email notifications
 - [ ] Prometheus metrics (scan latency, proposal quality, apply success rate)

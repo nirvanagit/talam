@@ -13,7 +13,7 @@ This repository is organized as a **documentation graph**, not a flat wiki. Ever
 
 ## Install a release
 
-Apply `talam-crds.yaml`, then `talam-install.yaml`, from the [release](https://github.com/nirvanagit/talam/releases), create the credentials, and create a `TalamAgent` for the cluster. [`docs/install.md`](docs/install.md) has the commands. v0.1.0 has no authentication, so keep that release on a trusted network ([SECURITY.md](SECURITY.md)).
+Apply `talam-crds.yaml`, then `talam-install.yaml`, from the [release](https://github.com/nirvanagit/talam/releases), create the credentials, and create a `TalamAgent` for the cluster. [`docs/install.md`](docs/install.md) has the commands. To move from v0.1.0, which has no authentication, follow its [upgrade steps](docs/install.md#upgrade-from-v010).
 
 ## Run it locally
 
@@ -42,7 +42,7 @@ talam-agent also serves read-only [tools](docs/components/agent/tools.md) to tal
 
 ## Status
 
-v0.1.0 is the first release, a preview: talam-agent, talam-server, talam-operator and talam-mesh-mcp, eight Istio analyzers ([catalog](docs/api/analyzer-catalog.md)), each checked against a live cluster by the scenario lab (`make scenarios`), three built-in policy checks, and the console. v0.1.0 has no authentication; `main` authenticates and encrypts every connection, and has the mesh-mcp tools in the agent. See the [changelog](docs/changelog.md) and [roadmap](docs/roadmap.md).
+v0.2.0 is a preview: talam-agent, talam-server and talam-operator, with an encrypted and authenticated REST API, console and agent connection; ten Istio analyzers ([catalog](docs/api/analyzer-catalog.md)), three built-in policy checks, and the console. The scenario lab (`make scenarios`) shows the failures on a live cluster. See the [changelog](docs/changelog.md) and [roadmap](docs/roadmap.md).
 
 ## License
 

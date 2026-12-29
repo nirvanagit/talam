@@ -15,7 +15,7 @@ Only the latest release gets security fixes while talam is pre-1.0.
 
 These are documented design gaps, not vulnerabilities to report:
 
-- **v0.1.0** has no authentication or encryption at all. Anyone who can reach talam-server's port 8443 can read incidents and approve proposals. Keep it on a trusted network, or run `main`, where every connection is encrypted and authenticated.
-- On `main`, API tokens don't expire by themselves, and there is no single sign-on, rate limiting or lockout. Keep port 8443 off the public internet.
+- **v0.1.0** has no authentication or encryption at all. Anyone who can reach talam-server's port 8443 can read incidents and approve proposals. Keep it on a trusted network, or [upgrade](docs/install.md#upgrade-from-v010) to v0.2.0, where the REST API, the console and agent connections are encrypted and authenticated.
+- In v0.2.0, API tokens don't expire by themselves, and there is no single sign-on, rate limiting or lockout. Keep port 8443 off the public internet.
 - Port 8081 (`/healthz`, `/readyz`, `/metrics`) is plain HTTP without authentication. It returns counts only, and the Service doesn't expose it.
-- The investigation trace stores LLM prompts and responses and MCP tool results. See the [security model](docs/concepts/security-model.md).
+- The investigation trace stores LLM prompts and responses and tool results. See the [security model](docs/concepts/security-model.md).

@@ -1,4 +1,4 @@
-# Analyzer catalog (v0.1 scope)
+# Analyzer catalog
 
 **Related:** reads [`../concepts/analyzer-interface.md`](../concepts/analyzer-interface.md); read by [`../components/agent/README.md`](../components/agent/README.md), [`crds.md`](crds.md)
 

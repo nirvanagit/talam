@@ -18,7 +18,7 @@ metadata:
   name: default
 spec:
   meshBackend: istio
-  scanInterval: 5m
+  scanInterval: 5m   # no effect yet: agents scan every 30 seconds
   telltale:
     address: talam-server.platform.svc:9443
     credentialsSecret: talam-agent-credentials

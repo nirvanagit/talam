@@ -15,29 +15,42 @@ talam is in active development. Here's what's planned.
 - ✅ MCP-backed evidence enrichment
 - ✅ Audit trail: the investigation trace, decisions and outcomes in talam-server's store (a JSON file on a PersistentVolumeClaim in v0.1); `MeshIncident`/`MeshResolution` mirror state into each cluster
 - ✅ Kubernetes-native configuration (MeshDiagnostics, MCPServer, ModelBinding)
-- ✅ Policies and compliance reports, and the console with the investigation trace (listed under v0.2 below, shipped early in v0.1.0)
+- ✅ Policies and compliance reports, and the console with the investigation trace (planned for v0.2, shipped early in v0.1.0)
 - ✅ Published multi-arch images, an install bundle, CI, and an Apache-2.0 license
 
 **Known limitations:**
-- Istio only (other meshes supported in v0.2+)
+- Istio only (other meshes are planned)
 - Manual approval required, and closing the loop needs an external system subscribed to `MeshResolution` in-cluster — no such system, no automatic apply, only the `kubectl` escape hatch
-- Single cluster per agent (federation in v0.2)
+- Single cluster per agent (federation is planned)
 - Agent↔server transport and the console are plain HTTP with no authentication (fixed in v0.2 by [ADR-0010](decisions/0010-telltale-agent-server-protocol.md)). Run v0.1.0 on a trusted network.
 - talam-server is a single replica with a JSON file store on one PersistentVolumeClaim; no backup or retention until the Postgres store
 
 ---
 
-## v0.2 (Q4 2026)
+## v0.2 (v0.2.0, released 2026-12-28)
 
-**Secure connections, multi-mesh support and richer external-system integration.**
+**Secure connections and access control ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md)), and seven more analyzers.**
 
-### Telltale and access control ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md))
-- [x] One encrypted, authenticated gRPC stream per agent, with a token per cluster
-- [x] HTTPS and API tokens for the console, `talamctl` and external systems, with roles and cluster scope
-- [x] Standby server replica with leader election
-- [x] Claim and lease for approved proposals, so two systems never apply the same fix
-- [x] Incident state on the server only: `MeshIncident` and `MeshResolution` removed, `MeshDiagnostics` renamed to `TalamAgent`
-- [x] Mesh tools served by the agent over the same connection, and capped LLM follow-up questions
+- ✅ One encrypted, authenticated gRPC stream per agent, with a token per cluster
+- ✅ HTTPS and API tokens for the console, `talamctl` and external systems, with roles and cluster scope
+- ✅ Standby server replica with leader election
+- ✅ Claim and lease for approved proposals, so two systems never apply the same fix
+- ✅ Incident state on the server only: `MeshIncident` and `MeshResolution` removed, `MeshDiagnostics` renamed to `TalamAgent`
+- ✅ Mesh tools served by the agent over the same connection, and capped LLM follow-up questions
+- ✅ Seven analyzers for common production failures, and the scenario lab that checks each against a live cluster ([catalog](api/analyzer-catalog.md))
+- ✅ Metrics endpoint for incidents, proposals and connected clusters
+
+**Known limitations:**
+- Istio only
+- One active server at a time, with a JSON file store on one volume; no backup or retention until the Postgres store
+- No single sign-on, rate limiting or token expiry
+- `TalamAgent.spec.scanInterval` has no effect; agents scan every 30 seconds
+
+---
+
+## Next
+
+**Multi-mesh support and richer external-system integration.** Planned for v0.2 at first; not in v0.2.0.
 
 ### Multi-Mesh
 - [ ] Analyzer backend for Linkerd
@@ -54,7 +67,6 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 
 ### Fleet Management
 - [ ] Multi-cluster federation: correlate incidents across clusters
-- [ ] Central server sees all incidents from all agents
 - [ ] Proposal consistency: same incident type gets same fix everywhere
 - [ ] Cross-cluster dependency detection (e.g., "service A calls service B")
 
@@ -105,7 +117,7 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 - [ ] Remediation templates (parameterized fixes)
 
 ### Governance
-- [ ] RBAC integration: only approved users can see certain clusters
+- [ ] Single sign-on (roles and cluster scope shipped in v0.2.0)
 - [ ] Audit log archival (export to S3/GCS)
 - [ ] Compliance mappings: tag policies with the CIS / NIST controls they evidence, and export reports per framework
 
