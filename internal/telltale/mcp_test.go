@@ -107,9 +107,31 @@ func TestMCPTransportDoesNotWaitForAPeerThatStoppedReading(t *testing.T) {
 	if err := conn.Write(context.Background(), msg); !errors.Is(err, errNotReading) || !errors.Is(tr.Err(), errNotReading) {
 		t.Errorf("Write: %v, Err: %v", err, tr.Err())
 	}
-	if err := conn.Write(context.Background(), msg); !errors.Is(err, io.ErrClosedPipe) {
+	if err := conn.Write(context.Background(), msg); !errors.Is(err, errNotReading) {
 		t.Errorf("after the session ended: %v", err)
 	}
+}
+
+// slow is a stream whose peer reads, but takes a while for each frame.
+type slow struct{ stuck }
+
+func (s slow) Send(*pb.McpFrame) error { time.Sleep(100 * time.Millisecond); return nil }
+
+func TestMCPTransportWaitsForASlowPeer(t *testing.T) {
+	msg, _ := jsonrpc.DecodeMessage([]byte(`{"jsonrpc":"2.0","method":"x"}`))
+	s := slow{stuck{make(chan struct{})}}
+	tr := &MCPTransport{Stream: s, End: func() { close(s.end) }, SendTimeout: 400 * time.Millisecond}
+	conn, _ := tr.Connect(context.Background())
+	got := make(chan error, 8)
+	for range cap(got) { // the last one waits twice the timeout
+		go func() { got <- conn.Write(context.Background(), msg) }()
+	}
+	for range cap(got) {
+		if err := <-got; err != nil {
+			t.Errorf("Write: %v", err)
+		}
+	}
+	_ = conn.Close()
 }
 
 func TestMCPTransportCloseUnblocksWrite(t *testing.T) {

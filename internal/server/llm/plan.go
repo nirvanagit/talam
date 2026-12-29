@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"strings"
 	"time"
 
 	"github.com/nirvanagit/talam/internal/server/enrich"
@@ -55,8 +57,13 @@ func (g *Gateway) PlanToolCall(ctx context.Context, inc api.Incident, namespaces
 		return nil, fmt.Errorf("plan call: %w", err)
 	}
 	var wire planWire
-	if err := json.Unmarshal([]byte(extractJSON(out)), &wire); err != nil {
+	dec := json.NewDecoder(strings.NewReader(extractJSON(out)))
+	dec.UseNumber() // the tool gets large numbers as the LLM wrote them
+	if err := dec.Decode(&wire); err != nil {
 		return nil, fmt.Errorf("plan is not valid JSON: %w", err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, fmt.Errorf("plan has text after the JSON object")
 	}
 	if wire.Done {
 		return nil, nil
