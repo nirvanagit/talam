@@ -139,7 +139,7 @@ footer h3{font-size:15px}
     <h1>Find out why your Istio mesh is failing</h1>
     <p class="lead">Every pod can be healthy while requests still fail, because the fault is in the mesh configuration. talam finds the broken setting, explains it in plain English, and drafts a fix for you to approve.</p>
     <div class="go"><a class="btn main" href="#start">Try it locally</a><a class="btn" href="https://github.com/nirvanagit/talam">View on GitHub</a></div>
-    <p class="fine">Open source under Apache 2.0. An early preview, for Istio.</p>
+    <p class="fine">Open source under Apache 2.0. v0.2.0 is a public preview, for Istio.</p>
   </div>
   <svg viewBox="0 0 560 500" role="img" aria-label="A service mesh in which all services are healthy. A magnifying lens over the link from shop to payments shows that shop sends plaintext while payments requires mutual TLS, so the connection is broken.">
     <defs>
@@ -363,14 +363,14 @@ spec:
 <section class="band tint" id="start"><div class="in duo">
   <div>
     <h2>Try it on your own machine</h2>
-    <p class="lead">One command creates a throwaway cluster with Istio, talam and a mesh that is broken on purpose.</p>
+    <p class="lead">One command creates a throwaway cluster with Istio, the newest talam code from <code>main</code>, and a mesh that is broken on purpose.</p>
     <ul class="plain">
       <li><b>You need</b> Go, Docker, kind, istioctl and kubectl.</li>
       <li><b>You also need</b> an Anthropic API key. The model calls are billed to it.</li>
       <li><b>To clean up,</b> run <code>make down</code>. It deletes the cluster.</li>
     </ul>
     <h3 style="margin-top:32px">Installing on a real cluster</h3>
-    <p style="margin-top:6px;font-size:15px;color:var(--soft)">v0.2.0 adds encryption and access control, and its release is being prepared. The published release, v0.1.0, has neither, so use it only on a trusted network. The <a href="https://github.com/nirvanagit/talam/blob/main/docs/install.md">install guide</a> covers v0.2.0 and upgrades; downloads are on the <a href="https://github.com/nirvanagit/talam/releases">releases page</a>.</p>
+    <p style="margin-top:6px;font-size:15px;color:var(--soft)">The current release is <a href="https://github.com/nirvanagit/talam/releases/tag/v0.2.0">v0.2.0</a>, a public preview. Follow its <a href="https://github.com/nirvanagit/talam/blob/v0.2.0/docs/install.md">install guide</a>: you create the credentials, add an API key for the LLM, and deploy an agent to each cluster. Moving from v0.1.0 also needs new credentials, and the guide has the <a href="https://github.com/nirvanagit/talam/blob/v0.2.0/docs/install.md#upgrade-from-v010">upgrade steps</a>.</p>
   </div>
   <ol class="steps">
     <li><h3>Start everything</h3><div class="cmd"><pre><code>git clone https://github.com/nirvanagit/talam.git
