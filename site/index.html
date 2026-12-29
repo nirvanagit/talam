@@ -92,6 +92,8 @@ pre{overflow-x:auto;padding:16px 18px;line-height:1.65}
 .parts p{font-size:15px;color:var(--soft);margin-top:4px}
 .duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(28px,4vw,64px);align-items:start}
 
+.ans{padding:4px 18px 18px}.ans dt{font-size:20px;font-weight:700;letter-spacing:-.01em;margin-top:16px}.ans dd{color:var(--soft);font-size:15px;margin-top:2px}
+
 .steps{list-style:none;counter-reset:s;display:grid;gap:26px}
 .cmd{display:flex;align-items:start;background:#0b1220;color:#e8eef4;border-radius:10px;margin-top:10px;border:1px solid #2a3850}
 .cmd pre{flex:1}
@@ -115,7 +117,7 @@ footer h3{font-size:15px}
   .sym{grid-template-columns:minmax(0,1fr)}
   .trio,.parts{grid-template-columns:minmax(0,1fr)}
 }
-@media(max-width:760px){nav a:not(.keep){display:none}}
+@media(max-width:860px){nav a:not(.keep){display:none}}
 @media(max-width:560px){
   .four,.sym ul,.rules,footer .in{grid-template-columns:minmax(0,1fr)}
   .four li,.four li+li{padding:18px 0 12px;border-left:0}.four li+li{border-top:1px solid var(--line)}
@@ -127,7 +129,7 @@ footer h3{font-size:15px}
 <header><div class="in">
   <a class="logo" href="#top"><svg viewBox="0 0 48 48" width="32" height="32" aria-hidden="true"><path d="M12 14H36L24 36Z" stroke="#fff" stroke-width="2.5" fill="none"/><circle cx="12" cy="14" r="5.5" fill="#fff"/><circle cx="36" cy="14" r="5.5" fill="#67e8f9"/><circle cx="24" cy="36" r="5.5" fill="#5eead4"/></svg>talam</a>
   <nav aria-label="Main">
-    <a href="#how">How it works</a><a href="#finds">What it finds</a><a href="#architecture">Architecture</a><a class="keep" href="#start">Get started</a><a class="keep" href="https://github.com/nirvanagit/talam">GitHub</a>
+    <a href="#how">How it works</a><a href="#finds">What it finds</a><a href="#vulnerabilities">Vulnerabilities</a><a href="#architecture">Architecture</a><a class="keep" href="#start">Get started</a><a class="keep" href="https://github.com/nirvanagit/talam">GitHub</a>
   </nav>
 </div></header>
 
@@ -303,7 +305,27 @@ spec:
   raiseIncident: true</code></pre><p>With <code>raiseIncident</code>, a violation opens an incident and follows the same path as any other.</p></div>
 </div></section>
 
-<section class="band" id="start"><div class="in duo">
+<section class="band" id="vulnerabilities"><div class="in duo">
+  <div>
+    <h2>Know which clusters run a vulnerable Istio</h2>
+    <p class="lead">Even a perfect configuration doesn't help if the proxy has a published hole. A sidecar also keeps its old version until its pod is replaced, so an upgraded mesh can still run vulnerable proxies.</p>
+    <ul class="plain">
+      <li><b>Agents report versions</b> of the control plane, gateways, sidecars and ztunnel.</li>
+      <li><b>The server reads two public lists</b> every 6 hours: Istio's security bulletins, and CISA's list of vulnerabilities known to be used in attacks.</li>
+      <li><b>Code compares them,</b> not the LLM. The console names the workloads that need an upgrade.</li>
+    </ul>
+    <p class="fine" style="margin-top:12px">The server downloads whole lists and sends nothing about your clusters. You can point it at a mirror or turn it off.</p>
+  </div>
+  <div class="sheet"><h3>The three answers a version can get</h3>
+    <dl class="ans">
+      <dt style="color:var(--bad)">Vulnerable</dt><dd>A bulletin lists this release. talam links to it and flags the ones used in real attacks.</dd>
+      <dt style="color:var(--ok)">No bulletin lists it</dt><dd>talam read every bulletin that gives version numbers and covers this release, and none lists it.</dd>
+      <dt>Not checked</dt><dd>talam can't tell, for example for a vendor's own build or a release Istio no longer supports. It says so and never counts it as safe.</dd>
+    </dl>
+  </div>
+</div></section>
+
+<section class="band tint" id="start"><div class="in duo">
   <div>
     <h2>Try it on your own machine</h2>
     <p class="lead">One command creates a throwaway cluster with Istio, talam and a mesh that is broken on purpose.</p>
@@ -326,13 +348,13 @@ make up</code></pre></div></li>
   </ol>
 </div></section>
 
-<section class="band tint" id="status"><div class="in">
+<section class="band" id="status"><div class="in">
   <h2>What to know before you rely on it</h2>
   <p class="lead">talam is young and developed in the open. This is where it stands.</p>
   <div class="trio">
-    <div><h3>Works today</h3><ul class="plain"><li>Ten Istio analyzers and three policy checks</li><li>Console, command line tool and REST API</li><li>Encrypted connections, roles and per-cluster access</li><li>Many clusters reporting to one server</li></ul></div>
-    <div><h3>Current limits</h3><ul class="plain"><li>Istio only, with partial support for ambient mode</li><li>No single sign-on or rate limiting, so keep it off the public internet</li><li>History is a file on one volume, with no backup</li><li>Every fix needs manual approval</li></ul></div>
-    <div><h3>Planned</h3><ul class="plain"><li>Linkerd and other meshes</li><li>Approved fixes opened as pull requests</li><li>Slack, email and PagerDuty notifications</li><li>A Helm chart</li></ul></div>
+    <div><h3>Works today</h3><ul class="plain"><li>Ten Istio analyzers and three policy checks</li><li>Vulnerability watch for Istio versions</li><li>Console, command line tool and REST API</li><li>Encrypted connections, roles and per-cluster access</li><li>Many clusters reporting to one server</li></ul></div>
+    <div><h3>Current limits</h3><ul class="plain"><li>Istio only, with partial support for ambient mode</li><li>No single sign-on or rate limiting, so keep it off the public internet</li><li>History is a file on one volume, with no backup</li><li>The LLM can be wrong, above all in the fixes it drafts, so check every patch</li></ul></div>
+    <div><h3>Planned</h3><ul class="plain"><li>Linkerd and other meshes</li><li>Approved fixes opened as pull requests</li><li>Slack, email and PagerDuty notifications</li><li>Traffic telemetry, with detection that only records</li><li>A Helm chart</li></ul></div>
   </div>
   <p class="fine" style="margin-top:24px">See the <a href="https://github.com/nirvanagit/talam/blob/main/docs/roadmap.md">roadmap</a> and the <a href="https://github.com/nirvanagit/talam/blob/main/docs/changelog.md">changelog</a>.</p>
 </div></section>
