@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -29,6 +30,7 @@ func TestPlanToolCall(t *testing.T) {
 		"done":     {`{"done": true}`, "", false},
 		"prose":    {"I would look at the pods.", "", true},
 		"no tool":  {`{"arguments":{}}`, "", true},
+		"two":      {`{"tool":"list_pods"} {"done":true}`, "", true},
 		"bad args": {`{"tool":"list_pods","arguments":["demo"]}`, "", true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -45,6 +47,18 @@ func TestPlanToolCall(t *testing.T) {
 				t.Errorf("prompt = %s", p.user)
 			}
 		})
+	}
+}
+
+func TestPlanKeepsLargeNumbers(t *testing.T) {
+	p := &cannedProvider{answer: `{"tool":"x","arguments":{"since":12345678901234567890}}`}
+	g := &Gateway{ProviderFunc: func() Provider { return p }}
+	got, err := g.PlanToolCall(context.Background(), api.Incident{}, nil, nil, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(got.Arguments); string(b) != `{"since":12345678901234567890}` {
+		t.Errorf("arguments = %s", b)
 	}
 }
 

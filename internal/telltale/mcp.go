@@ -115,12 +115,19 @@ type outFrame struct {
 
 // send is the only goroutine that sends. Stream.Send blocks while the peer
 // doesn't read, and only the end of the stream unblocks it, so Write mustn't
-// wait for it without a way out.
+// wait for it without a way out. The time a frame waits behind others doesn't
+// count towards SendTimeout: a slow peer is still reading.
 func (c *mcpConn) send() {
 	for {
 		select {
 		case f := <-c.out:
-			f.sent <- c.t.Stream.Send(f.frame)
+			stuck := time.AfterFunc(c.t.SendTimeout, func() {
+				c.t.fail(errNotReading)
+				_ = c.Close()
+			})
+			err := c.t.Stream.Send(f.frame)
+			stuck.Stop()
+			f.sent <- err
 		case <-c.done:
 			return
 		}
@@ -189,8 +196,6 @@ func (c *mcpConn) Write(ctx context.Context, m jsonrpc.Message) error {
 	if err != nil {
 		return err
 	}
-	timeout := time.NewTimer(c.t.SendTimeout)
-	defer timeout.Stop()
 	f, out := outFrame{&pb.McpFrame{Jsonrpc: b}, make(chan error, 1)}, c.out
 	for {
 		select {
@@ -200,14 +205,13 @@ func (c *mcpConn) Write(ctx context.Context, m jsonrpc.Message) error {
 			return err
 		case <-ctx.Done():
 			// A frame already being sent still goes out, or ends the
-			// session below when a later write times out.
+			// session when it takes longer than SendTimeout.
 			return ctx.Err()
 		case <-c.done:
+			if err := c.t.Err(); err != nil {
+				return err
+			}
 			return io.ErrClosedPipe
-		case <-timeout.C:
-			c.t.fail(errNotReading)
-			_ = c.Close()
-			return errNotReading
 		}
 	}
 }
