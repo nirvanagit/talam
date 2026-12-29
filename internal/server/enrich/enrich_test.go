@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/nirvanagit/talam/internal/telltale"
@@ -49,7 +50,7 @@ func TestEnrichAddsEvidenceForKnownAnalyzer(t *testing.T) {
 	if !reflect.DeepEqual(tools.calls, want) {
 		t.Fatalf("calls = %+v, want %+v", tools.calls, want)
 	}
-	enrichment, ok := out.Findings[0].RawEvidence["mcpEnrichment"]
+	enrichment, ok := out.Findings[1].RawEvidence["mcpEnrichment"]
 	if !ok {
 		t.Fatal("expected mcpEnrichment key added to evidence")
 	}
@@ -58,11 +59,11 @@ func TestEnrichAddsEvidenceForKnownAnalyzer(t *testing.T) {
 		t.Errorf("unexpected enrichment content: %+v", results)
 	}
 	// The original evidence key must survive alongside the new one.
-	if out.Findings[0].RawEvidence["subset"] != "v2" {
+	if out.Findings[1].RawEvidence["subset"] != "v2" {
 		t.Error("enrichment must not drop existing evidence keys")
 	}
-	if out.Findings[1].RawEvidence["mcpEnrichment"] == nil {
-		t.Error("the second finding didn't get the shared result")
+	if out.Findings[0].RawEvidence["mcpEnrichment"] != nil {
+		t.Error("the same result is in the prompt twice")
 	}
 	if _, changed := inc.Findings[0].RawEvidence["mcpEnrichment"]; changed {
 		t.Error("the incident's own evidence was modified")
@@ -144,5 +145,14 @@ func TestEnrichRecordsToolCallsIncludingFailures(t *testing.T) {
 	}
 	if args, _ := ev.Detail["arguments"].(map[string]any); args["name"] != "httpbin" {
 		t.Errorf("arguments not recorded: %+v", ev.Detail)
+	}
+}
+
+func TestOneResultIsCutBeforeItGoesIntoAPrompt(t *testing.T) {
+	e := &Enricher{Tools: &fakeToolCaller{result: strings.Repeat("x", 10*maxEvidenceBytes)}, Log: testLogger()}
+	out := e.Enrich(context.Background(), api.Incident{Findings: []mesh.Finding{{AnalyzerID: "istio.destinationrule.orphaned-subset"}}})
+	got := out.Findings[0].RawEvidence["mcpEnrichment"].([]map[string]any)[0]["result"].(string)
+	if len(got) > maxEvidenceBytes+100 || !strings.Contains(got, "cut by talam-server") {
+		t.Errorf("%d bytes go into the prompt", len(got))
 	}
 }

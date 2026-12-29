@@ -197,9 +197,25 @@ func parseCall(r *mcp.CallToolRequest) (call, error) {
 		return c, nil
 	}
 	var args map[string]any
-	if err := json.Unmarshal(r.Params.Arguments, &args); err != nil {
+	d := json.NewDecoder(strings.NewReader(c.args))
+	d.UseNumber() // large integers must survive the re-encoding below
+	if err := d.Decode(&args); err != nil || args == nil || d.More() {
 		return c, errors.New("the arguments aren't a JSON object")
 	}
+	// The tool must see the namespace that is checked here. Some parsers
+	// ignore a key's case or take the first of two equal keys, so other
+	// spellings are refused, and the tool gets what was parsed, not the
+	// original text.
+	for k := range args {
+		if k != "namespace" && strings.EqualFold(k, "namespace") {
+			return c, fmt.Errorf("the argument %q must be spelled \"namespace\"", k)
+		}
+	}
+	clean, err := json.Marshal(args)
+	if err != nil {
+		return c, errors.New("the arguments can't be encoded")
+	}
+	r.Params.Arguments, c.args = clean, string(clean)
 	if v, ok := args["namespace"]; ok {
 		if c.namespace, ok = v.(string); !ok || c.namespace == "" {
 			return c, errors.New("the namespace argument must be a non-empty string")
@@ -227,6 +243,9 @@ func (s *Service) allowed(c call) error {
 	if c.namespace == "" {
 		if !s.unscoped[c.tool] {
 			return errors.New("the call has no namespace argument")
+		}
+		if len(s.cfg.Namespaces) > 0 {
+			return errors.New("the call has no namespace argument, and TalamAgent spec.tools.namespaces is set")
 		}
 		// Such a tool can't be held to a namespace; its MCPServer accepted
 		// that. The incident must still be about something this cluster

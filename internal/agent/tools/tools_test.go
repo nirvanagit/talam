@@ -7,8 +7,12 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,6 +23,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/rest"
 
 	pb "github.com/nirvanagit/talam/api/telltale/v1"
 	"github.com/nirvanagit/talam/internal/telltale"
@@ -202,6 +207,10 @@ func TestGuardRefusals(t *testing.T) {
 		"empty namespace":             {Config{}, ns(""), meta(code, "demo"), "non-empty string"},
 		"namespace of another type":   {Config{}, ns([]string{"demo"}), meta(code, "demo"), "non-empty string"},
 		"huge arguments":              {Config{}, map[string]any{"namespace": "demo", "x": strings.Repeat("a", maxArgumentBytes)}, meta(code, "demo"), "arguments are over"},
+		"two spellings of namespace":  {Config{}, map[string]any{"namespace": "demo", "Namespace": "kube-system"}, meta(code, "demo"), "must be spelled"},
+		"unicode spelling":            {Config{}, map[string]any{"namespace": "demo", "name\u017fpace": "kube-system"}, meta(code, "demo"), "must be spelled"},
+		"only another spelling":       {Config{}, map[string]any{"NAMESPACE": "demo"}, meta(code, "demo"), "must be spelled"},
+		"not an object":               {Config{}, json.RawMessage(`["demo"]`), meta(code, "demo"), "aren't a JSON object"},
 		"arguments the tool lacks":    {Config{}, map[string]any{"namespace": "demo", "allNamespaces": true}, meta(code, "demo"), "allNamespaces"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -374,3 +383,31 @@ func TestEveryCallIsLogged(t *testing.T) {
 type writerFunc func([]byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+func TestResultsAreCutByTheGuard(t *testing.T) {
+	s := New(fakeCluster(), Config{MaxResultBytes: 100}, quiet())
+	s.SetFindings(findingsIn("demo"))
+	mcp.AddTool(s.server, &mcp.Tool{Name: "big"}, func(context.Context, *mcp.CallToolRequest, namespaceInput) (*mcp.CallToolResult, any, error) {
+		return jsonResult(strings.Repeat("x", 5000)), nil, nil
+	})
+	got, _ := ask(t, connect(t, s), "big", map[string]any{"namespace": "demo"}, meta(telltale.OriginCode, "demo"))
+	if len(got) > 200 || !strings.Contains(got, "truncated by talam-agent") {
+		t.Errorf("%d bytes left the cluster", len(got))
+	}
+}
+
+func TestListsAreLimitedAtTheAPIServer(t *testing.T) {
+	var limit atomic.Value
+	apiServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limit.Store(r.URL.Query().Get("limit"))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"apiVersion":"v1","kind":"PodList","metadata":{"continue":"more"},"items":[]}`)
+	}))
+	t.Cleanup(apiServer.Close)
+	s := New(dynamic.NewForConfigOrDie(&rest.Config{Host: apiServer.URL}), Config{}, quiet())
+	s.SetFindings(findingsIn("demo"))
+	got, isErr := ask(t, connect(t, s), "list_pods", map[string]any{"namespace": "demo"}, meta(telltale.OriginCode, "demo"))
+	if isErr || limit.Load() != strconv.Itoa(maxItems) || !strings.Contains(got, "incomplete") {
+		t.Errorf("limit %v: %s", limit.Load(), got)
+	}
+}

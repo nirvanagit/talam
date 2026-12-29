@@ -57,6 +57,7 @@ spec:
                     Accept calls that have no "namespace" argument. Without
                     one, talam can't hold a call to the incident's namespaces,
                     so the tool may return data about any part of the cluster.
+                    Refused anyway if the TalamAgent sets spec.tools.namespaces.
                 authSecretRef:
                   type: object
                   description: >-

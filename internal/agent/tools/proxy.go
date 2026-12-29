@@ -65,6 +65,9 @@ const (
 	// maxProxiedBody bounds one HTTP response of an upstream server, before
 	// the result limit applies.
 	maxProxiedBody = 4 << 20
+	// maxToolName is far above any real name; tools with longer ones are
+	// ignored. Names end up in the MCPServer's status and in prompts.
+	maxToolName = 128
 )
 
 // Run keeps the proxied tools in step with the MCPServer objects.
@@ -166,6 +169,7 @@ func (p *Proxy) sync(ctx context.Context, o *unstructured.Unstructured) (string,
 		return "", fmt.Errorf("listing tools: %w", err)
 	}
 	offered := make([]string, 0, len(res.Tools))
+	res.Tools = slices.DeleteFunc(res.Tools, func(t *mcp.Tool) bool { return t == nil || len(t.Name) > maxToolName })
 	for _, t := range res.Tools {
 		offered = append(offered, t.Name)
 	}

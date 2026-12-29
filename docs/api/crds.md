@@ -92,7 +92,8 @@ spec:
 ```
 
 - The tools run with that server's permissions, not the agent's. List only tools that read.
-- A call must have a `namespace` argument, which the agent checks as for its own tools. `allowUnscopedCalls: true` also accepts calls without one; such a tool can return data about any part of the cluster.
+- A call must have a `namespace` argument, which the agent checks as for its own tools. `allowUnscopedCalls: true` also accepts calls without one, unless the `TalamAgent` sets `spec.tools.namespaces`; such a tool can return data about any part of the cluster. So can a tool that takes a query, whatever `namespace` says.
+- Tools with names over 128 bytes are ignored.
 - The agent doesn't follow redirects and refuses responses over 4 MiB.
 - Only the LLM's follow-up calls use these tools, so they have no effect without `spec.tools.llmFollowUps` on the `TalamAgent`.
 

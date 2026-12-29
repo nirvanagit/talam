@@ -101,22 +101,20 @@ func (e *Enricher) Enrich(ctx context.Context, inc api.Incident) api.Incident {
 	out.Findings = slices.Clone(inc.Findings)
 	namespaces := incidentNamespaces(inc)
 	// An incident keeps every finding that was reported for it, so the same
-	// call usually comes up many times; make it once.
-	done := map[string]map[string]any{}
-	for i, f := range inc.Findings {
+	// call usually comes up many times. Make it once and attach the result
+	// once, to the newest finding: every finding goes into the prompt.
+	done := map[string]bool{}
+	for i, f := range slices.Backward(inc.Findings) {
 		var results []map[string]any
 		for _, c := range table[f.AnalyzerID] {
 			tc := ToolCall{Cluster: f.Cluster, Tool: c.tool, Arguments: c.args(f), IncidentID: inc.ID, Namespaces: namespaces, Origin: telltale.OriginCode}
 			key := callKey(tc)
-			res, seen := done[key]
-			if !seen {
-				if text, err := e.call(ctx, tc, "for "+f.Resource.String()); err == nil {
-					res = map[string]any{"tool": c.tool, "result": forPrompt(text)}
-				}
-				done[key] = res
+			if done[key] {
+				continue
 			}
-			if res != nil {
-				results = append(results, res)
+			done[key] = true
+			if text, err := e.call(ctx, tc, "for "+f.Resource.String()); err == nil {
+				results = append(results, map[string]any{"tool": c.tool, "arguments": tc.Arguments, "result": forPrompt(text)})
 			}
 		}
 		if len(results) > 0 {

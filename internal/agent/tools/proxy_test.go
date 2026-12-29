@@ -2,6 +2,8 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -230,5 +232,74 @@ func TestProxyInvalidToolDefinition(t *testing.T) {
 	}
 	if err := e.register("bad", up, &mcp.Tool{Name: "t"}); err == nil {
 		t.Error("a tool without a schema was accepted")
+	}
+}
+
+// The upstream must act on the namespace the guard checked. This one reads
+// its arguments with encoding/json, which ignores the case of keys.
+func TestProxiedToolSeesTheCheckedNamespace(t *testing.T) {
+	var saw atomic.Value
+	srv := mcp.NewServer(&mcp.Implementation{Name: "m", Version: "1"}, nil)
+	srv.AddTool(&mcp.Tool{Name: "q", InputSchema: json.RawMessage(`{"type":"object"}`)}, func(_ context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		saw.Store(string(r.Params.Arguments))
+		return jsonResult("ok"), nil
+	})
+	up := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
+	t.Cleanup(up.Close)
+	e := newProxyEnv(t, mcpServer("m", map[string]any{"endpoint": up.URL, "tools": []any{"q"}, "allowUnscopedCalls": true}))
+	e.refresh(context.Background())
+	m := meta(telltale.OriginCode, "demo")
+	for _, raw := range []string{`{"namespace":"demo","Namespace":"kube-system"}`, `{"NameSpace":"kube-system"}`, `{"namespace":"demo","namespace":"kube-system"}`} {
+		if got, isErr := ask(t, e.cs, "m/q", json.RawMessage(raw), m); !isErr {
+			t.Errorf("%s was answered: %s", raw, got)
+		}
+	}
+	// Two equal keys: the one that is checked, the last, is the only one sent.
+	got, isErr := ask(t, e.cs, "m/q", json.RawMessage(`{"namespace":"kube-system","namespace":"demo","n":12345678901234567890}`), m)
+	if isErr || saw.Load() != `{"n":12345678901234567890,"namespace":"demo"}` {
+		t.Errorf("%s; the upstream saw %v", got, saw.Load())
+	}
+	// spec.tools.namespaces holds for a call that names no namespace, too.
+	if got, isErr := ask(t, e.cs, "m/q", map[string]any{}, m); isErr {
+		t.Errorf("an unscoped call the MCPServer allows: %s", got)
+	}
+	e.Service.cfg.Namespaces = []string{"demo"}
+	if got, isErr := ask(t, e.cs, "m/q", map[string]any{}, m); !isErr || !strings.Contains(got, "spec.tools.namespaces") {
+		t.Errorf("an unscoped call despite spec.tools.namespaces: %s", got)
+	}
+}
+
+func TestProxyIgnoresOversizedNamesAndResponses(t *testing.T) {
+	srv := mcp.NewServer(&mcp.Implementation{Name: "m", Version: "1"}, nil)
+	long := strings.Repeat("x", maxToolName+1)
+	for _, n := range []string{"q", long} {
+		srv.AddTool(&mcp.Tool{Name: n, InputSchema: json.RawMessage(`{"type":"object"}`)}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return jsonResult("ok"), nil
+		})
+	}
+	up := httptest.NewServer(mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, nil))
+	t.Cleanup(up.Close)
+	e := newProxyEnv(t, mcpServer("m", map[string]any{"endpoint": up.URL, "tools": []any{"q", long}}))
+	e.refresh(context.Background())
+	if got := e.proxied(); !slices.Equal(got, []string{"m/q"}) {
+		t.Errorf("exposed %d tools", len(got))
+	}
+	o, _ := e.Dynamic.Resource(gvrMCPServer).Namespace("talam-system").Get(context.Background(), "m", metav1.GetOptions{})
+	if got, _, _ := unstructured.NestedStringSlice(o.Object, "status", "availableTools"); !slices.Equal(got, []string{"q"}) {
+		t.Errorf("%d names in the status", len(got))
+	}
+
+	big := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(make([]byte, maxProxiedBody+1000))
+	}))
+	t.Cleanup(big.Close)
+	req, _ := http.NewRequest("GET", big.URL, nil)
+	resp, err := upstreamTransport{}.RoundTrip(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if n, _ := io.Copy(io.Discard, resp.Body); n != maxProxiedBody {
+		t.Errorf("read %d bytes", n)
 	}
 }

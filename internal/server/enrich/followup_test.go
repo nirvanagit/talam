@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nirvanagit/talam/internal/telltale"
 	"github.com/nirvanagit/talam/pkg/api"
@@ -126,5 +127,30 @@ func TestFollowUpFailuresDoNotBlockExplaining(t *testing.T) {
 	got := out.Findings[0].RawEvidence["followUpCalls"].([]map[string]any)
 	if len(got) != 1 || got[0]["error"] != "gone" {
 		t.Errorf("evidence = %+v", got)
+	}
+}
+
+type deadlinePlanner struct{ left time.Duration }
+
+func (p *deadlinePlanner) PlanToolCall(ctx context.Context, _ api.Incident, _ []string, _ []ToolInfo, _ int) (*PlannedCall, error) {
+	if d, ok := ctx.Deadline(); ok {
+		p.left = time.Until(d)
+	}
+	return nil, nil
+}
+
+func TestFollowUpPhaseHasADeadline(t *testing.T) {
+	p := &deadlinePlanner{}
+	(&Enricher{Tools: &fakeToolCaller{followUps: podTools}, Planner: p, Log: testLogger()}).FollowUp(context.Background(), followUpIncident())
+	if p.left <= 0 || p.left > FollowUpDeadline {
+		t.Errorf("the model has %s left", p.left)
+	}
+}
+
+// The agent refuses these too; the model learns sooner here.
+func TestFollowUpRefusesAnotherSpellingOfNamespace(t *testing.T) {
+	c := &PlannedCall{Tool: "list_pods", Arguments: map[string]any{"namespace": "demo", "Namespace": "kube-system"}}
+	if checkPlan(c, []string{"demo"}, podTools, false) == nil {
+		t.Error("accepted")
 	}
 }

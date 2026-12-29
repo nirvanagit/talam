@@ -213,3 +213,108 @@ func TestToolsStreamNeedsItsReportStream(t *testing.T) {
 		t.Errorf("got %v, want FailedPrecondition", err)
 	}
 }
+
+// Which connection may answer for a cluster (ADR-0010, A22). Over TCP,
+// because every in-memory connection has the same address.
+func TestToolsStreamIsBoundToItsReportStream(t *testing.T) {
+	pki := telltaletest.New(t)
+	token, second, other := pki.AddToken(t, "c1"), pki.AddToken(t, "c1"), pki.AddToken(t, "c2")
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, _ := server.NewStore("")
+	reg := server.NewPolicyRegistry(nil, "", testLogger())
+	reg.Set(nil)
+	e := &toolEnv{pki: pki, srv: startReal(t, pki, store, reg, lis)}
+	t.Cleanup(e.srv.srv.Stop)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	conn := func() pb.TelltaleClient {
+		cfg, err := telltale.ClientTLSConfig(pki.CAPEM, telltaletest.ServerName)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cc, err := grpc.NewClient("passthrough:///"+lis.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(cfg)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cc.Close() })
+		return pb.NewTelltaleClient(cc)
+	}
+	report := func(c pb.TelltaleClient, token string, caps ...string) pb.Telltale_ReportClient {
+		s, err := c.Report(ctx, grpc.PerRPCCredentials(bearer(token)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Send(&pb.AgentMessage{Msg: &pb.AgentMessage_Hello{Hello: &pb.Hello{AgentVersion: "t", MeshBackend: "istio", Capabilities: append(caps, telltale.CapReport)}}}); err != nil {
+			t.Fatal(err)
+		}
+		if m, err := s.Recv(); err != nil || m.GetWelcome() == nil {
+			t.Fatalf("no Welcome: %v, %v", m, err)
+		}
+		return s
+	}
+	serve := func(c pb.TelltaleClient, token string) pb.Telltale_ToolsClient {
+		s, err := c.Tools(ctx, grpc.PerRPCCredentials(bearer(token)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	refused := func(what string, c pb.TelltaleClient, token string) {
+		t.Helper()
+		if _, err := serve(c, token).Recv(); status.Code(err) != codes.FailedPrecondition {
+			t.Errorf("%s: %v, want FailedPrecondition", what, err)
+		}
+	}
+	// answer serves a tool that returns name, until the stream ends.
+	answer := func(c pb.TelltaleClient, name string) (ended chan struct{}) {
+		s, ended := serve(c, token), make(chan struct{})
+		srv := mcp.NewServer(&mcp.Implementation{Name: "t", Version: "0"}, nil)
+		mcp.AddTool(srv, &mcp.Tool{Name: "who"}, func(context.Context, *mcp.CallToolRequest, map[string]any) (*mcp.CallToolResult, any, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: name}}}, nil, nil
+		})
+		go func() {
+			defer close(ended)
+			if ss, err := srv.Connect(ctx, &telltale.MCPTransport{Stream: s}, nil); err == nil {
+				_ = ss.Wait()
+			}
+		}()
+		return ended
+	}
+	who := func() string {
+		got, _ := e.srv.tt.CallTool(ctx, enrich.ToolCall{Cluster: "c1", Tool: "who"})
+		return got
+	}
+
+	c1, c2 := conn(), conn()
+	refused("before any Report stream", c1, token)
+	report(c1, token)
+	refused("a Report stream that didn't offer tools", c1, token)
+	report(c1, token, telltale.CapTools)
+	refused("another connection with the same token", c2, token)
+	refused("the cluster's other token", c1, second)
+	refused("another cluster's token", c1, other)
+	first := answer(c1, "first")
+	waitFor(t, "the first tools stream", func() bool { return who() == "first" })
+	replacement := answer(c1, "replacement")
+	waitFor(t, "the replacement", func() bool { return who() == "replacement" })
+	isClosed(t, "the stream that was replaced", first)
+
+	report(c2, token, telltale.CapTools) // a newer agent
+	isClosed(t, "the superseded agent's tools stream", replacement)
+	refused("a superseded agent", c1, token)
+	if got := who(); got != "" {
+		t.Errorf("%q still answers for the cluster", got)
+	}
+}
+
+func isClosed(t *testing.T, what string, c chan struct{}) {
+	t.Helper()
+	select {
+	case <-c:
+	case <-time.After(5 * time.Second):
+		t.Errorf("%s is still open", what)
+	}
+}

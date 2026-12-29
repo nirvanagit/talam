@@ -41,4 +41,4 @@ It writes one log line per call with the incident, who chose it, the tool, its a
 
 ## Adding your own MCP server
 
-An [`MCPServer`](../../api/crds.md#mcpserver) object in the agent's namespace adds the tools of another MCP server in the cluster, such as one for metrics, as `<mcpserver>/<tool>`. Only the tools you list are exposed. They run with that server's permissions, not the agent's, so list only tools that read. The built-in table never calls them: they are there for the LLM's follow-up calls.
+An [`MCPServer`](../../api/crds.md#mcpserver) object in the agent's namespace adds the tools of another MCP server in the cluster, such as one for metrics, as `<mcpserver>/<tool>`. Only the tools you list are exposed. They run with that server's permissions, not the agent's, so list only tools that read. The agent checks the `namespace` argument and nothing else: a tool that can reach another namespace some other way, such as through a query, isn't limited by it. The built-in table never calls them: they are there for the LLM's follow-up calls.

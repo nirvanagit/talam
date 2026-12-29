@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+
 	pb "github.com/nirvanagit/talam/api/telltale/v1"
 )
 
@@ -79,5 +81,52 @@ func TestMCPTransportCloseUnblocksRead(t *testing.T) {
 	}
 	if err := tr.Err(); err != nil {
 		t.Errorf("closing our own end is not a failure: %v", err)
+	}
+}
+
+// stuck is a stream whose peer never reads: Send blocks until the stream ends.
+type stuck struct{ end chan struct{} }
+
+func (s stuck) Send(*pb.McpFrame) error     { <-s.end; return io.EOF }
+func (s stuck) Recv() (*pb.McpFrame, error) { <-s.end; return nil, io.EOF }
+
+func TestMCPTransportDoesNotWaitForAPeerThatStoppedReading(t *testing.T) {
+	msg, err := jsonrpc.DecodeMessage([]byte(`{"jsonrpc":"2.0","method":"x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := stuck{make(chan struct{})}
+	tr := &MCPTransport{Stream: s, End: func() { close(s.end) }, SendTimeout: 300 * time.Millisecond}
+	conn, _ := tr.Connect(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := conn.Write(ctx, msg); !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 200*time.Millisecond {
+		t.Errorf("after %s: %v", time.Since(start), err)
+	}
+	if err := conn.Write(context.Background(), msg); !errors.Is(err, errNotReading) || !errors.Is(tr.Err(), errNotReading) {
+		t.Errorf("Write: %v, Err: %v", err, tr.Err())
+	}
+	if err := conn.Write(context.Background(), msg); !errors.Is(err, io.ErrClosedPipe) {
+		t.Errorf("after the session ended: %v", err)
+	}
+}
+
+func TestMCPTransportCloseUnblocksWrite(t *testing.T) {
+	msg, _ := jsonrpc.DecodeMessage([]byte(`{"jsonrpc":"2.0","method":"x"}`))
+	s := stuck{make(chan struct{})}
+	tr := &MCPTransport{Stream: s, End: func() { close(s.end) }, SendTimeout: time.Hour}
+	conn, _ := tr.Connect(context.Background())
+	got := make(chan error, 1)
+	go func() { got <- conn.Write(context.Background(), msg) }()
+	time.Sleep(20 * time.Millisecond)
+	tr.Close()
+	select {
+	case err := <-got:
+		if err == nil {
+			t.Error("the write succeeded")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Write is still blocked after Close")
 	}
 }

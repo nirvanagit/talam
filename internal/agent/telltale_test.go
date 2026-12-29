@@ -568,7 +568,7 @@ type realServer struct {
 	tt  *server.Telltale
 }
 
-func startReal(t *testing.T, pki *telltaletest.PKI, store *server.Store, reg *server.PolicyRegistry, lis *bufconn.Listener) *realServer {
+func startReal(t *testing.T, pki *telltaletest.PKI, store *server.Store, reg *server.PolicyRegistry, lis net.Listener) *realServer {
 	t.Helper()
 	tt := &server.Telltale{Store: store, Policies: reg, Log: testLogger()}
 	tt.Tokens = &telltale.TokenWatcher{Dir: pki.TokDir, Log: testLogger(), OnChange: tt.TokensChanged}

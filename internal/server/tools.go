@@ -34,6 +34,8 @@ const (
 	maxTools           = 100
 	maxToolDescription = 1024
 	maxToolSchema      = 4 << 10
+	maxToolName        = 256 // <mcpserver>/<tool>
+	maxToolList        = 128 << 10
 )
 
 // toolSession is one agent's Tools stream. It lives and dies with the
@@ -65,6 +67,9 @@ func (t *Telltale) Tools(stream pb.Telltale_ToolsServer) error {
 	defer context.AfterFunc(rs.ctx, cancel)()
 
 	transport := &telltale.MCPTransport{Stream: stream, End: cancel}
+	// Ending the session at the transport also stops calls that are waiting
+	// for an agent that doesn't read.
+	defer context.AfterFunc(ctx, transport.Close)()
 	client := mcp.NewClient(&mcp.Implementation{Name: "talam-server", Version: version.Version}, nil)
 	setup, done := context.WithTimeout(ctx, toolSetupTimeout)
 	session, err := client.Connect(setup, transport, nil)
@@ -157,19 +162,33 @@ func listTools(ctx context.Context, s *mcp.ClientSession) ([]enrich.ToolInfo, er
 	if err != nil {
 		return nil, err
 	}
+	return boundTools(res.Tools), nil
+}
+
+// boundTools keeps the tools that fit the limits.
+func boundTools(tools []*mcp.Tool) []enrich.ToolInfo {
 	var out []enrich.ToolInfo
-	for _, tool := range res.Tools {
+	total := 0
+	for _, tool := range tools {
+		if tool == nil || len(tool.Name) > maxToolName || len(out) == maxTools {
+			continue
+		}
 		schema, err := json.Marshal(tool.InputSchema)
-		if err != nil || len(schema) > maxToolSchema || len(out) == maxTools {
+		if err != nil || len(schema) > maxToolSchema {
 			continue
 		}
 		desc := tool.Description
 		if len(desc) > maxToolDescription {
 			desc = strings.ToValidUTF8(desc[:maxToolDescription], "")
 		}
+		size := len(tool.Name) + len(desc) + len(schema)
+		if total+size > maxToolList {
+			continue
+		}
+		total += size
 		out = append(out, enrich.ToolInfo{Name: tool.Name, Description: desc, InputSchema: json.RawMessage(schema)})
 	}
-	return out, nil
+	return out
 }
 
 // CallTool makes one call to a cluster's agent. A stream that ends fails the

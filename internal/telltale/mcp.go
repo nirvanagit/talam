@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -42,12 +43,18 @@ type MCPTransport struct {
 	// rule ends the session. The agent sets it; it doesn't trust the server.
 	MaxRequests int
 
-	mu  sync.Mutex
-	err error
+	// SendTimeout is how long one frame may wait for a peer that has stopped
+	// reading before the session ends; the default is 10 seconds.
+	SendTimeout time.Duration
+
+	mu   sync.Mutex
+	err  error
+	conn *mcpConn
 }
 
 var (
 	errDuplicateID     = errors.New("telltale: the peer reused a JSON-RPC id")
+	errNotReading      = errors.New("telltale: the peer stopped reading the tools stream")
 	errTooManyRequests = errors.New("telltale: too many requests in one tools session")
 )
 
@@ -69,19 +76,55 @@ func (t *MCPTransport) fail(err error) {
 
 // Connect implements mcp.Transport.
 func (t *MCPTransport) Connect(context.Context) (mcp.Connection, error) {
-	c := &mcpConn{t: t, in: make(chan jsonrpc.Message), done: make(chan struct{}), broken: make(chan struct{}), seen: map[any]struct{}{}}
+	c := &mcpConn{t: t, in: make(chan jsonrpc.Message), out: make(chan outFrame), done: make(chan struct{}), broken: make(chan struct{}), seen: map[any]struct{}{}}
+	if t.SendTimeout <= 0 {
+		t.SendTimeout = 10 * time.Second
+	}
+	t.mu.Lock()
+	t.conn = c
+	t.mu.Unlock()
 	go c.pump()
+	go c.send()
 	return c, nil
+}
+
+// Close ends the session at once, whatever is being sent or waited for.
+func (t *MCPTransport) Close() {
+	t.mu.Lock()
+	c := t.conn
+	t.mu.Unlock()
+	if c != nil {
+		_ = c.Close()
+	}
 }
 
 type mcpConn struct {
 	t      *MCPTransport
 	in     chan jsonrpc.Message
+	out    chan outFrame
 	done   chan struct{} // closed by Close
 	broken chan struct{} // closed when the stream can't be read any more
 	once   sync.Once
-	sendMu sync.Mutex
 	seen   map[any]struct{} // pump's goroutine only
+}
+
+type outFrame struct {
+	frame *pb.McpFrame
+	sent  chan error // buffered
+}
+
+// send is the only goroutine that sends. Stream.Send blocks while the peer
+// doesn't read, and only the end of the stream unblocks it, so Write mustn't
+// wait for it without a way out.
+func (c *mcpConn) send() {
+	for {
+		select {
+		case f := <-c.out:
+			f.sent <- c.t.Stream.Send(f.frame)
+		case <-c.done:
+			return
+		}
+	}
 }
 
 func (c *mcpConn) pump() {
@@ -141,19 +184,32 @@ func (c *mcpConn) Read(ctx context.Context) (jsonrpc.Message, error) {
 	}
 }
 
-func (c *mcpConn) Write(_ context.Context, m jsonrpc.Message) error {
+func (c *mcpConn) Write(ctx context.Context, m jsonrpc.Message) error {
 	b, err := jsonrpc.EncodeMessage(m)
 	if err != nil {
 		return err
 	}
-	c.sendMu.Lock()
-	defer c.sendMu.Unlock()
-	select {
-	case <-c.done:
-		return io.ErrClosedPipe
-	default:
+	timeout := time.NewTimer(c.t.SendTimeout)
+	defer timeout.Stop()
+	f, out := outFrame{&pb.McpFrame{Jsonrpc: b}, make(chan error, 1)}, c.out
+	for {
+		select {
+		case out <- f:
+			out = nil // being sent; now wait for the result
+		case err := <-f.sent:
+			return err
+		case <-ctx.Done():
+			// A frame already being sent still goes out, or ends the
+			// session below when a later write times out.
+			return ctx.Err()
+		case <-c.done:
+			return io.ErrClosedPipe
+		case <-timeout.C:
+			c.t.fail(errNotReading)
+			_ = c.Close()
+			return errNotReading
+		}
 	}
-	return c.t.Stream.Send(&pb.McpFrame{Jsonrpc: b})
 }
 
 func (c *mcpConn) Close() error {

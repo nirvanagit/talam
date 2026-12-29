@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/nirvanagit/talam/internal/telltale"
@@ -106,6 +107,11 @@ func checkPlan(p *PlannedCall, namespaces []string, tools []ToolInfo, repeated b
 	}
 	// Whether a call without a namespace is acceptable depends on the tool,
 	// which the agent knows.
+	for k := range p.Arguments {
+		if k != "namespace" && strings.EqualFold(k, "namespace") {
+			return fmt.Errorf("the argument %q must be spelled \"namespace\"", k)
+		}
+	}
 	if v, ok := p.Arguments["namespace"]; ok {
 		if ns, _ := v.(string); !slices.Contains(namespaces, ns) {
 			return fmt.Errorf("namespace %v isn't one of the incident's", v)
