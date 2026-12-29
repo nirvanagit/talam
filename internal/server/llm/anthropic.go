@@ -78,15 +78,15 @@ func (a *Anthropic) Complete(ctx context.Context, system, user string) (string, 
 		StopReason string `json:"stop_reason"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return "", err
+		return "", unusable("the reply is not valid JSON: %w", err)
 	}
 	// A reply that was cut off can read like a complete one, so it is never
 	// used.
 	switch parsed.StopReason {
 	case "max_tokens", "model_context_window_exceeded":
-		return "", fmt.Errorf("the reply was cut off (stop_reason %q)", parsed.StopReason)
+		return "", unusable("the reply was cut off (stop_reason %q)", parsed.StopReason)
 	case "refusal":
-		return "", fmt.Errorf("the model declined to answer (stop_reason %q)", parsed.StopReason)
+		return "", unusable("the model declined to answer (stop_reason %q)", parsed.StopReason)
 	}
 	var out string
 	for _, c := range parsed.Content {

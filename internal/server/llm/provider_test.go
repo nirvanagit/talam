@@ -2,6 +2,9 @@ package llm
 
 import (
 	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/nirvanagit/talam/pkg/api"
@@ -182,5 +185,22 @@ func TestGatewayRecordsPromptsResponsesAndRejections(t *testing.T) {
 	if propose.Kind != api.TraceLLMPropose || propose.Detail["response"] != "not json at all" ||
 		propose.Error == "" || propose.Summary != "llm.propose response not used" {
 		t.Errorf("propose event = %+v", propose)
+	}
+}
+
+// Whatever arrives with a 200 may have been billed, so it is retried less.
+func TestAnswersThatCannotBeReadAreUnusable(t *testing.T) {
+	for body, want := range map[string]bool{"<html>": true, `{"choices":[]}`: true, "": false} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if body == "" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}
+			_, _ = w.Write([]byte(body))
+		}))
+		_, err := (&OpenAICompatible{BaseURL: srv.URL}).Complete(context.Background(), "", "")
+		srv.Close()
+		if got := errors.As(err, new(UnusableReply)); err == nil || got != want {
+			t.Errorf("%q: err = %v, unusable = %v, want %v", body, err, got, want)
+		}
 	}
 }

@@ -11,7 +11,7 @@ All notable changes to talam are documented here. This project follows [semantic
 - **A lab that checks the report against real traffic**: `deploy/blast-radius/lab.yaml` and `scripts/blast-radius-lab.py`.
 - **Upgrade notes.** The agent now also reads `networkpolicies`. Apply the operator's new `ClusterRole` before its new image; until the agent has the permission, the page shows "unknown" and the two `network.*` checks report `Error`. Server and agents can be upgraded in either order.
 
-## [v0.2.0] — 2026-12-28
+## [v0.2.0] — 2026-12-29
 
 **Secure connections, and more to find.** The REST API, the console and agent connections are encrypted and need a token. Incidents live on the server, a second server can stand by, and the server can look at any cluster through its agent. Seven new analyzers cover common production failures, and the console shows which clusters run an Istio version with a published vulnerability.
 
@@ -97,6 +97,7 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 
 ### Fixed
 
+- **A failed LLM call is tried again.** Before, an incident whose explanation failed kept the error until it resolved and came back, even after you added a working key. talam now retries up to 4 times over about 80 minutes, and at once when the ModelBinding or its key changes. See [retries](components/server/README.md#when-an-llm-call-fails).
 - **A reply from the LLM that was cut off is no longer used.** It could be stored as if it were a whole explanation. Replies may now be up to 8,192 tokens, because current models spend part of that on thinking.
 - **`mtls-mismatch` sees a `tls` setting without a mode.** Istio reads that as DISABLE; talam read it as not set.
 - **`missing-subset` finds the DestinationRules of external hosts.** Istio also looks for them in the namespace of the host's ServiceEntry, so talam reported subsets as missing that weren't.
@@ -105,7 +106,6 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 ### Known limitations
 
 - `TalamAgent.spec.scanInterval` has no effect, as in v0.1.0: every agent scans every 30 seconds.
-- An incident whose explanation failed, for example because there was no LLM credential yet, isn't explained again until it resolves and comes back.
 - An incident that comes back gets no new proposal if it already has one that wasn't rejected and didn't fail. The old patch is then refused if the resource has changed.
 
 ## [v0.1.0] — 2026-12-28

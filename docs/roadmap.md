@@ -27,7 +27,7 @@ talam is in active development. Here's what's planned.
 
 ---
 
-## v0.2 (v0.2.0, released 2026-12-28)
+## v0.2 (v0.2.0, released 2026-12-29)
 
 **Secure connections and access control ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md)), and seven more analyzers.**
 

@@ -41,3 +41,22 @@ talam-server is the only component that talks to an LLM provider and the only pl
 Provider-agnostic by design: the gateway targets a small internal interface (`Explain(ctx, evidence) → string`, `Propose(ctx, explanation) → RemediationProposal`), backed by Claude by default with an adapter for any OpenAI-compatible endpoint — so an org can point talam at a self-hosted model for air-gapped clusters. Every output is schema-validated before storage; a malformed or hallucinated patch is rejected and surfaced as "explanation only."
 
 Which provider/model backs the gateway is itself Kubernetes-native: talam-server polls a [`ModelBinding`](../../api/crds.md#modelbinding) custom resource in its own namespace and rebuilds its provider whenever that object changes — no restart needed to switch models or rotate to a different provider. This sits on top of, not instead of, the plain environment-variable path (`ANTHROPIC_API_KEY`, `TALAM_LLM_MODEL`), which remains the fallback when no `ModelBinding` is found or talam-server runs outside Kubernetes entirely (which it can — see the intro above).
+
+### When an LLM call fails
+
+If the explain or propose call fails for an open incident, talam-server tries it again. Each attempt can cost money, so the number is small and kept in the store:
+
+| What failed | Attempts in total |
+|---|---|
+| No reply: a refused key, a rate limit, an outage, a timeout | 5, waiting at least 1, 5, 15 and 60 minutes in between |
+| An explanation that can't be used: cut off, declined, empty or unreadable | 2 |
+| A proposal that can't be used: also one that fails validation | 1 |
+
+- **Retries run one at a time.** If an incident gets no reply, the others wait for the next round 15 seconds later. During an outage that is one incident per round, so with many incidents the waits are longer.
+- **A provider may bill a call that timed out,** although talam never got the reply.
+- **A changed `ModelBinding` or key starts over at once,** with all attempts. The binding is read every 30 seconds.
+- **A restart** gives each incident talam had given up on one more attempt, a minute after the start, because the restart may have brought a new key. An incident whose first explanation was cut short gets one too.
+- **An attempt repeats the step from the latest scan.** With follow-up calls on, repeating an explanation can include up to 3 of those LLM calls. An attempt counts from its start, even if the server is killed during it.
+- **A resolved incident isn't retried.** If the problem comes back, it starts over.
+
+Every attempt is in the incident's trace. The server's log says when the next one is, or that talam has given up.
