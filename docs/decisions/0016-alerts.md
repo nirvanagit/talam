@@ -27,7 +27,7 @@ Every 10 seconds the server compares what is wrong now with what each destinatio
 
 - **One alert per problem.** A problem is an open incident, one exploited CVE in one cluster, or one unusual traffic event.
 - **A problem must be gone for 5 minutes before anyone hears "resolved".** One that comes and goes is one alert.
-- **"Resolved" needs evidence.** An incident is resolved when its analyzer ran and no longer found it. A CVE is gone when the cluster's agent reports now, and every version it runs could be checked. A silent agent resolves nothing.
+- **"Resolved" needs evidence.** An incident is resolved when its analyzer ran and no longer found it. A CVE is gone when the cluster's agent reports now, and the bulletins clearly rule it out for every version it runs. A silent agent resolves nothing.
 - **Fixed rules, no LLM** ([ADR-0002](0002-deterministic-analyzers-then-llm.md)), and no LLM text in an alert. It is written from cluster data, may be wrong, and isn't needed to decide whether to look.
 
 ### Quiet by default
@@ -44,11 +44,11 @@ Each of the four turns the same message into what its destination expects. They 
 
 ## Consequences
 
-- An alert arrives within about 10 seconds of the server learning of the problem.
+- An alert usually arrives within about 10 seconds of the server learning of the problem. A destination that is slow to answer can delay the others by up to about 25 seconds.
 - **Delivery is at least once.** If an answer is lost, the alert is sent again. PagerDuty merges the two; a Slack channel shows both.
 - **A failing destination can't report its own failure.** The console and the metric `talam_alert_destinations_failing` show it.
 - **If talam-server itself is down, no alert is sent.** Watch it from outside, for example with `/healthz` or the metrics.
-- A CVE alert stays open while a cluster runs a version talam can't check, such as a custom tag, and after a cluster is taken away for good. Close it at the destination.
+- A CVE alert stays open while a cluster runs a version talam can't check, such as a custom tag or one too old for the bulletins, after a cluster is taken away for good, and after the vulnerability watch is turned off. Close it at the destination.
 - Unusual traffic is an event, not a state, so it is never resolved. At PagerDuty a person has to close it.
 - Every change is written with the rest of the store, so a round with news costs up to two writes per message.
 - There is no routing by team or namespace, no escalation and no mute. PagerDuty and tools behind the webhook have those.

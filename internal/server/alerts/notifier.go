@@ -38,10 +38,11 @@ type Notifier struct {
 }
 
 const (
-	interval = 10 * time.Second
-	// maxPerRound keeps a slow destination from holding up the others.
-	maxPerRound = 20
+	interval    = 10 * time.Second
 	sendTimeout = 15 * time.Second
+	// roundTime is how long one destination may go on sending while the
+	// others wait for the next round.
+	roundTime = 10 * time.Second
 )
 
 // Run checks for alerts until ctx is done.
@@ -86,7 +87,7 @@ func (n *Notifier) Round(ctx context.Context, now time.Time) {
 		get := func(name string) *Destination {
 			d := st[name]
 			if d == nil {
-				d = newDestination(now)
+				d = &Destination{}
 				st[name] = d
 				changed = true
 			}
@@ -114,7 +115,7 @@ func (n *Notifier) Round(ctx context.Context, now time.Time) {
 				changed = true
 			}
 			if msgs := d.Due(c, sizeOf(c.Type), now); len(msgs) > 0 {
-				jobs = append(jobs, job{name, c, msgs[:min(len(msgs), maxPerRound)]})
+				jobs = append(jobs, job{name, c, msgs})
 			}
 		}
 		return changed
@@ -162,8 +163,9 @@ func (n *Notifier) deliver(ctx context.Context, name string, c Config, msgs []Me
 		})
 	}
 	s := newSender(c, n.ConsoleURL)
+	start := time.Now()
 	for _, m := range msgs {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || time.Since(start) > roundTime {
 			return
 		}
 		update(func(d *Destination) { d.Begin(m, time.Now().UTC()) })
@@ -171,17 +173,27 @@ func (n *Notifier) deliver(ctx context.Context, name string, c Config, msgs []Me
 		err := s.send(sendCtx, m)
 		cancel()
 		now := time.Now().UTC()
-		if err == nil {
-			update(func(d *Destination) { d.Sent(c, m, now) })
+		var f failure
+		if err != nil && !errors.As(err, &f) {
+			f.why = err.Error()
+		}
+		if err == nil || f.delivered {
+			update(func(d *Destination) {
+				d.Sent(m, now)
+				if err != nil {
+					d.Error, d.ErrorAt = f.why, now
+				}
+			})
 			n.Log.Info("alerts: sent", "destination", name, "alerts", len(m.Items))
+			if err != nil {
+				n.Log.Warn("alerts: sent, with a problem", "destination", name, "err", err)
+			}
 			continue
 		}
 		if ctx.Err() != nil {
 			return // shutting down; tried again at the next start
 		}
-		var f failure
-		errors.As(err, &f)
-		update(func(d *Destination) { d.Failed(m, err.Error(), f.wait, now) })
+		update(func(d *Destination) { d.Failed(m, f, now) })
 		n.Log.Error("alerts: sending failed; will retry", "destination", name, "alerts", len(m.Items), "err", err)
 		if !f.refused {
 			return // unreachable or overloaded: the others would fail too

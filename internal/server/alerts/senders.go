@@ -14,6 +14,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +26,10 @@ type failure struct {
 	why string
 	// refused: it answered, and said no to this message. Others may do.
 	refused bool
-	wait    time.Duration
+	// delivered: someone got it, but not everyone.
+	delivered bool
+	// wait is how long the destination asked to be left alone.
+	wait time.Duration
 }
 
 func (f failure) Error() string { return f.why }
@@ -36,8 +40,11 @@ type sender interface {
 
 // sizeOf is how many alerts one message to such a destination may carry.
 func sizeOf(t Type) int {
-	if t == TypePagerDuty {
+	switch t {
+	case TypePagerDuty:
 		return 1 // each has a life of its own there
+	case TypeSlack:
+		return maxLines // every alert is named
 	}
 	return 50
 }
@@ -55,10 +62,10 @@ func newSender(c Config, consoleURL string) sender {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	switch c.Type {
 	case TypeSlack:
-		p.showReply = true
+		p.explain = slackReply
 		return slack{p, v}
 	case TypePagerDuty:
-		p.showReply = true
+		p.explain = pagerDutyReply(c.RoutingKey)
 		return pagerDuty{p, v, c.RoutingKey}
 	default:
 		return webhook{p, v, c.signingKey}
@@ -89,9 +96,35 @@ func (v view) link(it Item) string {
 }
 
 type poster struct {
-	url       string
-	client    *http.Client
-	showReply bool
+	url    string
+	client *http.Client
+	// explain finds the reason in a refusal, if the format is known. Other
+	// text isn't shown: an error page often repeats the address.
+	explain func(reply []byte) string
+}
+
+var slackCode = regexp.MustCompile(`^[a-z_]{1,50}$`)
+
+func slackReply(reply []byte) string {
+	if s := strings.TrimSpace(string(reply)); slackCode.MatchString(s) {
+		return s
+	}
+	return ""
+}
+
+func pagerDutyReply(key string) func([]byte) string {
+	return func(reply []byte) string {
+		var r struct {
+			Message string   `json:"message"`
+			Errors  []string `json:"errors"`
+		}
+		_ = json.Unmarshal(reply, &r)
+		s := strings.Join(append([]string{r.Message}, r.Errors...), "; ")
+		if strings.Contains(s, key) {
+			return ""
+		}
+		return strings.Trim(Clean(s), "; ")
+	}
 }
 
 func (p poster) post(ctx context.Context, body any, header func(raw []byte) http.Header) error {
@@ -120,9 +153,9 @@ func (p poster) post(ctx context.Context, body any, header func(raw []byte) http
 	if text := http.StatusText(resp.StatusCode); text != "" {
 		f.why += " " + text
 	}
-	if p.showReply {
-		reply, _ := io.ReadAll(io.LimitReader(resp.Body, 300))
-		if s := strings.TrimSpace(Clean(string(reply))); s != "" {
+	if p.explain != nil {
+		reply, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if s := p.explain(reply); s != "" {
 			f.why += ": " + s
 		}
 	}
@@ -231,7 +264,8 @@ type slack struct {
 
 var slackEscape = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 
-// maxLines is how many alerts are spelled out for a person to read.
+// maxLines is how many alerts of a list a Slack message names. Only a daily
+// summary can have more.
 const maxLines = 20
 
 func (s slack) send(ctx context.Context, m Message) error {

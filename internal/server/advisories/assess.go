@@ -102,3 +102,22 @@ func (st State) Newest() []Bulletin {
 	slices.SortFunc(out, func(a, b Bulletin) int { return strings.Compare(b.ID, a.ID) })
 	return out
 }
+
+// RulesOut reports whether an image tag is known not to have a vulnerability
+// that attackers use: either it left CISA's list, or every bulletin was read
+// and those that name it say clearly that the version isn't affected.
+func (st State) RulesOut(tag, cve string) bool {
+	if _, listed := st.KEV[cve]; !listed {
+		return len(st.KEV) > 0
+	}
+	v, err := ParseTag(tag)
+	if err != nil || len(st.Unread) > 0 || len(st.Bulletins) == 0 {
+		return false
+	}
+	for _, b := range st.Bulletins {
+		if slices.Contains(b.CVEs, cve) && b.Match(v) != MatchNotListed {
+			return false
+		}
+	}
+	return true
+}

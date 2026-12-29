@@ -88,9 +88,9 @@ from: talam <talam@example.com>
 to: [platform@example.com]
 ```
 
-The connection is always encrypted: with STARTTLS, or from the start on port 465. talam doesn't send over a server that offers neither. Leave out `username` and `password` if the server needs none.
+The connection is always encrypted: with STARTTLS, or from the start on port 465. talam doesn't send over a server that offers neither. If the server refuses one address in `to`, the others still get the email and the console shows the problem. Leave out `username` and `password` if the server needs none.
 
-By default you get one summary a day, with what is new, what was resolved and what is still open. On a day with nothing to say, no email is sent. Set `when: immediately` for an email per problem.
+By default you get one summary a day, with what is new, what was resolved and what is still open. A summary names at most 200 problems of each sort (20 in Slack) and counts the rest. On a day with nothing to say, no email is sent. Set `when: immediately` for an email per problem.
 
 ## Webhook
 
@@ -135,7 +135,7 @@ talam sends a `POST` with JSON:
 
 ## When a destination is down
 
-talam tries again after 1, 2, 5, 15 and 30 minutes, then every hour, or later if the destination says so. A problem that ended in the meantime is sent once, as resolved, unless the destination is PagerDuty and was never called. After a restart, or when you change the settings, everything waiting is tried at once. What a destination hasn't accepted 7 days after the problem ended is dropped.
+talam tries again after 1, 2 and 5 minutes, then every 15 minutes, or later if the destination says so. A problem that ended in the meantime is sent once, as resolved, unless the destination is PagerDuty and was never called. After a restart, or when you change the settings, everything waiting is tried at once. What a destination hasn't accepted 7 days after the problem ended is dropped, and unusual traffic after a day.
 
 Two metrics on port 8081 help you notice: `talam_alert_destinations_failing` and `talam_alerts_waiting`. talam can't alert you when talam-server itself is down, so watch it from outside.
 

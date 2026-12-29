@@ -3,6 +3,7 @@ package server
 import (
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -70,6 +71,9 @@ const (
 // exploitedAlerts returns an alert for each cluster and each vulnerability
 // that attackers are known to use and a mesh version there has.
 func exploitedAlerts(sec api.SecurityStatus) []alerts.Alert {
+	if !sec.Watching {
+		return nil // what was read before may be long out of date
+	}
 	var out []alerts.Alert
 	for _, c := range sec.Clusters {
 		seen := map[string]bool{} // by CVE
@@ -96,16 +100,18 @@ func exploitedAlerts(sec api.SecurityStatus) []alerts.Alert {
 }
 
 // exploitedGone reports whether a cluster is known to be rid of a CVE: its
-// agent reports now, and every version was checked and lacks it.
-func exploitedGone(sec api.SecurityStatus, cluster string) bool {
+// agent reports now, and the CVE is ruled out for every version it runs.
+func exploitedGone(st advisories.State, sec api.SecurityStatus, cluster, cve string) bool {
 	i := slices.IndexFunc(sec.Clusters, func(c api.ClusterSecurity) bool { return c.Cluster == cluster })
 	if !sec.Watching || i < 0 || !sec.Clusters[i].Reported || sec.Clusters[i].OutOfDateSince != nil {
 		return false
 	}
-	return !slices.ContainsFunc(sec.Clusters[i].Versions, func(v api.MeshVersion) bool {
-		return v.Verdict == string(advisories.VerdictUnknown)
-	})
+	return !slices.ContainsFunc(sec.Clusters[i].Versions, func(v api.MeshVersion) bool { return !st.RulesOut(v.ImageTag, cve) })
 }
+
+// sourceName is a name safe to put in a title. A caller can make up its name,
+// and one like an address would become a link.
+var sourceName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
 
 var trafficTitles = map[traffic.Kind]string{
 	traffic.KindNewCaller:  "called something in the cluster it never called before",
@@ -126,7 +132,11 @@ func (s *Store) trafficAlerts(now time.Time) []alerts.Alert {
 				continue
 			}
 			who := "An unknown caller"
-			if e.SourceWorkload != "" {
+			switch {
+			case e.SourceWorkload == "":
+			case !sourceName.MatchString(e.SourceNamespace) || !sourceName.MatchString(e.SourceWorkload):
+				who = "A caller with an odd name"
+			default:
 				who = e.SourceNamespace + "/" + e.SourceWorkload
 			}
 			what := trafficTitles[e.Kind]
@@ -146,12 +156,13 @@ func (s *Store) trafficAlerts(now time.Time) []alerts.Alert {
 
 // AlertSnapshot is everything worth an alert now.
 func (s *Server) AlertSnapshot(now time.Time) alerts.Snapshot {
-	sec := securityStatus(s.Store.Advisories(), s.WatchingAdvisories, now, s.clusterStatuses(), s.Store.inventories())
+	st := s.Store.Advisories()
+	sec := securityStatus(st, s.WatchingAdvisories, now, s.clusterStatuses(), s.Store.inventories())
 	open := append(s.Store.incidentAlerts(), exploitedAlerts(sec)...)
 	open = append(open, s.Store.trafficAlerts(now)...)
 	return alerts.Snapshot{Open: open, Resolved: func(a alerts.Alert) bool {
 		// Every open incident is in Open. Traffic events don't resolve.
-		return a.Kind == alerts.KindIncident || (a.Kind == alerts.KindExploited && exploitedGone(sec, a.Cluster))
+		return a.Kind == alerts.KindIncident || (a.Kind == alerts.KindExploited && exploitedGone(st, sec, a.Cluster, a.Rule))
 	}}
 }
 

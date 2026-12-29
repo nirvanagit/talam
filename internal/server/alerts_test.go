@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nirvanagit/talam/internal/apiauth"
+	"github.com/nirvanagit/talam/internal/server/advisories"
 	"github.com/nirvanagit/talam/internal/server/alerts"
 	"github.com/nirvanagit/talam/internal/server/traffic"
 	"github.com/nirvanagit/talam/pkg/api"
@@ -71,28 +72,45 @@ func TestAlertSnapshot(t *testing.T) {
 	}
 }
 
-func TestExploitedIsGoneOnlyIfEverythingWasChecked(t *testing.T) {
+func TestExploitedIsGoneOnlyIfItIsRuledOut(t *testing.T) {
+	const cve = "CVE-2026-1111"
 	old := time.Now()
-	c := func(verdict string) api.ClusterSecurity {
-		return api.ClusterSecurity{Cluster: "c1", Reported: true, Versions: []api.MeshVersion{{Verdict: verdict}}}
+	c := func(tag string) api.ClusterSecurity {
+		return api.ClusterSecurity{Cluster: "c1", Reported: true, Versions: []api.MeshVersion{{ImageTag: tag}}}
 	}
-	stale, silent := c("NotListed"), c("NotListed")
+	stale, silent := c("1.30.4"), c("1.30.4")
 	stale.OutOfDateSince, silent.Reported = &old, false
+	good := testAdvisories()
+	unread, unlisted := testAdvisories(), testAdvisories()
+	unread.Unread = []string{"ISTIO-SECURITY-2026-002"}
+	unlisted.KEV = map[string]string{"CVE-2020-1": ""}
 	for name, tc := range map[string]struct {
 		c        api.ClusterSecurity
+		st       advisories.State
 		watching bool
 		want     bool
 	}{
-		"checked": {c("NotListed"), true, true}, "affected by others": {c("Affected"), true, true},
-		"unknown version": {c("Unknown"), true, false}, "out of date": {stale, true, false},
-		"not reported": {silent, true, false}, "not watching": {c("NotListed"), false, false},
+		"fixed": {c("1.30.4"), good, true, true}, "still there": {c("1.30.3"), good, true, false},
+		"custom tag": {c("mine"), good, true, false}, "older than the bulletin covers": {c("1.29.0"), good, true, false},
+		"a bulletin is unread": {c("1.30.4"), unread, true, false}, "no longer on the list": {c("1.30.3"), unlisted, true, true},
+		"out of date": {stale, good, true, false}, "not reported": {silent, good, true, false}, "not watching": {c("1.30.4"), good, false, false},
 	} {
-		if got := exploitedGone(api.SecurityStatus{Watching: tc.watching, Clusters: []api.ClusterSecurity{tc.c}}, "c1"); got != tc.want {
+		sec := api.SecurityStatus{Watching: tc.watching, Clusters: []api.ClusterSecurity{tc.c}}
+		if got := exploitedGone(tc.st, sec, "c1", cve); got != tc.want {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
-	if exploitedGone(api.SecurityStatus{Watching: true}, "c1") {
+	if exploitedGone(good, api.SecurityStatus{Watching: true}, "c1", cve) {
 		t.Error("an unknown cluster is rid of it")
+	}
+}
+
+func TestAMadeUpCallerCannotPutALinkInATitle(t *testing.T) {
+	store, _ := NewStore("")
+	now := time.Now()
+	store.Traffic["c1"] = &traffic.State{Events: []traffic.Event{{ID: "1", Kind: traffic.KindDenied, FirstSeen: now, SourceNamespace: "shop", SourceWorkload: "https://evil.example/login"}}}
+	if a := store.trafficAlerts(now); len(a) != 1 || strings.Contains(a[0].Title, "evil") {
+		t.Errorf("%+v", a)
 	}
 }
 
@@ -100,7 +118,7 @@ func TestAlertStateSurvivesARestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.json")
 	store, _ := NewStore(path)
 	store.UpdateAlerts(func(st alerts.State) bool {
-		st["team"] = &alerts.Destination{Since: time.Now(), Deliveries: map[string]*alerts.Delivery{"incident/1": {ID: "x", Told: true}}}
+		st["team"] = &alerts.Destination{Deliveries: map[string]*alerts.Delivery{"incident/1": {ID: "x", Told: true}}}
 		return true
 	})
 	again, err := NewStore(path)

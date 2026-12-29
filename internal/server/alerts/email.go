@@ -31,9 +31,10 @@ func (e email) send(ctx context.Context, m Message) error {
 	if err != nil {
 		return failure{why: "no answer from the mail server: " + reason(err)}
 	}
-	defer conn.Close()
+	raw := conn
+	defer raw.Close()
 	// net/smtp knows no context.
-	defer context.AfterFunc(ctx, func() { conn.Close() })()
+	defer context.AfterFunc(ctx, func() { raw.Close() })()
 	step := func(what string, err error) error {
 		if err == nil {
 			return nil
@@ -69,10 +70,21 @@ func (e email) send(ctx context.Context, m Message) error {
 	if err := cl.Mail(e.c.from.Address); err != nil {
 		return step("sending as the from address", err)
 	}
+	var rejected error // one wrong address must not cost the others the alert
+	accepted := 0
 	for i, to := range e.c.to {
-		if err := cl.Rcpt(to.Address); err != nil {
-			return step(fmt.Sprintf("sending to entry %d of to", i+1), err)
+		err := step(fmt.Sprintf("sending to entry %d of to", i+1), cl.Rcpt(to.Address))
+		switch f, _ := err.(failure); {
+		case err == nil:
+			accepted++
+		case !f.refused:
+			return err
+		default:
+			rejected = f
 		}
+	}
+	if accepted == 0 {
+		return rejected
 	}
 	w, err := cl.Data()
 	if err == nil {
@@ -85,6 +97,9 @@ func (e email) send(ctx context.Context, m Message) error {
 		return step("sending the email", err)
 	}
 	_ = cl.Quit() // it has been accepted
+	if f, ok := rejected.(failure); ok {
+		return failure{why: "the others got it, but " + f.why, delivered: true}
+	}
 	return nil
 }
 

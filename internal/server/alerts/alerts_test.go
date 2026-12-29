@@ -37,7 +37,7 @@ type world struct {
 }
 
 func newWorld(t *testing.T, config string, open ...Alert) *world {
-	return &world{t: t, c: mustParse(t, config), d: newDestination(t0), now: t0, open: open}
+	return &world{t: t, c: mustParse(t, config), d: &Destination{Deliveries: map[string]*Delivery{}}, now: t0, open: open}
 }
 
 func (w *world) due(after time.Duration) []Message {
@@ -51,7 +51,7 @@ func (w *world) round(after time.Duration) string {
 	var out []string
 	for _, m := range w.due(after) {
 		w.d.Begin(m, w.now)
-		w.d.Sent(w.c, m, w.now)
+		w.d.Sent(m, w.now)
 		out = append(out, describe(m)...)
 	}
 	return strings.Join(out, " ")
@@ -120,9 +120,9 @@ func TestFailuresAreRetriedUntilDelivered(t *testing.T) {
 		if len(w.due(0)) != 0 {
 			t.Fatal("due again while it is being sent")
 		}
-		w.d.Failed(m[0], "down", wait, w.now)
+		w.d.Failed(m[0], failure{why: "down", wait: wait}, w.now)
 	}
-	for _, d := range append(slices.Clone(retryDelays), time.Hour, time.Hour) {
+	for _, d := range append(slices.Clone(retryDelays), 15*time.Minute, 15*time.Minute) {
 		fail(0)
 		if len(w.due(d-time.Second)) != 0 {
 			t.Fatalf("retried before %s", d)
@@ -151,9 +151,9 @@ func TestReopenedAfterAResolveThatMayHaveArrived(t *testing.T) {
 	w.due(time.Minute)
 	m := w.due(settle)
 	w.d.Begin(m[0], w.now)
-	w.d.Failed(m[0], "timed out", 0, w.now)
+	w.d.Failed(m[0], failure{why: "timed out"}, w.now)
 	w.open = []Alert{incident("a")}
-	w.want(w.round(time.Second), "+incident/a")
+	w.want(w.round(time.Minute), "+incident/a")
 	again := *w.d.Deliveries["incident/a"]
 	if again.ID != first.ID || !again.OpenedAt.After(first.OpenedAt) {
 		t.Errorf("first %+v, again %+v", first, again)
@@ -168,7 +168,7 @@ func TestPagerDutyIsOnlyToldToCloseWhatItMayHave(t *testing.T) {
 		t.Fatalf("%d messages, want one per alert", len(m))
 	}
 	w.d.Begin(m[0], w.now) // a may have arrived; b was never tried
-	w.d.Failed(m[0], "timed out", 0, w.now)
+	w.d.Failed(m[0], failure{why: "timed out"}, w.now)
 	w.open = nil
 	w.due(time.Minute)
 	w.want(w.round(settle), "-incident/a")
@@ -189,7 +189,7 @@ func TestDailySummary(t *testing.T) {
 		t.Fatalf("summary = %+v", m)
 	}
 	w.d.Begin(m[0], w.now)
-	w.d.Failed(m[0], "down", 0, w.now)
+	w.d.Failed(m[0], failure{why: "down"}, w.now)
 	if len(w.due(30*time.Second)) != 0 {
 		t.Fatal("retried at once")
 	}
@@ -200,7 +200,7 @@ func TestDailySummary(t *testing.T) {
 	if len(m) != 1 || len(m[0].Items) != 0 || len(m[0].StillOpen) != 1 {
 		t.Fatalf("second summary = %+v", m)
 	}
-	w.d.Sent(w.c, m[0], w.now)
+	w.d.Sent(m[0], w.now)
 	// Everything is over: one last summary, then silence.
 	w.open = nil
 	w.want(w.round(time.Hour), "")
@@ -214,8 +214,7 @@ func TestTrafficIsSentOnceAndNeverResolved(t *testing.T) {
 	w.want(w.round(0), "+traffic/prod/1")
 	w.want(w.round(TrafficMaxAge), "")
 	w.open = nil
-	w.want(w.round(time.Hour), "")
-	w.want(w.round(TrafficMaxAge), "")
+	w.want(w.round(time.Second), "")
 	if len(w.d.Deliveries) != 0 {
 		t.Error("remembered for ever")
 	}
@@ -259,17 +258,19 @@ func TestParse(t *testing.T) {
 	for config, want := range map[string]string{
 		"type: slack\nurl: http://hooks.example.com/s3cret": "https://",
 		"type: slack": "https://",
-		"type: teams\nurl: https://s3cret.example.com": "type must be",
-		"https://hooks.example.com/s3cret":             "not valid YAML",
-		good + "severity: high":                        `unknown setting "severity"`,
-		good + "incidents: high":                       "incidents must be",
-		good + "incidents: none\nexploited: false":     "nothing to send",
-		good + "when: hourly":                          "when must be",
-		good + "when: daily 25:00":                     "when must be",
-		good + "secret: s3cret":                        "secret must be",
-		good + "routingKey: s3cret":                    "routingKey isn't a setting of type webhook",
-		good + "ca: s3cret":                            "ca holds no",
-		"type: pagerduty\nroutingKey: s3cret":          "routingKey must be",
+		"type: teams\nurl: https://s3cret.example.com":        "type must be",
+		"https://hooks.example.com/s3cret":                    "not valid YAML",
+		good + "severity: high":                               `unknown setting "severity"`,
+		"{type: slack, url:https://hooks.example.com/s3cret}": "space after every colon",
+		"password:s3cret: x":                                  "space after every colon",
+		good + "incidents: high":                              "incidents must be",
+		good + "incidents: none\nexploited: false":            "nothing to send",
+		good + "when: hourly":                                 "when must be",
+		good + "when: daily 25:00":                            "when must be",
+		good + "secret: s3cret":                               "secret must be",
+		good + "routingKey: s3cret":                           "routingKey isn't a setting of type webhook",
+		good + "ca: s3cret":                                   "ca holds no",
+		"type: pagerduty\nroutingKey: s3cret":                 "routingKey must be",
 		"type: pagerduty\nroutingKey: 0123456789abcdef0123456789abcdef\nwhen: daily 08:00": "can't be a daily",
 		"type: email\nserver: mail\nfrom: a@b.c\nto: [a@b.c]":                              "host:port",
 		"type: email\nserver: mail:587\nfrom: a@b.c":                                       "at least one",
@@ -288,5 +289,90 @@ func TestParse(t *testing.T) {
 func TestClean(t *testing.T) {
 	if got := Clean("a\r\nBcc: x`\u202e" + strings.Repeat("é", 400)); strings.ContainsAny(got, "\r\n`\u202e") || len([]rune(got)) > maxText+1 {
 		t.Errorf("%q", got)
+	}
+}
+
+func TestPagerDutyThatWasDownStillHearsTheEnd(t *testing.T) {
+	const pd = "type: pagerduty\nroutingKey: 0123456789abcdef0123456789abcdef\n"
+	w := newWorld(t, pd, incident("a"))
+	w.want(w.round(0), "+incident/a")
+	w.open = nil
+	w.due(time.Minute)
+	m := w.due(settle)
+	w.d.Begin(m[0], w.now)
+	w.d.Failed(m[0], failure{why: "down"}, w.now)
+	w.open = []Alert{incident("a")} // back, but nothing gets through
+	w.due(time.Second)
+	w.open = nil
+	w.due(time.Second)
+	w.want(w.round(time.Hour), "-incident/a")
+}
+
+func TestAnUnreachableDestinationIsLeftAlone(t *testing.T) {
+	const pd = "type: pagerduty\nroutingKey: 0123456789abcdef0123456789abcdef\n"
+	var open []Alert
+	for _, id := range strings.Split("abcdefghij", "") {
+		open = append(open, incident(id))
+	}
+	w := newWorld(t, pd, open...)
+	m := w.due(0)
+	w.d.Begin(m[0], w.now)
+	w.d.Failed(m[0], failure{why: "429", wait: time.Hour}, w.now)
+	w.open = append(w.open, incident("new"))
+	if got := w.due(time.Hour - time.Second); len(got) != 0 {
+		t.Fatalf("%d messages before the hour it asked for", len(got))
+	}
+	m = w.due(time.Second)
+	if len(m) != 11 {
+		t.Fatalf("%d messages after it, want 11", len(m))
+	}
+	// It refuses one: only that one waits.
+	w.d.Begin(m[0], w.now)
+	w.d.Failed(m[0], failure{why: "400", refused: true}, w.now)
+	if got := w.due(time.Second); len(got) != 10 {
+		t.Fatalf("%d messages after a refusal, want the other 10", len(got))
+	}
+}
+
+func TestSummariesKeepToTheirTime(t *testing.T) {
+	daily := slackConfig + "when: daily 08:00\n"
+	w := newWorld(t, daily)
+	w.want(w.round(0), "")
+	w.want(w.round(22*time.Hour), "") // 08:00, nothing to say
+	w.open = []Alert{incident("a")}
+	w.want(w.round(6*time.Hour), "") // 14:00
+	w.want(w.round(18*time.Hour), "+incident/a")
+	// Changing to a summary doesn't send one at once.
+	w = newWorld(t, slackConfig, incident("a"))
+	w.round(0)
+	w.c = mustParse(t, daily)
+	if m := w.due(48 * time.Hour); len(m) != 0 {
+		t.Errorf("a summary at %s: %+v", w.now, m)
+	}
+}
+
+func TestSlackNamesEveryAlert(t *testing.T) {
+	var open []Alert
+	for i := range 50 {
+		open = append(open, incident(strings.Repeat("x", i+1)))
+	}
+	w := newWorld(t, slackConfig, open...)
+	named := 0
+	for _, m := range w.due(0) {
+		named += strings.Count(slack{}.text(m), "Critical:")
+	}
+	if named != 50 {
+		t.Errorf("%d of 50 named", named)
+	}
+}
+
+func TestDroppedTrafficEventsAreForgotten(t *testing.T) {
+	w := newWorld(t, slackConfig+"traffic: true\n")
+	for i := range 100 {
+		w.open = []Alert{{Key: strings.Repeat("t", i+1), Kind: KindTraffic, Severity: Warning, Cluster: "prod"}}
+		w.round(time.Second)
+	}
+	if len(w.d.Deliveries) != 1 {
+		t.Errorf("%d remembered", len(w.d.Deliveries))
 	}
 }

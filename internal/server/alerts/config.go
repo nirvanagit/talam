@@ -84,6 +84,7 @@ const (
 
 var (
 	nameRE       = regexp.MustCompile(`^[A-Za-z0-9]([-._A-Za-z0-9]{0,61}[A-Za-z0-9])?$`)
+	settingRE    = regexp.MustCompile(`^[A-Za-z]{1,24}$`)
 	routingKeyRE = regexp.MustCompile(`^[A-Za-z0-9]{32}$`)
 )
 
@@ -94,7 +95,10 @@ func Parse(raw []byte) (Config, error) {
 	if err := yaml.UnmarshalStrict(raw, &c); err != nil {
 		if _, name, ok := strings.Cut(err.Error(), `unknown field "`); ok {
 			name, _, _ = strings.Cut(name, `"`)
-			return c, fmt.Errorf("unknown setting %q", Clean(name))
+			if !settingRE.MatchString(name) { // "url:https://…" without a space is one name
+				return c, errors.New("unknown setting; is there a space after every colon?")
+			}
+			return c, fmt.Errorf("unknown setting %q", name)
 		}
 		return c, errors.New("not valid YAML settings")
 	}

@@ -171,6 +171,8 @@ func TestFailuresSayWhyWithoutTheAddress(t *testing.T) {
 	config += caOf(r.Server)
 	r.status, r.reply = 404, "no_service\n"
 	check("refused", config, "404 Not Found: no_service", true, 0)
+	r.reply = "The requested URL /services/s3cret was not found"
+	check("an error page", config, "404 Not Found", true, 0)
 	r.status, r.header, r.reply = 429, map[string]string{"Retry-After": "90"}, ""
 	check("rate limited", config, "429", false, 90*time.Second)
 	r.status, r.header = 500, nil
@@ -280,6 +282,27 @@ func TestEmail(t *testing.T) {
 	addr, _ = mailServer(t, r.TLS, true)
 	if f, _ := send(t, config(addr, "nobody@example.com"), it).(failure); !f.refused || !strings.Contains(f.why, "entry 1 of to") {
 		t.Errorf("unknown recipient: %+v", f)
+	}
+}
+
+func TestOneWrongRecipientDoesNotStopTheOthers(t *testing.T) {
+	r := newReceiver(t)
+	addr, got := mailServer(t, r.TLS, true)
+	err := send(t, "type: email\nserver: "+addr+"\nfrom: a@b.c\nto: [nobody@example.com, ops@example.com]\n"+caOf(r.Server), testItem())
+	if f, _ := err.(failure); !f.delivered || !strings.Contains(f.why, "entry 1 of to") || !strings.Contains(got(), "DATA") {
+		t.Errorf("%+v", err)
+	}
+}
+
+func TestPagerDutyExplainsWithoutTheKey(t *testing.T) {
+	explain := pagerDutyReply("s3cret")
+	if got := explain([]byte(`{"status":"invalid event","message":"Event object is invalid","errors":["'payload.source' is missing"]}`)); got != "Event object is invalid; 'payload.source' is missing" {
+		t.Errorf("%q", got)
+	}
+	for _, reply := range []string{`{"message":"bad key s3cret"}`, `<html>s3cret</html>`, `{"message":""}`} {
+		if got := explain([]byte(reply)); got != "" {
+			t.Errorf("%s: %q", reply, got)
+		}
 	}
 }
 

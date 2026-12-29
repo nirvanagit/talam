@@ -109,26 +109,32 @@ type Delivery struct {
 	OpenedAt time.Time `json:"openedAt"`
 	// Told is set once the destination has accepted that the problem exists.
 	Told bool `json:"told,omitempty"`
+	// Tried is set before the first try: the destination may know of the
+	// problem even if no answer came back.
+	Tried bool `json:"tried,omitempty"`
 	// GoneAt is when the problem was found to be over.
 	GoneAt time.Time `json:"goneAt,omitzero"`
-	// Attempts counts tries of the message that is due now, from before each
-	// is made. Next is when to try again.
+	// Attempts counts tries of the message that is due now ("open" or
+	// "resolved"), from before each is made. Next is when to try again.
 	Attempts int       `json:"attempts,omitempty"`
 	Next     time.Time `json:"next,omitzero"`
 }
 
 // Destination is the persisted state of one destination.
 type Destination struct {
-	Since      time.Time            `json:"since"`
 	Deliveries map[string]*Delivery `json:"deliveries"` // by Alert.Key
 	SentAt     time.Time            `json:"sentAt,omitzero"`
 	// Error is why the last try failed, or why the settings were refused.
 	Error   string    `json:"error,omitempty"`
 	ErrorAt time.Time `json:"errorAt,omitzero"`
-	// Summary is the day's summary last dealt with; the rest is its retries.
-	Summary         time.Time `json:"summary,omitzero"`
-	SummaryAttempts int       `json:"summaryAttempts,omitempty"`
-	SummaryNext     time.Time `json:"summaryNext,omitzero"`
+	// Attempts counts failures in a row to reach the destination at all, and
+	// nothing is sent before Next.
+	Attempts int       `json:"attempts,omitempty"`
+	Next     time.Time `json:"next,omitzero"`
+	// Daily is whether it gets summaries, and Summary when the last one was
+	// dealt with.
+	Daily   bool      `json:"daily,omitempty"`
+	Summary time.Time `json:"summary,omitzero"`
 }
 
 // State is every destination's, by name.
@@ -146,14 +152,10 @@ const (
 )
 
 // retryDelays are the waits after each failed try; the last one repeats.
-var retryDelays = []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute, 15 * time.Minute, 30 * time.Minute, time.Hour}
+var retryDelays = []time.Duration{time.Minute, 2 * time.Minute, 5 * time.Minute, 15 * time.Minute}
 
 func delay(attempts int) time.Duration {
 	return retryDelays[min(max(attempts, 1), len(retryDelays))-1]
-}
-
-func newDestination(now time.Time) *Destination {
-	return &Destination{Since: now, Deliveries: map[string]*Delivery{}}
 }
 
 // Update works out what c's destination has yet to hear, and reports whether
@@ -176,7 +178,7 @@ func (d *Destination) Update(c Config, snap Snapshot, now time.Time) bool {
 		}
 		if !dl.GoneAt.IsZero() {
 			// It is back. If "resolved" may have arrived, say so again.
-			if dl.Told && dl.Attempts > 0 {
+			if dl.Attempts > 0 {
 				dl.Told, dl.OpenedAt = false, now
 			}
 			dl.GoneAt, dl.Attempts, dl.Next = time.Time{}, 0, time.Time{}
@@ -185,31 +187,36 @@ func (d *Destination) Update(c Config, snap Snapshot, now time.Time) bool {
 	}
 	for key, dl := range d.Deliveries {
 		switch {
-		case !dl.Told && !c.wants(dl.Alert) && (dl.Attempts == 0 || c.Type != TypePagerDuty):
+		case !dl.Told && !c.wants(dl.Alert) && (!dl.Tried || c.Type != TypePagerDuty):
 			// The settings no longer ask for it. After a failed try, PagerDuty
 			// may still have it open, so that one is seen through.
 			delete(d.Deliveries, key)
 			changed = true
 		case dl.Alert.Kind == KindTraffic:
-			// Remembered for longer than the event can be in Open.
-			age := now.Sub(dl.OpenedAt)
-			if (dl.Told && age > 2*TrafficMaxAge) || age > giveUp {
+			// An event that left Open never returns: it is a day old, or was
+			// dropped to stay in bounds, and so is this.
+			if !open[key] {
 				delete(d.Deliveries, key)
 				changed = true
 			}
 		case !dl.GoneAt.IsZero():
 			// PagerDuty has nothing to close if it was never called.
-			if now.Sub(dl.GoneAt) > giveUp || (c.Type == TypePagerDuty && !dl.Told && dl.Attempts == 0) {
+			if now.Sub(dl.GoneAt) > giveUp || (c.Type == TypePagerDuty && !dl.Told && !dl.Tried) {
 				delete(d.Deliveries, key)
 				changed = true
 			}
 		case !open[key] && snap.Resolved(dl.Alert):
-			dl.GoneAt = now
-			if dl.Told {
-				dl.Attempts, dl.Next = 0, time.Time{}
-			}
+			dl.GoneAt, dl.Attempts, dl.Next = now, 0, time.Time{}
 			changed = true
 		}
+	}
+	if d.Daily != c.daily {
+		d.Daily, d.Summary = c.daily, now // the first one is at the next time
+		changed = true
+	}
+	if d.summaryDue(c, now) && !d.anything(now) {
+		d.Summary = now // nothing to say today
+		changed = true
 	}
 	return changed
 }
@@ -253,9 +260,12 @@ func (d *Destination) Waiting(now time.Time, in func(cluster string) bool) int {
 	return n
 }
 
-// Due returns the messages to send now, each of at most size alerts, oldest
-// problem first.
+// Due returns the messages to send now, oldest problem first. Each holds at
+// most size alerts, except a daily summary, which is always one message.
 func (d *Destination) Due(c Config, size int, now time.Time) []Message {
+	if now.Before(d.Next) || (c.daily && !d.summaryDue(c, now)) {
+		return nil
+	}
 	var items, known []Item
 	for _, dl := range d.Deliveries {
 		switch {
@@ -276,9 +286,6 @@ func (d *Destination) Due(c Config, size int, now time.Time) []Message {
 	slices.SortFunc(items, order)
 	slices.SortFunc(known, order)
 	if c.daily {
-		if !d.summaryDue(c, now) || now.Before(d.SummaryNext) || len(items)+len(known) == 0 {
-			return nil
-		}
 		return []Message{{Items: items, StillOpen: known, Daily: true}}
 	}
 	var out []Message
@@ -288,23 +295,26 @@ func (d *Destination) Due(c Config, size int, now time.Time) []Message {
 	return out
 }
 
-func (d *Destination) summaryDue(c Config, now time.Time) bool {
-	last := d.Summary
-	if last.IsZero() {
-		last = d.Since
+// anything reports whether a summary would have something in it.
+func (d *Destination) anything(now time.Time) bool {
+	for _, dl := range d.Deliveries {
+		if dl.due(now) || (dl.Alert.Kind != KindTraffic && dl.GoneAt.IsZero()) {
+			return true
+		}
 	}
-	return c.lastSummary(now).After(last)
+	return false
+}
+
+func (d *Destination) summaryDue(c Config, now time.Time) bool {
+	return c.daily && c.lastSummary(now).After(d.Summary)
 }
 
 // Begin counts a try before it is made, so that it counts even if the server
 // is killed during it.
 func (d *Destination) Begin(m Message, now time.Time) {
-	if m.Daily {
-		d.SummaryAttempts++
-		d.SummaryNext = now.Add(delay(d.SummaryAttempts))
-	}
 	for _, it := range m.Items {
 		if dl := d.Deliveries[it.Key]; dl != nil {
+			dl.Tried = true
 			dl.Attempts++
 			dl.Next = now.Add(delay(dl.Attempts))
 		}
@@ -312,10 +322,11 @@ func (d *Destination) Begin(m Message, now time.Time) {
 }
 
 // Sent records that the destination accepted m.
-func (d *Destination) Sent(c Config, m Message, now time.Time) {
+func (d *Destination) Sent(m Message, now time.Time) {
 	d.SentAt, d.Error, d.ErrorAt = now, "", time.Time{}
+	d.Attempts, d.Next = 0, time.Time{}
 	if m.Daily {
-		d.Summary, d.SummaryAttempts, d.SummaryNext = c.lastSummary(now), 0, time.Time{}
+		d.Summary = now
 	}
 	for _, it := range m.Items {
 		dl := d.Deliveries[it.Key]
@@ -329,17 +340,19 @@ func (d *Destination) Sent(c Config, m Message, now time.Time) {
 	}
 }
 
-// Failed records why a try failed. wait is how long the destination asked to
-// be left alone, if it did.
-func (d *Destination) Failed(m Message, why string, wait time.Duration, now time.Time) {
-	d.Error, d.ErrorAt = why, now
-	until := now.Add(min(wait, 24*time.Hour))
-	if m.Daily && until.After(d.SummaryNext) {
-		d.SummaryNext = until
+// Failed records why a try failed. If the destination refused just this
+// message, only its alerts wait; otherwise everything does.
+func (d *Destination) Failed(m Message, f failure, now time.Time) {
+	d.Error, d.ErrorAt = f.why, now
+	if f.refused && !m.Daily {
+		d.Attempts, d.Next = 0, time.Time{}
+		return
 	}
+	d.Attempts++
+	d.Next = now.Add(max(delay(d.Attempts), f.wait))
 	for _, it := range m.Items {
-		if dl := d.Deliveries[it.Key]; dl != nil && until.After(dl.Next) {
-			dl.Next = until
+		if dl := d.Deliveries[it.Key]; dl != nil {
+			dl.Next = d.Next
 		}
 	}
 }
@@ -347,7 +360,7 @@ func (d *Destination) Failed(m Message, why string, wait time.Duration, now time
 // RetryNow makes everything that failed due: the settings or the server
 // changed, which may have fixed it.
 func (d *Destination) RetryNow() {
-	d.SummaryNext = time.Time{}
+	d.Next = time.Time{}
 	for _, dl := range d.Deliveries {
 		dl.Next = time.Time{}
 	}
