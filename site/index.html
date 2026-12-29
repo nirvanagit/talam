@@ -92,7 +92,7 @@ pre{overflow-x:auto;padding:16px 18px;line-height:1.65}
 .parts p{font-size:15px;color:var(--soft);margin-top:4px}
 .duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(28px,4vw,64px);align-items:start}
 
-.ans{padding:4px 18px 18px}.ans dt{font-size:20px;font-weight:700;letter-spacing:-.01em;margin-top:16px}.ans dd{color:var(--soft);font-size:15px;margin-top:2px}
+figure svg{display:block;width:100%;height:auto}.ans{padding:4px 18px 18px}.ans dt{font-size:20px;font-weight:700;letter-spacing:-.01em;margin-top:16px}.ans dd{color:var(--soft);font-size:15px;margin-top:2px}
 
 .steps{list-style:none;counter-reset:s;display:grid;gap:26px}
 .cmd{display:flex;align-items:start;background:#0b1220;color:#e8eef4;border-radius:10px;margin-top:10px;border:1px solid #2a3850}
@@ -325,7 +325,21 @@ spec:
   </div>
 </div></section>
 
-<section class="band tint" id="traffic"><div class="in duo">
+<section class="band tint" id="reach"><div class="in duo">
+  <div>
+    <h2>See how far an attacker could get</h2>
+    <p class="lead">Suppose one workload is taken over. What it can reach next is spread across NetworkPolicies, authorization rules, mutual TLS settings and annotations. talam works out the answer for every workload and names the policy that decides.</p>
+    <ul class="plain">
+      <li><b>It assumes the worst.</b> An attacker inside a pod can skip that pod's own proxy, so only rules enforced outside the pod count.</li>
+      <li><b>It covers four ways out:</b> other workloads, the internet, the cloud's credentials and the Kubernetes API.</li>
+      <li><b>Four policy checks go with it,</b> so you can require limits and see which clusters lack them.</li>
+    </ul>
+    <p class="fine" style="margin-top:12px">Coming after v0.2.0, and already on <code>main</code>. talam can't tell whether your network plugin enforces NetworkPolicies, and some don't. It shows what it can't work out as unknown, never as blocked.</p>
+  </div>
+  <figure><svg viewBox="0 0 500 470" role="img" aria-label="If shop/web is taken over: NetworkPolicies block the internet, the cloud's credentials and the Kubernetes API. shop/cart is open because a policy allows it, shop/admin is open because it accepts plaintext, and shop/api is limited to some paths." font-family="Inter,system-ui,sans-serif"><defs><marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="context-stroke"/></marker></defs><g fill="none" stroke-width="3.5"><path d="M128 190C180 190 170 44 226 44" stroke="var(--ok)"/><path d="M228 29V59" stroke="var(--ok)" stroke-width="7"/><path d="M128 206C180 206 170 120 226 120" stroke="var(--ok)"/><path d="M228 105V135" stroke="var(--ok)" stroke-width="7"/><path d="M128 222C180 222 170 196 226 196" stroke="var(--ok)"/><path d="M228 181V211" stroke="var(--ok)" stroke-width="7"/><path d="M128 238C190 238 180 272 238 272" stroke="var(--bad)" marker-end="url(#b)"/><path d="M128 254C190 254 180 348 238 348" stroke="var(--bad)" marker-end="url(#b)"/><path d="M128 270C190 270 180 424 238 424" stroke="var(--soft)" marker-end="url(#b)" stroke-dasharray="7 7"/></g><rect x="8" y="172" width="122" height="116" rx="14" fill="#c81e1e"/><g fill="#fff" text-anchor="middle"><text x="69" y="224" font-size="20" font-weight="700">shop/web</text><text x="69" y="250" font-size="17">taken over</text></g><text x="258" y="41" font-weight="600" font-size="20" fill="var(--ink)">Internet</text><text x="258" y="64" font-size="17" fill="var(--soft)">Blocked by a NetworkPolicy</text><text x="258" y="117" font-weight="600" font-size="20" fill="var(--ink)">Cloud credentials</text><text x="258" y="140" font-size="17" fill="var(--soft)">Blocked by a NetworkPolicy</text><text x="258" y="193" font-weight="600" font-size="20" fill="var(--ink)">Kubernetes API</text><text x="258" y="216" font-size="17" fill="var(--soft)">Blocked by a NetworkPolicy</text><text x="258" y="269" font-weight="600" font-size="20" fill="var(--ink)">shop/cart</text><text x="258" y="292" font-size="17" fill="var(--soft)">Open: a policy allows it</text><text x="258" y="345" font-weight="600" font-size="20" fill="var(--ink)">shop/admin</text><text x="258" y="368" font-size="17" fill="var(--soft)">Open: it accepts plaintext</text><text x="258" y="421" font-weight="600" font-size="20" fill="var(--ink)">shop/api</text><text x="258" y="444" font-size="17" fill="var(--soft)">Limited to some paths</text></svg><figcaption class="fine" style="margin-top:14px">A simplified example, based on a test cluster.</figcaption></figure>
+</div></section>
+
+<section class="band" id="traffic"><div class="in duo">
   <div>
     <h2>Notice calls your services never made before</h2>
     <p class="lead">Someone who takes over one workload usually looks around next. They call services it never calls, get refused, or send data out. Every such call through a sidecar or gateway is already counted by Envoy.</p>
@@ -334,7 +348,7 @@ spec:
       <li><b>It learns for 7 days</b> which calls are normal, then records new ones. Bursts of refused calls are recorded from the start.</li>
       <li><b>It records and never blocks.</b> A new release can look just like an intruder's first call, so a person decides.</li>
     </ul>
-    <p class="fine" style="margin-top:12px">Off by default, and on <code>main</code> for the release after v0.2.0. It can miss slow or careful attackers, treats whatever happens while it learns as normal, and doesn't cover ambient mode yet.</p>
+    <p class="fine" style="margin-top:12px">Coming after v0.2.0, and already on <code>main</code>. Off by default. It can miss slow or careful attackers, treats whatever happens while it learns as normal, and doesn't cover ambient mode yet.</p>
   </div>
   <div class="sheet"><h3>Unusual traffic in one cluster</h3>
     <dl class="ans">
@@ -346,7 +360,7 @@ spec:
   </div>
 </div></section>
 
-<section class="band" id="start"><div class="in duo">
+<section class="band tint" id="start"><div class="in duo">
   <div>
     <h2>Try it on your own machine</h2>
     <p class="lead">One command creates a throwaway cluster with Istio, talam and a mesh that is broken on purpose.</p>
@@ -369,13 +383,13 @@ make up</code></pre></div></li>
   </ol>
 </div></section>
 
-<section class="band tint" id="status"><div class="in">
+<section class="band" id="status"><div class="in">
   <h2>What to know before you rely on it</h2>
   <p class="lead">talam is young and developed in the open. This is where it stands.</p>
   <div class="trio">
-    <div><h3>Works today</h3><ul class="plain"><li>Ten Istio analyzers and three policy checks</li><li>Vulnerability watch for Istio versions</li><li>Unusual traffic watch, on <code>main</code></li><li>Console, command line tool and REST API</li><li>Encrypted connections, roles and per-cluster access</li><li>Many clusters reporting to one server</li></ul></div>
+    <div><h3>Works today</h3><ul class="plain"><li>Ten Istio analyzers and three policy checks</li><li>Vulnerability watch for Istio versions</li><li>Console, command line tool and REST API</li><li>Encrypted connections, roles and per-cluster access</li><li>Many clusters reporting to one server</li></ul></div>
     <div><h3>Current limits</h3><ul class="plain"><li>Istio only, with partial support for ambient mode</li><li>No single sign-on or rate limiting, so keep it off the public internet</li><li>History is a file on one volume, with no backup</li><li>The LLM can be wrong, above all in the fixes it drafts, so check every patch</li></ul></div>
-    <div><h3>Planned</h3><ul class="plain"><li>Linkerd and other meshes</li><li>Approved fixes opened as pull requests</li><li>Slack, email and PagerDuty notifications</li><li>Traffic watch for ambient mode</li><li>A Helm chart</li></ul></div>
+    <div><h3>Coming next</h3><ul class="plain"><li>Blast radius, four more policy checks and the unusual traffic watch, already on <code>main</code></li><li>Linkerd and other meshes</li><li>Approved fixes opened as pull requests</li><li>Slack, email and PagerDuty notifications</li><li>Traffic watch for ambient mode</li><li>A Helm chart</li></ul></div>
   </div>
   <p class="fine" style="margin-top:24px">See the <a href="https://github.com/nirvanagit/talam/blob/main/docs/roadmap.md">roadmap</a> and the <a href="https://github.com/nirvanagit/talam/blob/main/docs/changelog.md">changelog</a>.</p>
 </div></section>
