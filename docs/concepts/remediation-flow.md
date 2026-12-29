@@ -38,7 +38,11 @@ The system needs its own API token with the `applier` role, limited to the clust
 ```bash
 talamctl proposals Approved
 talamctl claim <proposal-id>
-# apply the patch
+```
+
+Apply the patch, then report it:
+
+```bash
 talamctl outcome <proposal-id> applied "commit 1a2b3c"
 ```
 

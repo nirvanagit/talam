@@ -19,7 +19,7 @@ This page is for v0.2.0 and later. Agents, people and scripts all need credentia
 `VERSION` is the release to install.
 
 ```bash
-VERSION=v0.2.0
+VERSION=v0.2.1
 BASE=https://github.com/nirvanagit/talam/releases/download/$VERSION
 
 kubectl apply -f $BASE/talam-crds.yaml
@@ -124,7 +124,7 @@ talam-server can read only the Secret its Role names, `talam-llm-credentials`. I
 
 talam-server picks up a `ModelBinding` within 30 seconds. Wait that long before the next step, so that the first incidents are explained right away. talam retries [explanations that failed](components/server/README.md#when-an-llm-call-fails).
 
-Without a credential, talam still scans, opens incidents and checks policies, but explanations and proposals fail. **v0.2.0 and earlier still send each new incident's evidence, including resource names and settings, to Anthropic without a key.** Anthropic refuses the request, but the evidence has left your network. To prevent that on these versions, block talam-server's outbound access to `api.anthropic.com`. Later versions send nothing without a key. See [`ModelBinding`](api/crds.md#modelbinding) for other providers.
+Without a credential, talam still scans, opens incidents and checks policies, but explanations and proposals fail. **v0.2.0 and earlier still send each new incident's evidence, including resource names and settings, to Anthropic without a key.** Anthropic refuses the request, but the evidence has left your network. Upgrade to v0.2.1 or later, which send nothing without a key, or block talam-server's outbound access to `api.anthropic.com`. See [`ModelBinding`](api/crds.md#modelbinding) for other providers.
 
 ## 4. Deploy the agent for this cluster
 
@@ -218,10 +218,10 @@ What changes for you:
 - The REST API and console are HTTPS only and need a token. Scripts that call the API must send one.
 - `MeshIncident` and `MeshResolution` are gone. A system that watched `MeshResolution` uses the [REST hand-off](concepts/remediation-flow.md#hand-off-to-the-system-that-applies-the-fix) instead. Move it over before step 4.
 
-Install `talamctl` from the v0.2.0 release first; the v0.1.0 one can't create credentials. Then point these at v0.2.0, not at the release you have now:
+Install `talamctl` from the v0.2.1 release first; the v0.1.0 one can't create credentials. Then point these at v0.2.1, not at the release you have now:
 
 ```bash
-VERSION=v0.2.0
+VERSION=v0.2.1
 BASE=https://github.com/nirvanagit/talam/releases/download/$VERSION
 ```
 
