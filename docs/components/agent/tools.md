@@ -9,7 +9,7 @@ Before talam-server asks the LLM to explain an incident, it looks at the cluster
 | Tool | Returns |
 |---|---|
 | `get_destination_rule` | One DestinationRule: host, subsets with their labels, TLS modes |
-| `get_virtual_service` | One VirtualService: hosts, gateways, and each route's destinations. Match conditions are only counted |
+| `get_virtual_service` | One VirtualService: hosts, gateways, and each route's destinations and match conditions (which header, path or port they look at, never the value) |
 | `get_service` | One Service: type, selector, ports |
 | `list_pods` | Pods in a namespace, optionally by label: name, labels, phase, readiness, whether they have a sidecar |
 | `list_service_entries` | ServiceEntries in a namespace: hosts, ports, location, resolution |

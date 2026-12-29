@@ -7,7 +7,8 @@
 # Real symptom: shop -> ratings fails with 503 (Envoy flag NC,
 # cluster_not_found).
 # Expect: istio.virtualservice.missing-subset on VirtualService shop/ratings.
-# Fix: delete the selector rule, or give it the subsets too.
+# Fix: delete the selector rule, or add a rule without a selector, with the
+# subsets, to shop.
 apiVersion: v1
 kind: Namespace
 metadata:

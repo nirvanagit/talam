@@ -67,7 +67,9 @@ const explainSystem = `You are talam, a service-mesh diagnostics assistant. You 
 evidence from deterministic Istio analyzers. Explain the root cause in plain
 English for an SRE: what is broken, why traffic is affected, and what they
 should look at. Be concrete and reference the actual resource names from the
-evidence. 3-6 sentences, no markdown headings, no speculation beyond the evidence.` + untrustedData
+evidence. Say which requests are affected and, if the evidence shows it, which
+aren't. Don't claim that something is happening now if the evidence only shows
+that it could. 3-6 sentences, no markdown headings, no speculation beyond the evidence.` + untrustedData
 
 const proposeSystem = `You are talam, a service-mesh remediation assistant. Given analyzer evidence
 and a root-cause explanation, propose ONE minimal fix as an RFC 6902 JSON patch
@@ -81,9 +83,13 @@ code fences, in this exact shape:
 }
 The patch must be valid against the resource's live shape as shown in the
 evidence. Prefer removing broken config over inventing new config — if the
-evidence gives you an exact array index (e.g. "subsetIndex"), use it directly
-in the path (e.g. "/spec/subsets/2"); never guess an index that isn't in the
-evidence. If no safe single-resource patch exists, respond with
+evidence gives you an exact array index (e.g. "subsetIndex") or a JSON pointer
+(e.g. "/spec/http/0" in "path"), use it directly in the path (e.g.
+"/spec/subsets/2"); never guess an index that isn't in the evidence. The patch
+must fix the cause, not only make the symptom or the finding go away. The target
+must be the "resource" of one of the findings and of one of the four kinds above.
+If the fix belongs in another resource or kind, such as an AuthorizationPolicy,
+there is no patch, and the reason should name that fix. If no safe single-resource patch exists, respond with
 {"noPatch": true, "reason": "<why>"}.` + untrustedData
 
 // Explain produces the plain-language root cause for an incident.
@@ -93,12 +99,13 @@ func (g *Gateway) Explain(ctx context.Context, inc api.Incident) (explanation st
 		return "", err
 	}
 	provider := g.ProviderFunc()
+	system := explainSystem + notesFor(inc)
 	started := time.Now()
 	var out string
 	defer func() {
-		g.record(api.TraceLLMExplain, inc.ID, provider.Name(), explainSystem, string(evidence), out, started, err)
+		g.record(api.TraceLLMExplain, inc.ID, provider.Name(), system, string(evidence), out, started, err)
 	}()
-	out, err = provider.Complete(ctx, explainSystem, string(evidence))
+	out, err = provider.Complete(ctx, system, string(evidence))
 	if err != nil {
 		return "", fmt.Errorf("explain call: %w", err)
 	}
@@ -136,12 +143,13 @@ func (g *Gateway) Propose(ctx context.Context, inc api.Incident, explanation str
 		return nil, err
 	}
 	provider := g.ProviderFunc()
+	system := proposeSystem + notesFor(inc)
 	started := time.Now()
 	var out string
 	defer func() {
-		g.record(api.TraceLLMPropose, inc.ID, provider.Name(), proposeSystem, string(body), out, started, err)
+		g.record(api.TraceLLMPropose, inc.ID, provider.Name(), system, string(body), out, started, err)
 	}()
-	out, err = provider.Complete(ctx, proposeSystem, string(body))
+	out, err = provider.Complete(ctx, system, string(body))
 	if err != nil {
 		return nil, fmt.Errorf("propose call: %w", err)
 	}

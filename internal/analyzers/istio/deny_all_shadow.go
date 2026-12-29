@@ -55,6 +55,12 @@ func (a DenyAllShadow) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 		if len(shadowed) == 0 {
 			continue
 		}
+		unconditional := []int{}
+		for i, r := range deny.Rules {
+			if r.Unconditional {
+				unconditional = append(unconditional, i)
+			}
+		}
 		pods := make([]string, 0, len(affected))
 		for p := range affected {
 			pods = append(pods, p)
@@ -66,6 +72,7 @@ func (a DenyAllShadow) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 			Resource:    mesh.ResourceRef{Kind: "AuthorizationPolicy", Namespace: deny.Namespace, Name: deny.Name},
 			RelatedRefs: shadowed,
 			RawEvidence: map[string]any{
+				"action": "DENY", "ruleCount": deny.RuleCount, "rulesWithoutConditions": unconditional,
 				"selector": deny.Selector, "meshWide": deny.Namespace == istiostate.DefaultRootNamespace,
 				"shadowedAllowPolicies": len(shadowed), "affectedPods": pods,
 				"resourceVersion": deny.ResourceVersion,

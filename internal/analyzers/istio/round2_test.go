@@ -1,6 +1,8 @@
 package istio
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -512,7 +514,7 @@ func TestMissingSubsetRuleSelection(t *testing.T) {
 				}
 				return
 			}
-			if len(got) != 1 || got[0].RawEvidence["affectedClientCount"] != c.affected {
+			if len(got) != 1 || got[0].RawEvidence["clientsWithThisRouteCount"] != c.affected {
 				t.Fatalf("want one finding with %d affected clients: %+v", c.affected, got)
 			}
 		})
@@ -569,12 +571,12 @@ func TestMissingSubsetGatewayClients(t *testing.T) {
 	st.VirtualServices = []istiostate.VirtualService{{Namespace: "demo", Name: "ingress", Hosts: []string{"httpbin.example.com"}, Gateways: []string{"web"},
 		Destinations: []istiostate.Destination{{Host: "httpbin", Subset: "v1"}}}}
 	got := run(t, MissingSubset{}, s)
-	if len(got) != 1 || got[0].RawEvidence["affectedClients"].([]string)[0] != "istio-system/ingress" {
+	if len(got) != 1 || got[0].RawEvidence["clientsWithThisRoute"].([]string)[0] != "istio-system/ingress" {
 		t.Fatalf("the gateway gets no rule for httpbin: %+v", got)
 	}
 	// With "mesh" too, demo's sidecar is evaluated but is fine.
 	st.VirtualServices[0].Gateways = []string{"demo/web", "mesh"}
-	if got := run(t, MissingSubset{}, s); len(got) != 1 || got[0].RawEvidence["affectedClientCount"] != 1 {
+	if got := run(t, MissingSubset{}, s); len(got) != 1 || got[0].RawEvidence["clientsWithThisRouteCount"] != 1 {
 		t.Fatalf("only the gateway is affected: %+v", got)
 	}
 	// Exported rule: fine for the gateway. A selector rule in demo that
@@ -584,5 +586,129 @@ func TestMissingSubsetGatewayClients(t *testing.T) {
 	st.VirtualServices[0].Gateways = []string{"web"}
 	if got := run(t, MissingSubset{}, s); len(got) != 0 {
 		t.Fatalf("gateway-only route, exported rule: %+v", got)
+	}
+}
+
+// The evidence must tell which rules could serve a client and which never can.
+func TestMissingSubsetListsOtherRules(t *testing.T) {
+	s := fixture()
+	st := stateOf(s)
+	host := "httpbin.demo.svc.cluster.local"
+	v9 := []istiostate.Subset{{Name: "v9"}}
+	st.VirtualServices = []istiostate.VirtualService{{Namespace: "web", Name: "to-httpbin", Hosts: []string{host},
+		Destinations: []istiostate.Destination{{Host: host, Subset: "v9", Route: "/spec/http/1", Path: "/spec/http/1/route/0"}},
+		Routes:       []istiostate.Route{{Path: "/spec/http/0", Destinations: 1}, {Path: "/spec/http/1", Destinations: 1}}}}
+	st.DestinationRules = []istiostate.DestinationRule{
+		{Namespace: "web", Name: "in-effect", Host: host},
+		{Namespace: "demo", Name: "hidden", Host: "httpbin", Subsets: v9},
+		{Namespace: "third", Name: "never", Host: host, Subsets: v9},
+		{Namespace: "third", Name: "irrelevant", Host: host},
+		{Namespace: "demo", Name: "wildcard", Host: "*.demo.svc.cluster.local", Subsets: v9},
+		{Namespace: "demo", Name: "unrelated", Host: "other", Subsets: v9},
+	}
+	got := run(t, MissingSubset{}, s)
+	if len(got) != 1 {
+		t.Fatalf("want one finding, got %+v", got)
+	}
+	ev := got[0].RawEvidence
+	lookedUp := map[string]bool{}
+	for _, r := range ev["otherRulesForHost"].([]map[string]any) {
+		lookedUp[r["destinationRule"].(string)] = r["namespaceIsLookedUp"].(bool)
+	}
+	if want := map[string]bool{"demo/hidden": true, "demo/wildcard": true, "third/never": false}; !reflect.DeepEqual(lookedUp, want) {
+		t.Errorf("other rules = %v, want %v", lookedUp, want)
+	}
+	if ev["routeCount"] != 1 || ev["otherRoutes"] != 1 || ev["routes"].([]routeEvidence)[0].Path != "/spec/http/1" {
+		t.Errorf("routes = %+v", ev)
+	}
+}
+
+// A host outside the cluster belongs to its ServiceEntry's namespace, where
+// Istio looks for exported rules.
+func TestMissingSubsetServiceEntryHost(t *testing.T) {
+	s := fixture()
+	st := stateOf(s)
+	st.VirtualServices = []istiostate.VirtualService{{Namespace: "web", Name: "to-api", Hosts: []string{"api.example.com"},
+		Destinations: []istiostate.Destination{{Host: "api.example.com", Subset: "v1", Route: "/spec/http/0", Path: "/spec/http/0/route/0"}},
+		Routes:       []istiostate.Route{{Path: "/spec/http/0", Destinations: 1}}}}
+	st.ServiceEntries = []istiostate.ServiceEntry{{Namespace: "ext", Name: "api", Hosts: []string{"api.example.com"}}}
+	st.DestinationRules = []istiostate.DestinationRule{{Namespace: "ext", Name: "api", Host: "api.example.com", Subsets: []istiostate.Subset{{Name: "v1"}}}}
+	if got := run(t, MissingSubset{}, s); len(got) != 0 {
+		t.Errorf("the exported rule applies, got %+v", got)
+	}
+	own := st.ServiceEntries
+	st.ServiceEntries = append([]istiostate.ServiceEntry{
+		{Namespace: "web", Name: "wildcard", Hosts: []string{"*.example.com"}},
+		{Namespace: "other", Name: "private", Hosts: []string{"api.example.com"}, ExportTo: []string{"."}},
+	}, own...)
+	if got := run(t, MissingSubset{}, s); len(got) != 0 {
+		t.Errorf("the visible entry with the exact host owns it, got %+v", got)
+	}
+	st.ServiceEntries = own
+	st.DestinationRules[0].ExportTo = []string{"."}
+	got := run(t, MissingSubset{}, s)
+	if len(got) != 1 {
+		t.Fatalf("the rule is private: want one finding, got %+v", got)
+	}
+	if r := got[0].RawEvidence["otherRulesForHost"].([]map[string]any); len(r) != 1 || r[0]["namespaceIsLookedUp"] != true {
+		t.Errorf("other rules = %v", r)
+	}
+}
+
+func TestOtherRulesKeepsTheOnesThatMatter(t *testing.T) {
+	st := &istiostate.State{}
+	v1 := []istiostate.Subset{{Name: "v1"}}
+	for i := range 12 {
+		st.DestinationRules = append(st.DestinationRules, istiostate.DestinationRule{Namespace: "never", Name: string(rune('a' + i)), Host: "api.demo.svc.cluster.local", Subsets: v1})
+	}
+	st.DestinationRules = append(st.DestinationRules, istiostate.DestinationRule{Namespace: "demo", Name: "hides", Host: "api"})
+	got := otherRules(st, buildDRIndexes(st), nil, []client{{namespace: "web"}}, "demo", "api.demo.svc.cluster.local", "v1")
+	if len(got) != 13 || got[0]["destinationRule"] != "demo/hides" {
+		t.Errorf("the rule that is looked at must come first: %v", got[0])
+	}
+}
+
+func TestWhyNotUsed(t *testing.T) {
+	const host = "api.demo.svc.cluster.local"
+	type rule = istiostate.DestinationRule
+	mk := func(ns, name, host string, selector map[string]string, exportTo ...string) rule {
+		return rule{Namespace: ns, Name: name, Host: host, WorkloadSelector: selector, ExportTo: exportTo}
+	}
+	report, shop := map[string]string{"app": "report"}, map[string]string{"app": "shop"}
+	full, pool := mk("demo", "full", host, nil), mk("web", "pool", host, report)
+	sidecar := client{name: "web/shop", namespace: "web", labels: map[string]string{"app": "shop", "tier": "front"}}
+	gateway := client{name: "istio-system/gw", namespace: "istio-system", labels: map[string]string{"istio": "gw"}}
+	for _, c := range []struct {
+		name   string
+		client client
+		rules  []rule // the first one is the one asked about
+		want   string
+	}{
+		{"shadowed", sidecar, []rule{full, pool}, "hidden by web/pool, which Istio finds first"},
+		{"the rule that shadows", sidecar, []rule{pool, full}, "it applies only to pods that a workloadSelector selects, and the client isn't one, but it still hides rules that Istio would look at later"},
+		{"private", sidecar, []rule{mk("demo", "p", host, nil, ".")}, "not exported to the client's namespace web"},
+		{"private and shadowed", sidecar, []rule{mk("demo", "p", host, nil, "."), pool}, "not exported to the client's namespace web; also hidden by web/pool, which Istio finds first"},
+		{"not exported to its own namespace", sidecar, []rule{mk("web", "mine", host, nil, "third"), full}, "not exported to the client's namespace web"},
+		{"two selectors match", sidecar, []rule{mk("web", "b", host, shop), mk("web", "a", host, map[string]string{"tier": "front"})}, "web/a is used instead"},
+		{"selector loses to a catch-all", sidecar, []rule{pool, mk("web", "all", host, nil)}, "its workloadSelector doesn't select the client; web/all is used instead"},
+		{"merged into a selector rule", sidecar, []rule{mk("web", "all", host, nil, "."), pool}, "it applies only to pods that a workloadSelector selects"},
+		{"a more specific host nobody here sees", sidecar, []rule{mk("demo", "wild", "*.demo.svc.cluster.local", nil), mk("demo", "exact", host, nil, "third"), mk("istio-system", "r", host, nil)}, "hidden by demo/exact, which has a more specific host"},
+		{"wildcard in the client's namespace", sidecar, []rule{mk("web", "wild", "*.demo.svc.cluster.local", nil), mk("web", "exact", host, nil)}, "hidden by web/exact, which has a more specific host"},
+		{"selector in another namespace", sidecar, []rule{mk("demo", "s", host, report)}, "a rule with a workloadSelector only applies in its own namespace"},
+		{"never looked up", sidecar, []rule{mk("third", "n", host, nil)}, "Istio never looks in its namespace for this client and host"},
+		{"public root rule, gateway client", gateway, []rule{mk("istio-system", "pub", host, nil), full}, "hidden by demo/full, which Istio finds first"},
+		{"service rule behind a private root rule", gateway, []rule{full, mk("istio-system", "priv", host, nil, ".")}, "hidden by istio-system/priv, which Istio finds first"},
+		{"root rule with a dot and others", gateway, []rule{mk("istio-system", "d", host, nil, ".", "web")}, "its exportTo has \".\" next to other namespaces"},
+		{"root rule for others only", gateway, []rule{mk("istio-system", "w", host, nil, "web"), full}, "not exported to the client's namespace istio-system; also hidden by demo/full, which Istio finds first"},
+	} {
+		st := &istiostate.State{DestinationRules: c.rules}
+		got := whyNotUsed(buildDRIndexes(st), c.rules[0], []client{c.client}, "demo", host)
+		if len(got) != 1 || !strings.HasPrefix(got[0], c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+	st := &istiostate.State{DestinationRules: []rule{pool, full}}
+	if got := whyNotUsed(buildDRIndexes(st), pool, []client{sidecar, gateway}, "demo", host); len(got) != 2 || !strings.HasPrefix(got[1], "for istio-system/gw: Istio never") {
+		t.Errorf("two clients: %q", got)
 	}
 }
