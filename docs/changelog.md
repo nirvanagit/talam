@@ -14,12 +14,21 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ### Fixed
 
-- **Without an API key, talam-server no longer calls Anthropic.** It sent each new incident's evidence without a key; Anthropic refused the request, but the evidence had left your network. This affects v0.1.0 and v0.2.0.
-- Spaces and newlines around an API key are ignored. A key stored with a trailing newline failed on every call.
-- **Install guide:** all commands can be pasted into zsh (step 1 hung, and step 2 lost the cluster's name), the connection check no longer runs before its port-forward is ready, and step 3 says that failed explanations are retried.
-- An incident reported just as talam-server starts is no longer explained twice.
 - **The LLM is told which resources it may patch.** It sometimes proposed a fix for a resource that talam only mentions, such as a DestinationRule that isn't exported. talam refused those patches.
 - **`missing-subset` says whether the subset is defined anywhere (`subsetDefinedElsewhere`), and which route takes over if the broken one is removed (`fallbackRoute`).** The LLM is told to propose removing the broken route only if no DestinationRule for the host defines the subset and such a route exists.
+
+## [v0.2.1] — 2026-12-29
+
+A privacy fix. Upgrade if you run talam-server without an LLM key.
+
+### Fixed
+
+- **Without an API key, talam-server no longer calls Anthropic.** v0.1.0 and v0.2.0 sent each new incident's evidence, including resource names and settings, without a key. Anthropic refused the request, but the evidence had left your network.
+- Spaces and newlines around an API key are ignored. A key stored with a trailing newline failed on every call.
+- An incident reported just as talam-server starts is no longer explained twice.
+- **Install guide:** all commands can be pasted into zsh (step 1 hung, and step 2 lost the cluster's name), the connection check no longer runs before its port-forward is ready, and step 3 says that failed explanations are retried.
+
+To upgrade from v0.2.0, apply this release's `talam-crds.yaml`, then its `talam-install.yaml`. The CRDs, the credentials and the stored data don't change.
 
 ## [v0.2.0] — 2026-12-29
 
