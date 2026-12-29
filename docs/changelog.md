@@ -67,7 +67,7 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 
 ### Added: LLM accuracy
 
-- **The LLM gets facts it used to guess.** `missing-subset` and `dangling-host` say which routes are broken, which requests take them (the header or path they match on, never its value) and where the route is in the VirtualService, so a patch can name it. `missing-subset` also lists the DestinationRules these clients don't get, and calls the clients `clientsWithThisRoute` instead of `affectedClients`. `deny-all-shadow` says which rule has no conditions.
+- **The LLM gets facts it used to guess.** `missing-subset` and `dangling-host` say which routes are broken, which requests take them (the header or path they match on, never its value) and where the route is in the VirtualService, so a patch can name it. `missing-subset` also lists the DestinationRules these clients don't get and why, and calls the clients `clientsWithThisRoute` instead of `affectedClients`. `deny-all-shadow` says which rule has no conditions.
 - **Notes on Istio's behavior** for each analyzer are part of the prompt, for example that no ALLOW policy can override a matching DENY.
 - `get_virtual_service` returns which conditions a route matches on, without their values, instead of only counting them.
 - **`talam-eval`** scores the LLM's explanations and fixes on the scenario lab, without a cluster. See [Measure the LLM's accuracy](contribute.md#measure-the-llms-accuracy).

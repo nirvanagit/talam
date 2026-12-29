@@ -2,6 +2,7 @@ package istio
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -660,8 +661,39 @@ func TestOtherRulesKeepsTheOnesThatMatter(t *testing.T) {
 		st.DestinationRules = append(st.DestinationRules, istiostate.DestinationRule{Namespace: "never", Name: string(rune('a' + i)), Host: "api.demo.svc.cluster.local", Subsets: v1})
 	}
 	st.DestinationRules = append(st.DestinationRules, istiostate.DestinationRule{Namespace: "demo", Name: "hides", Host: "api"})
-	got := otherRules(st, nil, []client{{namespace: "web"}}, "demo", "api.demo.svc.cluster.local", "v1")
+	got := otherRules(st, buildDRIndexes(st), nil, []client{{namespace: "web"}}, "demo", "api.demo.svc.cluster.local", "v1")
 	if len(got) != 13 || got[0]["destinationRule"] != "demo/hides" {
 		t.Errorf("the rule that is looked at must come first: %v", got[0])
+	}
+}
+
+func TestWhyNotUsed(t *testing.T) {
+	const host = "api.demo.svc.cluster.local"
+	v1 := []istiostate.Subset{{Name: "v1"}}
+	full := istiostate.DestinationRule{Namespace: "demo", Name: "full", Host: host, Subsets: v1}
+	private := full
+	private.ExportTo = []string{"."}
+	selecting := full
+	selecting.WorkloadSelector = map[string]string{"app": "x"}
+	pool := istiostate.DestinationRule{Namespace: "web", Name: "pool", Host: host, WorkloadSelector: map[string]string{"app": "report"}}
+	never := istiostate.DestinationRule{Namespace: "third", Name: "never", Host: host, Subsets: v1}
+	for _, c := range []struct {
+		name  string
+		rules []istiostate.DestinationRule
+		rule  int
+		want  string
+	}{
+		{"shadowed", []istiostate.DestinationRule{full, pool}, 0, "hidden by web/pool"},
+		{"the rule that shadows", []istiostate.DestinationRule{full, pool}, 1, "workloadSelector doesn't select"},
+		{"private", []istiostate.DestinationRule{private}, 0, "not exported"},
+		{"private and shadowed", []istiostate.DestinationRule{private, pool}, 0, "not exported"},
+		{"selector in another namespace", []istiostate.DestinationRule{selecting}, 0, "only applies in its own namespace"},
+		{"never looked up", []istiostate.DestinationRule{never}, 0, "never looks"},
+	} {
+		st := &istiostate.State{DestinationRules: c.rules}
+		got := whyNotUsed(buildDRIndexes(st), c.rules[c.rule], []client{{namespace: "web", labels: map[string]string{"app": "shop"}}}, "demo", host)
+		if len(got) != 1 || !strings.Contains(got[0], c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
 	}
 }

@@ -20,20 +20,15 @@ NC (cluster_not_found) and never reaches a pod. That is not "no healthy upstream
 "clientsWithThisRoute" are proxies that have this route in their config, up to
 ten of them. It isn't evidence that they sent a request that takes it.
 "otherRulesForHost" are DestinationRules for the host that these clients don't
-get ("otherRulesForHostCount" in total). Istio looks in the client's namespace
-first, then in the namespace of the Service or ServiceEntry, then in the root
-namespace, and stops at the first one with a rule for the host that the client may
-see. In the client's own namespace, a rule hides those of the others even if its
-workloadSelector doesn't select the client. (For a client in the root namespace,
-such as an ingress gateway, only private rules of that namespace come first.) Within
-a namespace, only the most specific host counts: an exact one hides a wildcard.
-Istio never uses a rule with "namespaceIsLookedUp" false for these clients.
-"exportTo" limits which namespaces see a rule ("." is its own); a rule with a
-workloadSelector is never seen outside its own.
+get ("otherRulesForHostCount" in total). "whyNotUsed" is the reason, worked out from
+Istio's lookup: name it, and don't suggest a fix for another reason. Istio looks in
+the client's namespace first, then in the namespace of the Service or ServiceEntry,
+then in the root namespace, and stops at the first one with a rule for the host that
+the client may see. A rule without "exportTo" is exported to every namespace, so
+exporting it changes nothing. If a rule is hidden, the fix is in the rule that hides
+it, for example by adding the subset there, or in where one of them lives.
 If a rule with "definesSubset" and "namespaceIsLookedUp" true is listed, the
-subset exists and the fault is usually in a DestinationRule: the rule isn't
-exported to these clients, its workloadSelector leaves them out, or another rule
-hides it. Then a patch to the VirtualService would only hide the problem.
+subset exists and the fault is usually in a DestinationRule. Then a patch to the VirtualService would only hide the problem.
 Otherwise the broken destination can be taken out. Remove its whole route
 ("path") if all its destinations are broken, but only if a later route then takes
 those requests and works: without one they get 404. Remove higher indexes first.`,

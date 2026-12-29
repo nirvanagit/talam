@@ -87,8 +87,9 @@ evidence gives you an exact array index (e.g. "subsetIndex") or a JSON pointer
 (e.g. "/spec/http/0" in "path"), use it directly in the path (e.g.
 "/spec/subsets/2"); never guess an index that isn't in the evidence. The patch
 must fix the cause, not only make the symptom or the finding go away. The target
-must be the "resource" of one of the findings; if the fix belongs in another
-resource, there is no patch, and the reason should name that fix. If no safe single-resource patch exists, respond with
+must be the "resource" of one of the findings and of one of the four kinds above.
+If the fix belongs in another resource or kind, such as an AuthorizationPolicy,
+there is no patch, and the reason should name that fix. If no safe single-resource patch exists, respond with
 {"noPatch": true, "reason": "<why>"}.` + untrustedData
 
 // Explain produces the plain-language root cause for an incident.

@@ -60,6 +60,7 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 			svcNS := hostNamespace(st, &snap.Core, d.Host, vs.Namespace)
 			host := resolvedHost(d.Host, vs.Namespace)
 			var affected []string
+			var losers []client
 			var rules []istiostate.DestinationRule
 			seenRule := map[*consolidatedRule]bool{}
 			for _, c := range clients {
@@ -68,6 +69,7 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 					continue
 				}
 				affected = append(affected, c.name)
+				losers = append(losers, c)
 				if rule != nil && !seenRule[rule] {
 					seenRule[rule] = true
 					rules = append(rules, rule.rules...)
@@ -76,7 +78,7 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 			if len(affected) == 0 {
 				continue
 			}
-			hidden := otherRules(st, rules, clients, svcNS, host, d.Subset)
+			hidden := otherRules(st, idx, rules, losers, svcNS, host, d.Subset)
 			routes, others := routesTo(vs, func(x istiostate.Destination) bool { return x.Host == d.Host && x.Subset == d.Subset })
 			related := make([]mesh.ResourceRef, 0, len(rules))
 			for _, r := range rules {
@@ -180,7 +182,7 @@ func hostNamespace(st *istiostate.State, core *mesh.CoreState, host, vsNS string
 // effect, with what limits who uses them. They tell a subset that nobody
 // defined from one whose rule these clients don't get, and may include the
 // rule that gets in its way.
-func otherRules(st *istiostate.State, inEffect []istiostate.DestinationRule, clients []client, serviceNS, host, subset string) []map[string]any {
+func otherRules(st *istiostate.State, idx drIndexes, inEffect []istiostate.DestinationRule, clients []client, serviceNS, host, subset string) []map[string]any {
 	lookedUp := map[string]bool{serviceNS: true, istiostate.DefaultRootNamespace: true}
 	for _, c := range clients {
 		lookedUp[c.namespace] = true
@@ -203,6 +205,7 @@ func otherRules(st *istiostate.State, inEffect []istiostate.DestinationRule, cli
 		rule := map[string]any{
 			"destinationRule": dr.Namespace + "/" + dr.Name, "host": dr.Host,
 			"definesSubset": defines, "namespaceIsLookedUp": lookedUp[dr.Namespace],
+			"whyNotUsed": whyNotUsed(idx, dr, clients, serviceNS, host),
 		}
 		if len(dr.ExportTo) > 0 {
 			rule["exportTo"] = dr.ExportTo
@@ -224,6 +227,44 @@ func otherRules(st *istiostate.State, inEffect []istiostate.DestinationRule, cli
 		return n
 	}
 	sort.SliceStable(out, func(i, j int) bool { return rank(out[i]) > rank(out[j]) })
+	return out
+}
+
+// whyNotUsed says why each of the clients doesn't get dr, which matches host.
+// The LLM guessed this wrong when it had only the settings.
+func whyNotUsed(idx drIndexes, dr istiostate.DestinationRule, clients []client, serviceNS, host string) []string {
+	var out []string
+	for _, c := range clients {
+		considered := idx.rulesFor(c.namespace, serviceNS, host)
+		var names []string
+		among := false
+		for _, r := range considered {
+			for _, x := range r.rules {
+				names = appendNew(names, x.Namespace+"/"+x.Name)
+				among = among || x.Namespace == dr.Namespace && x.Name == dr.Name
+			}
+		}
+		exported := len(dr.ExportTo) == 0
+		for _, to := range dr.ExportTo {
+			exported = exported || to == "*" || to == c.namespace || to == "." && dr.Namespace == c.namespace
+		}
+		why := "hidden by " + strings.Join(names, ", ") + ", which Istio finds first"
+		switch {
+		case among && len(dr.WorkloadSelector) > 0:
+			why = "its workloadSelector doesn't select the client, but it still hides the rules of other namespaces"
+		case among:
+			why = "another rule of its namespace is used instead"
+		case dr.Namespace != c.namespace && dr.Namespace != serviceNS && dr.Namespace != istiostate.DefaultRootNamespace:
+			why = "Istio never looks in its namespace for this client and host"
+		case dr.Namespace != c.namespace && len(dr.WorkloadSelector) > 0:
+			why = "a rule with a workloadSelector only applies in its own namespace"
+		case dr.Namespace != c.namespace && !exported:
+			why = "not exported to the client's namespace " + c.namespace
+		case len(names) == 0:
+			why = "not found by Istio's lookup"
+		}
+		out = appendNew(out, why)
+	}
 	return out
 }
 
