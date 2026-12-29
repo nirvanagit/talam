@@ -78,7 +78,7 @@ func (a *Anthropic) Complete(ctx context.Context, system, user string) (string, 
 		StopReason string `json:"stop_reason"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return "", err
+		return "", unusable("the reply is not valid JSON: %w", err)
 	}
 	// A reply that was cut off can read like a complete one, so it is never
 	// used.

@@ -26,7 +26,8 @@ type Provider interface {
 }
 
 // UnusableReply is a reply the model gave, and billed, that talam can't use.
-// Any other error means that no reply arrived.
+// Any other error means that no reply arrived, which after a timeout doesn't
+// rule out that it was billed.
 type UnusableReply struct{ Err error }
 
 func (e UnusableReply) Error() string { return e.Err.Error() }

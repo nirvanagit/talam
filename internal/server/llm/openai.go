@@ -69,10 +69,10 @@ func (o *OpenAICompatible) Complete(ctx context.Context, system, user string) (s
 		} `json:"choices"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return "", err
+		return "", unusable("the reply is not valid JSON: %w", err)
 	}
 	if len(parsed.Choices) == 0 {
-		return "", fmt.Errorf("openai-compatible endpoint returned no choices")
+		return "", unusable("openai-compatible endpoint returned no choices")
 	}
 	switch parsed.Choices[0].FinishReason {
 	case "length":

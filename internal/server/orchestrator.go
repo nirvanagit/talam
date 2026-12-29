@@ -54,23 +54,25 @@ func (o *Orchestrator) process(ctx context.Context, inc api.Incident) {
 func (o *Orchestrator) explain(ctx context.Context, inc api.Incident) bool {
 	inc.Findings = latestFindings(inc.Findings)
 	reported := inc.Findings
+	o.Store.LLMStarted(inc.ID, stepExplain, time.Now())
 	inc = o.Enricher.FollowUp(ctx, o.Enricher.Enrich(ctx, inc))
 	explanation, err := o.Gateway.Explain(ctx, inc)
 	if err != nil {
 		if ctx.Err() != nil {
+			o.Store.LLMInterrupted(inc.ID, time.Now())
 			return false // shutting down, not a failure of the LLM
 		}
 		o.Store.SetExplanation(inc.ID, "", err.Error())
 		return o.failed(inc.ID, stepExplain, err)
 	}
 	o.Store.SetExplanation(inc.ID, explanation, "")
-	o.Store.LLMDone(inc.ID)
 	o.Log.Info("incident explained", "incident", inc.ID, "provider", o.Gateway.ProviderFunc().Name())
 
 	// Propose from the evidence that was explained, unless the agent has
 	// reported something newer since. The store never keeps tool results.
 	current, ok := o.Store.GetIncident(inc.ID)
 	if !ok {
+		o.Store.LLMDone(inc.ID)
 		return true
 	}
 	if reflect.DeepEqual(latestFindings(current.Findings), reported) {
@@ -93,6 +95,7 @@ func (o *Orchestrator) proposeFrom(ctx context.Context, inc api.Incident, explan
 		return true
 	}
 	defer o.Store.ReleaseProposalSlot(inc.ID)
+	o.Store.LLMStarted(inc.ID, stepPropose, time.Now())
 	proposal, err := o.Gateway.Propose(ctx, inc, explanation)
 	var noPatch llm.ErrNoPatch
 	switch {
@@ -102,6 +105,7 @@ func (o *Orchestrator) proposeFrom(ctx context.Context, inc api.Incident, explan
 	case errors.As(err, &noPatch):
 		o.Log.Info("no patch proposed", "incident", inc.ID, "reason", err)
 	case ctx.Err() != nil:
+		o.Store.LLMInterrupted(inc.ID, time.Now())
 		return false
 	default:
 		return o.failed(inc.ID, stepPropose, err)

@@ -39,7 +39,7 @@ type BindingResolver struct {
 
 	mu       sync.Mutex
 	current  Provider
-	started  bool // the ModelBinding has been read once
+	started  bool // the first attempt to read the ModelBinding is over
 	fallback Provider
 }
 
@@ -90,20 +90,26 @@ func (r *BindingResolver) refresh(ctx context.Context) {
 	}
 	if err != nil {
 		r.Log.Warn("ModelBinding fetch failed, keeping current provider", "err", err)
+		r.markStarted()
 		return
 	}
 	p, err := r.build(ctx, u)
 	if err != nil {
 		r.Log.Error("ModelBinding invalid, keeping current provider", "err", err)
-		// The provider is known now, so a repaired binding is a change.
-		r.mu.Lock()
-		r.started = true
-		r.mu.Unlock()
+		r.markStarted()
 		return
 	}
 	if r.set(p) {
 		r.Log.Info("resolved LLM provider from ModelBinding", "provider", p.Name())
 	}
+}
+
+// markStarted makes the next provider a change: until then the fallback is in
+// use, and calls may have failed because of it.
+func (r *BindingResolver) markStarted() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.started = true
 }
 
 // set reports whether p differs from the current provider, in anything

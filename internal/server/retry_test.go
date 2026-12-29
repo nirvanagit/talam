@@ -187,3 +187,96 @@ func TestShutdownIsNotAFailure(t *testing.T) {
 		t.Errorf("attempts = %d", r.Attempts)
 	}
 }
+
+// While a round is busy with one incident, another can come back and be
+// explained. Repeating it could replace a good explanation with an error.
+func TestRoundSkipsWhatWasExplainedMeanwhile(t *testing.T) {
+	p := &scriptedLLM{explainErr: errDown}
+	s, o, news := retrySetup(t, "", p, "x", "y")
+	ctx := context.Background()
+	o.Handle(ctx, news)
+	due := s.dueLLMRetries(later(1))
+	if len(due) != 2 {
+		t.Fatalf("due = %+v", due)
+	}
+	second, _ := s.GetIncident(due[1].incidentID)
+	p.explainErr = nil
+	p.during = func() {
+		p.during = nil
+		o.Handle(ctx, []api.Incident{second})
+	}
+	o.retryDue(ctx, later(1))
+	if p.explains != 4 || p.proposes != 2 {
+		t.Errorf("explains = %d, proposes = %d; want 4 and 2", p.explains, p.proposes)
+	}
+}
+
+func TestProposalCutShortByAShutdownIsMadeLater(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store.json")
+	p := &scriptedLLM{explainErr: errDown}
+	s, o, news := retrySetup(t, path, p, "x")
+	o.Handle(context.Background(), news)
+	ctx, cancel := context.WithCancel(context.Background())
+	p.explainErr, p.proposeErr = nil, context.Canceled
+	calls := 0
+	p.during = func() {
+		if calls++; calls == 2 {
+			cancel()
+		}
+	}
+	o.retryDue(ctx, later(1))
+	s.Close()
+
+	s, err := NewStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Store, p.during, p.proposeErr = s, nil, nil
+	s.ResumeLLMRetries(time.Now())
+	o.retryDue(context.Background(), later(2))
+	if p.explains != 2 || p.proposes != 2 || len(s.LLMRetries) != 0 {
+		t.Errorf("explains = %d, proposes = %d, retries = %v", p.explains, p.proposes, s.LLMRetries)
+	}
+}
+
+// A killed server never learns how its call ended.
+func TestAttemptCountsEvenIfTheServerIsKilled(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "store.json")
+	s, _, news := retrySetup(t, path, &scriptedLLM{}, "x")
+	s.LLMStarted(news[0].ID, stepExplain, time.Now())
+	s, err := NewStore(path) // not closed
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.ResumeLLMRetries(time.Now())
+	if r := s.LLMRetries[news[0].ID]; r == nil || r.Attempts != 1 || !r.Next.After(time.Now().Add(50*time.Second)) {
+		t.Errorf("retry = %+v", r)
+	}
+}
+
+func TestResumeFindsAnExplanationThatNeverFinished(t *testing.T) {
+	p := &scriptedLLM{}
+	s, o, news := retrySetup(t, "", p, "x")
+	s.ResumeLLMRetries(time.Now())
+	o.retryDue(context.Background(), later(1))
+	if inc, _ := s.GetIncident(news[0].ID); inc.Explanation == "" {
+		t.Error("never explained")
+	}
+}
+
+// The old provider's failure must not use up the new one's attempts.
+func TestProviderChangedDuringACall(t *testing.T) {
+	p := &scriptedLLM{proposeErr: llm.UnusableReply{Err: errors.New("nonsense")}}
+	s, o, news := retrySetup(t, "", p, "x")
+	p.during = func() {
+		if p.explains == 1 {
+			s.RestartLLMRetries(time.Now())
+		}
+	}
+	o.Handle(context.Background(), news)
+	p.during, p.proposeErr = nil, nil
+	o.retryDue(context.Background(), time.Now())
+	if p.explains != 1 || p.proposes != 2 {
+		t.Errorf("explains = %d, proposes = %d; want 1 and 2", p.explains, p.proposes)
+	}
+}

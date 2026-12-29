@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 // Failed explanations are retried when the provider changes, so a new key for
@@ -52,4 +54,28 @@ func TestBindingResolverReportsChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	step("deleted", 2, "anthropic:fallback")
+}
+
+// Until the binding can be read, calls go to the fallback and may fail.
+func TestBindingReadAfterFailedReadsIsAChange(t *testing.T) {
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{gvrModelBinding: "ModelBindingList"},
+		&unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": gvrModelBinding.GroupVersion().String(), "kind": "ModelBinding",
+			"metadata": map[string]any{"namespace": "ns", "name": "default"},
+			"spec":     map[string]any{"provider": "openai-compatible", "model": "m", "baseURL": "http://llm"},
+		}})
+	denied := true
+	dyn.PrependReactor("get", "modelbindings", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return denied, nil, errors.New("forbidden")
+	})
+	r := NewBindingResolver(dyn, fake.NewClientset(), "ns", "default", &Anthropic{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	changes := 0
+	r.OnChange = func() { changes++ }
+	r.refresh(context.Background())
+	denied = false
+	r.refresh(context.Background())
+	if changes != 1 {
+		t.Errorf("changes = %d, want 1", changes)
+	}
 }

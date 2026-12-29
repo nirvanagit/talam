@@ -46,14 +46,15 @@ If the explain or propose call fails for an open incident, talam-server tries it
 
 | What failed | Attempts in total |
 |---|---|
-| No reply: a refused key, a rate limit, an outage | 5, waiting 1, 5, 15 and 60 minutes in between |
-| An explanation that can't be used: cut off, declined or empty | 2 |
+| No reply: a refused key, a rate limit, an outage, a timeout | 5, waiting at least 1, 5, 15 and 60 minutes in between |
+| An explanation that can't be used: cut off, declined, empty or unreadable | 2 |
 | A proposal that can't be used: also one that fails validation | 1 |
 
-- **Retries run one at a time.** If one gets no reply, the rest wait for the next round 15 seconds later, so an outage doesn't cause a burst of calls.
+- **Retries run one at a time.** If an incident gets no reply, the others wait for the next round 15 seconds later. During an outage that is one incident per round, so with many incidents the waits are longer.
+- **A provider may bill a call that timed out,** although talam never got the reply.
 - **A changed `ModelBinding` or key starts over at once,** with all attempts. The binding is read every 30 seconds.
-- **A restart** gives each incident talam had given up on one more attempt, a minute after the start, because the restart may have brought a new key.
-- **An attempt repeats the step from the latest scan.** With follow-up calls on, a repeated explanation can include up to 3 of those LLM calls.
+- **A restart** gives each incident talam had given up on one more attempt, a minute after the start, because the restart may have brought a new key. An incident whose first explanation was cut short gets one too.
+- **An attempt repeats the step from the latest scan.** With follow-up calls on, repeating an explanation can include up to 3 of those LLM calls. An attempt counts from its start, even if the server is killed during it.
 - **A resolved incident isn't retried.** If the problem comes back, it starts over.
 
 Every attempt is in the incident's trace. The server's log says when the next one is, or that talam has given up.
