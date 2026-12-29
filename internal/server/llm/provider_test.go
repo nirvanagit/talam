@@ -2,9 +2,11 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/nirvanagit/talam/pkg/api"
@@ -17,10 +19,12 @@ import (
 type fakeProvider struct {
 	response string
 	err      error
+	user     string // the last user prompt
 }
 
 func (f *fakeProvider) Name() string { return "fake" }
 func (f *fakeProvider) Complete(ctx context.Context, system, user string) (string, error) {
+	f.user = user
 	return f.response, f.err
 }
 
@@ -132,6 +136,41 @@ func TestProposeRejectsTargetNotInEvidence(t *testing.T) {
 	_, err := g.Propose(context.Background(), testIncident(), "explanation")
 	if err == nil {
 		t.Fatal("a proposal targeting a resource absent from the incident's evidence must be rejected — it can't be pinned to a trusted resourceVersion")
+	}
+}
+
+// The prompt must name exactly the targets that Propose accepts.
+func TestProposeListsAllowedTargets(t *testing.T) {
+	inc := testIncident()
+	first := inc.Findings[0]
+	again := first
+	policy := first
+	policy.Resource = mesh.ResourceRef{Kind: "AuthorizationPolicy", Namespace: "demo", Name: "deny"}
+	unpinned := first
+	unpinned.Resource.Name, unpinned.RawEvidence = "no-version", map[string]any{}
+
+	for name, c := range map[string]struct {
+		findings []mesh.Finding
+		want     []mesh.ResourceRef
+	}{
+		"only patchable, pinned, once": {[]mesh.Finding{first, again, policy, unpinned}, []mesh.ResourceRef{first.Resource}},
+		"none":                         {[]mesh.Finding{policy}, []mesh.ResourceRef{}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inc.Findings = c.findings
+			p := &fakeProvider{response: `{"noPatch": true, "reason": "x"}`}
+			g := &Gateway{ProviderFunc: func() Provider { return p }}
+			_, _ = g.Propose(context.Background(), inc, "explanation")
+			var sent struct {
+				AllowedTargets []mesh.ResourceRef `json:"allowedTargets"`
+			}
+			if err := json.Unmarshal([]byte(p.user), &sent); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(sent.AllowedTargets, c.want) {
+				t.Errorf("allowedTargets = %v, want %v", sent.AllowedTargets, c.want)
+			}
+		})
 	}
 }
 

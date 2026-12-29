@@ -29,16 +29,21 @@ only private rules of that namespace come first.) Within a namespace, an exact h
 hides a wildcard. A rule with neither "exportTo" nor a workloadSelector is exported to
 every namespace, so exporting it changes nothing.
 If a rule that applies to these clients hides the one with the subset, the subset
-can be added to it. If its workloadSelector leaves them out, that doesn't help:
+can be added to it. If its workloadSelector leaves them out, that doesn't help, and
+without the selector the rule would apply to them but still not define the subset:
 delete that rule, or add a rule without a selector, with the subset, in the client's
 namespace. In the root namespace, that rule's "exportTo" must name the namespace; in
 no case may it be only ".", because Istio then merges it into the other rule.
 If a rule with "definesSubset" and "namespaceIsLookedUp" true is listed, the subset
 exists and the fault is usually in a DestinationRule. Then a patch to the
 VirtualService would only hide the problem.
-Otherwise the broken destination can be taken out. Remove its whole route
-("path") if all its destinations are broken, but only if a later route then takes
-those requests and works: without one they get 404. Remove higher indexes first.`,
+If none is listed, the subset exists nowhere. Defining it needs pod labels that the
+evidence doesn't have, so the patch is to take the broken destination out of the
+VirtualService. Say in the summary that defining the subset is the alternative.
+Remove the whole route ("path") if all its destinations are broken, but only if a
+later route then takes those requests and works: without one they get 404, and there
+is no patch. "otherRoutes" counts the routes that this finding doesn't affect.
+Remove higher indexes first.`,
 
 	"istio.virtualservice.dangling-host": `The destination host is in neither the Service nor the ServiceEntry registry, so
 HTTP requests sent to it fail with 503.
