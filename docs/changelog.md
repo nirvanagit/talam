@@ -14,6 +14,9 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ### Fixed
 
+- **Without an API key, talam-server no longer calls Anthropic.** It sent each new incident's evidence without a key; Anthropic refused the request, but the evidence had left your network.
+- **Install guide:** the first command no longer hangs when pasted into zsh, the connection check no longer runs before its port-forward is ready, and step 3 says that failed explanations are retried.
+- An incident reported just as talam-server starts is no longer explained twice.
 - **The LLM is told which resources it may patch.** It sometimes proposed a fix for a resource that talam only mentions, such as a DestinationRule that isn't exported. talam refused those patches.
 - **`missing-subset` says whether the subset is defined anywhere (`subsetDefinedElsewhere`), and which route takes over if the broken one is removed (`fallbackRoute`).** The LLM is told to propose removing the broken route only if no DestinationRule for the host defines the subset and such a route exists.
 

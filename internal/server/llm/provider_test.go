@@ -254,3 +254,17 @@ func TestAnswersThatCannotBeReadAreUnusable(t *testing.T) {
 		}
 	}
 }
+
+type noNetwork struct{ t *testing.T }
+
+func (n noNetwork) RoundTrip(*http.Request) (*http.Response, error) {
+	n.t.Error("sent a request")
+	return nil, errors.New("no network")
+}
+
+func TestNothingIsSentWithoutAKey(t *testing.T) {
+	a := &Anthropic{Model: "m", Client: &http.Client{Transport: noNetwork{t}}}
+	if _, err := a.Complete(context.Background(), "system", "evidence"); !errors.Is(err, errNoAPIKey) {
+		t.Errorf("err = %v", err)
+	}
+}

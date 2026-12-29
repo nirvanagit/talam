@@ -17,7 +17,7 @@ This page is for v0.2.0 and later. Agents, people and scripts all need credentia
 ## 1. Install talam
 
 ```bash
-VERSION=v0.2.0   # the release you're installing
+VERSION=v0.2.0   # the release to install
 BASE=https://github.com/nirvanagit/talam/releases/download/$VERSION
 
 kubectl apply -f $BASE/talam-crds.yaml
@@ -113,9 +113,9 @@ YAML
 
 talam-server can read only the Secret its Role names, `talam-llm-credentials`. If your `ModelBinding` uses another name, add it to `resourceNames` in the `talam-server` Role.
 
-talam-server picks up a `ModelBinding` within 30 seconds. Wait that long before the next step: an incident gets its explanation when it opens, and a failed one isn't tried again.
+talam-server picks up a `ModelBinding` within 30 seconds. Wait that long before the next step, so that the first incidents are explained right away. talam retries [explanations that failed](components/server/README.md#when-an-llm-call-fails).
 
-Without a credential, talam still scans, opens incidents and checks policies, but explanations and proposals fail. See [`ModelBinding`](api/crds.md#modelbinding) for other providers.
+Without a credential, talam still scans, opens incidents and checks policies, but explanations and proposals fail, and nothing is sent to an LLM provider. See [`ModelBinding`](api/crds.md#modelbinding) for other providers.
 
 ## 4. Deploy the agent for this cluster
 
@@ -143,10 +143,15 @@ kubectl get talamagent this-cluster \
   -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason} {.message}{"\n"}{end}'
 ```
 
-`Connected` should be `True`. `Superseded` is `True` if another agent is using the same token, and `ReportsAccepted` is `False` if the server refused a report. If the agent can't connect, `message` says why, for example `Unauthenticated` for a token the server doesn't know, or a certificate error for a CA that didn't sign the server's certificate. To check the token and CA from your machine without involving the agent, run:
+`Connected` should be `True`. `Superseded` is `True` if another agent is using the same token, and `ReportsAccepted` is `False` if the server refused a report. If the agent can't connect, `message` says why, for example `Unauthenticated` for a token the server doesn't know, or a certificate error for a CA that didn't sign the server's certificate. To check the token and CA from your machine without involving the agent, forward the port in a second terminal and leave it running:
 
 ```bash
-kubectl -n talam-system port-forward svc/talam-server 9443:9443 &
+kubectl -n talam-system port-forward svc/talam-server 9443:9443
+```
+
+Then run:
+
+```bash
 talamctl telltale ping -address localhost:9443 -server-name talam-server.talam-system.svc \
   -ca telltale/ca/ca.crt -token telltale/$CLUSTER.token
 ```

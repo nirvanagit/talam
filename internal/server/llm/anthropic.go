@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,6 +24,8 @@ type Anthropic struct {
 	Client *http.Client
 }
 
+var errNoAPIKey = errors.New("no Anthropic API key; nothing was sent")
+
 func NewAnthropic() *Anthropic {
 	model := os.Getenv("TALAM_LLM_MODEL")
 	if model == "" {
@@ -38,6 +41,10 @@ func NewAnthropic() *Anthropic {
 func (a *Anthropic) Name() string { return "anthropic:" + a.Model }
 
 func (a *Anthropic) Complete(ctx context.Context, system, user string) (string, error) {
+	if a.APIKey == "" {
+		// The request would be refused, but the evidence would have left.
+		return "", errNoAPIKey
+	}
 	payload := map[string]any{
 		"model":      a.Model,
 		"max_tokens": maxOutputTokens,

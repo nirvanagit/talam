@@ -112,7 +112,8 @@ func (s *Store) LLMDone(incidentID string) {
 	}
 }
 
-// ResumeLLMRetries runs once at startup. A restart may have brought a new API
+// ResumeLLMRetries runs once at startup, before agents can report: it would
+// take an incident still waiting for its first explanation for a failed one. A restart may have brought a new API
 // key, so each incident talam had given up on gets one more attempt. So do
 // those that failed, or were cut short, before attempts were counted.
 func (s *Store) ResumeLLMRetries(now time.Time) {
@@ -183,9 +184,9 @@ func (s *Store) stillDue(d dueRetry) bool {
 	return r != nil && r.Step == d.step && r.Next.Equal(d.next)
 }
 
-// RunRetries retries failed LLM steps until ctx is done.
+// RunRetries retries failed LLM steps until ctx is done. Call
+// ResumeLLMRetries first, before agents can report.
 func (o *Orchestrator) RunRetries(ctx context.Context) {
-	o.Store.ResumeLLMRetries(time.Now())
 	ticker := time.NewTicker(retryInterval)
 	defer ticker.Stop()
 	for {
