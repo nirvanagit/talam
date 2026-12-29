@@ -73,7 +73,11 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		return nil, err
 	}
 
+	components := map[mesh.MeshComponent]int{}
 	if err := c.each(ctx, gvrPods, func(u *unstructured.Unstructured) {
+		for _, comp := range meshComponents(u) {
+			components[comp]++
+		}
 		snap.Core.Pods = append(snap.Core.Pods, mesh.Pod{
 			Namespace: u.GetNamespace(), Name: u.GetName(),
 			Labels: u.GetLabels(), Ready: podReady(u),
@@ -90,6 +94,8 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 	}); err != nil {
 		return nil, err
 	}
+
+	snap.Components = sortedComponents(components)
 
 	if err := c.each(ctx, gvrDestinationRules, func(u *unstructured.Unstructured) {
 		host, _, _ := unstructured.NestedString(u.Object, "spec", "host")

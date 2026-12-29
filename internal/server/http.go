@@ -32,7 +32,9 @@ type Server struct {
 	TelltaleCert *telltale.CertReloader
 	// Auth authenticates every /v1 request. Nil refuses them all.
 	Auth *Auth
-	Log  *slog.Logger
+	// WatchingAdvisories is whether the vulnerability sources are read.
+	WatchingAdvisories bool
+	Log                *slog.Logger
 }
 
 func (s *Server) Routes() http.Handler {
@@ -49,6 +51,7 @@ func (s *Server) Routes() http.Handler {
 	read("GET /v1/stats", s.handleStats)
 	read("GET /v1/policies", s.handleListPolicies)
 	read("GET /v1/compliance", s.handleListCompliance)
+	read("GET /v1/security", s.handleSecurity)
 	read("GET /v1/clusters", s.handleListClusters)
 	read("GET /v1/whoami", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, principal(r)) })
 	mux.Handle("POST /v1/proposals/{id}/decision", auth.require(apiauth.RoleApprover, s.handleDecide))
@@ -118,6 +121,15 @@ func (s *Server) handleListCompliance(w http.ResponseWriter, r *http.Request) {
 // handleListClusters shows each cluster's agent: connected, or stale since
 // the last time the server heard from it (ADR-0010).
 func (s *Server) handleListClusters(w http.ResponseWriter, r *http.Request) {
+	p := principal(r)
+	list := s.clusterStatuses()
+	if s.Telltale != nil {
+		s.Telltale.addTools(list)
+	}
+	writeJSON(w, http.StatusOK, slices.DeleteFunc(list, func(c api.ClusterStatus) bool { return !p.InCluster(c.Cluster) }))
+}
+
+func (s *Server) clusterStatuses() []api.ClusterStatus {
 	var connected map[string]time.Time
 	var registered []string
 	if s.Telltale != nil {
@@ -126,12 +138,7 @@ func (s *Server) handleListClusters(w http.ResponseWriter, r *http.Request) {
 			registered = s.Telltale.Tokens.Current().Clusters()
 		}
 	}
-	p := principal(r)
-	list := s.Store.ClusterStatuses(connected, registered)
-	if s.Telltale != nil {
-		s.Telltale.addTools(list)
-	}
-	writeJSON(w, http.StatusOK, slices.DeleteFunc(list, func(c api.ClusterStatus) bool { return !p.InCluster(c.Cluster) }))
+	return s.Store.ClusterStatuses(connected, registered)
 }
 
 func (s *Server) handleListProposals(w http.ResponseWriter, r *http.Request) {

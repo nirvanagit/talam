@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nirvanagit/talam/internal/server/advisories"
 	"github.com/nirvanagit/talam/pkg/api"
 	"github.com/nirvanagit/talam/pkg/mesh"
 	"github.com/nirvanagit/talam/pkg/policy"
@@ -54,6 +55,10 @@ type Store struct {
 	Compliance map[string]*ComplianceEntry `json:"compliance"`
 	// Traces is each incident's investigation trace (ADR-0012).
 	Traces map[string][]api.TraceEvent `json:"traces"`
+	// Inventories is which mesh versions each cluster last reported, and
+	// Advisory what the vulnerability sources last said (ADR-0013).
+	Inventories map[string]*InventoryEntry `json:"inventories"`
+	Advisory    advisories.State           `json:"advisories"`
 	// Clusters is what the server knows about each cluster's agent and its
 	// Telltale stream (ADR-0010), by authenticated cluster identity.
 	Clusters map[string]*ClusterRecord `json:"clusters"`
@@ -128,6 +133,9 @@ func (s *Store) initMaps() {
 	}
 	if s.Traces == nil {
 		s.Traces = map[string][]api.TraceEvent{}
+	}
+	if s.Inventories == nil {
+		s.Inventories = map[string]*InventoryEntry{}
 	}
 	if s.Clusters == nil {
 		s.Clusters = map[string]*ClusterRecord{}

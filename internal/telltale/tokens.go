@@ -30,6 +30,9 @@ const (
 	// CapFollowUps says the cluster's owner lets the LLM choose a capped
 	// number of tool calls (TalamAgent.spec.tools.llmFollowUps).
 	CapFollowUps = "tools.follow-ups.v1"
+	// CapInventory: the agent reports which mesh versions the cluster runs
+	// (ADR-0013), once the server has accepted it.
+	CapInventory = "inventory.v1"
 	// CapCheckPrefix advertises one policy check the agent can evaluate,
 	// e.g. "check:istio.mtls.strict".
 	CapCheckPrefix = "check:"

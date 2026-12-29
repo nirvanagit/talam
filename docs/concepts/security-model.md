@@ -1,6 +1,6 @@
 # Security model
 
-**Related:** reads [`ADR-0001`](../decisions/0001-server-agent-operator-split.md), [`ADR-0007`](../decisions/0007-agent-never-applies-remediation.md), [`ADR-0011`](../decisions/0011-mesh-policies-and-compliance.md), [`ADR-0012`](../decisions/0012-fleet-console-and-investigation-trace.md); read by [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`finding-and-incident.md`](finding-and-incident.md)
+**Related:** reads [`ADR-0001`](../decisions/0001-server-agent-operator-split.md), [`ADR-0007`](../decisions/0007-agent-never-applies-remediation.md), [`ADR-0011`](../decisions/0011-mesh-policies-and-compliance.md), [`ADR-0012`](../decisions/0012-fleet-console-and-investigation-trace.md), [`ADR-0013`](../decisions/0013-vulnerability-watch.md); read by [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`finding-and-incident.md`](finding-and-incident.md)
 
 The server/agent/operator split ([ADR-0001](../decisions/0001-server-agent-operator-split.md)) exists partly to keep trust boundaries small and legible. These mechanisms enforce it:
 
@@ -49,6 +49,14 @@ talam-server can call read-only tools that the agent serves over the connection 
 - **A compromised server** can still make any call these settings allow: name any incident, and claim that code chose a call the LLM chose. `namespaces`, `callsPerMinute` and the findings check hold regardless. The 3 calls per incident are the server's own limit, for a misled LLM.
 - **Prompt injection.** Whoever can create a resource controls some of the text a tool returns. The prompts mark it as data. If it still steers the LLM, the LLM can reach only what is above, and a person approves every fix.
 - **`MCPServer` tools run with their own credentials**, so the agent's read-only role doesn't limit them; the list in `spec.tools` does. Calls without a `namespace` argument are refused unless `allowUnscopedCalls` is set, and always if `spec.tools.namespaces` is. The agent can't see other ways a tool may reach a namespace, such as a query language. Creating an `MCPServer` is an administrator's action. Its Secret must be named `talam-mcp-*`, so one can't be used to send the agent's token or a TLS key to an endpoint. The operator mounts that Secret; neither it nor the agent can read Secrets through the API.
+
+## What talam-server fetches from the internet
+
+Besides the LLM provider, talam-server reads two public lists over HTTPS, from `api.github.com` and `raw.githubusercontent.com` ([ADR-0013](../decisions/0013-vulnerability-watch.md)). It downloads whole lists and compares them itself, so the requests say nothing about your clusters beyond the server's address and talam's version. `-advisories=false` turns this off, and the addresses can point at a mirror.
+
+What the lists say is untrusted: talam keeps only the fields it parses, limits their size, shows them as text, and doesn't send them to the LLM. Someone who can change those repositories, or your mirror, can make talam miss or invent a vulnerability; they can't change anything in a cluster.
+
+The agent reports the image tags of mesh components for this, to talam-server only.
 
 ## Evidence redaction
 
