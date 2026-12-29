@@ -27,7 +27,7 @@ talam is in active development. Here's what's planned.
 
 ---
 
-## v0.2 (v0.2.0, released 2026-12-28)
+## v0.2 (v0.2.0, released 2026-12-29)
 
 **Secure connections and access control ([ADR-0010](decisions/0010-telltale-agent-server-protocol.md)), and seven more analyzers.**
 
@@ -73,7 +73,9 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 
 ### Security watch ([ADR-0013](decisions/0013-vulnerability-watch.md))
 - [x] Which clusters run an Istio version with a published vulnerability, from Istio's bulletins and CISA's exploited list
-- [ ] Telemetry from the mesh, with detection that records and never blocks
+- [x] Unusual traffic from Envoy's own counters, recorded and never blocked ([ADR-0015](decisions/0015-traffic-watch.md))
+- [ ] The same for ambient mode (ztunnel and waypoints)
+- [ ] Mark an event as expected
 - [ ] Other images, and more sources
 
 ### Policies and Compliance ([ADR-0011](decisions/0011-mesh-policies-and-compliance.md))

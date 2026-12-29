@@ -41,8 +41,11 @@ type Engine struct {
 	// Inventory takes which mesh versions the cluster runs (ADR-0013); nil
 	// doesn't report them.
 	Inventory InventorySink
-	Interval  time.Duration
-	Log       *slog.Logger
+	// Proxies takes the proxies to read traffic counts from (ADR-0015); nil
+	// reads none.
+	Proxies  func([]mesh.Proxy)
+	Interval time.Duration
+	Log      *slog.Logger
 }
 
 // Run blocks until ctx is cancelled, scanning immediately and then every
@@ -103,6 +106,9 @@ func (e *Engine) scanOnce(ctx context.Context) {
 	}
 	if e.Inventory != nil {
 		e.Inventory.SubmitInventory(telltale.NewInventoryReport(snap.CollectedAt, snap.Components))
+	}
+	if e.Proxies != nil {
+		e.Proxies(snap.Proxies)
 	}
 	if e.Compliance != nil {
 		e.Compliance.Evaluate(ctx, snap)

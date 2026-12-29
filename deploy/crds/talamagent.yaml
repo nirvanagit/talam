@@ -92,6 +92,16 @@ spec:
                       maximum: 1000
                       default: 60
                       description: Budget for all tool calls together.
+                telemetry:
+                  type: object
+                  description: >-
+                    Whether the agent reads request counts from the mesh's
+                    Envoy proxies and reports who calls whom, so talam-server
+                    can record unusual traffic (ADR-0015). Nothing is blocked.
+                  properties:
+                    enabled:
+                      type: boolean
+                      default: false
                 upgradePolicy:
                   type: string
                   enum: ["manual", "auto-patch", "auto-minor"]

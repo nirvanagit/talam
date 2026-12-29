@@ -1,6 +1,6 @@
 # Component: server
 
-**Related:** reads [`ADR-0001`](../../decisions/0001-server-agent-operator-split.md), [`ADR-0002`](../../decisions/0002-deterministic-analyzers-then-llm.md), [`ADR-0003`](../../decisions/0003-human-in-the-loop-remediation.md), [`ADR-0006`](../../decisions/0006-mcp-evidence-enrichment.md), [`../../concepts/finding-and-incident.md`](../../concepts/finding-and-incident.md), [`../../concepts/remediation-flow.md`](../../concepts/remediation-flow.md), [`ADR-0010`](../../decisions/0010-telltale-agent-server-protocol.md), [`ADR-0011`](../../decisions/0011-mesh-policies-and-compliance.md), [`ADR-0012`](../../decisions/0012-fleet-console-and-investigation-trace.md), [`ADR-0013`](../../decisions/0013-vulnerability-watch.md), [`../../api/crds.md`](../../api/crds.md); links to [`../agent/README.md`](../agent/README.md), [`../agent/tools.md`](../agent/tools.md)
+**Related:** reads [`ADR-0001`](../../decisions/0001-server-agent-operator-split.md), [`ADR-0002`](../../decisions/0002-deterministic-analyzers-then-llm.md), [`ADR-0003`](../../decisions/0003-human-in-the-loop-remediation.md), [`ADR-0006`](../../decisions/0006-mcp-evidence-enrichment.md), [`../../concepts/finding-and-incident.md`](../../concepts/finding-and-incident.md), [`../../concepts/remediation-flow.md`](../../concepts/remediation-flow.md), [`ADR-0010`](../../decisions/0010-telltale-agent-server-protocol.md), [`ADR-0011`](../../decisions/0011-mesh-policies-and-compliance.md), [`ADR-0012`](../../decisions/0012-fleet-console-and-investigation-trace.md), [`ADR-0013`](../../decisions/0013-vulnerability-watch.md), [`ADR-0015`](../../decisions/0015-traffic-watch.md), [`../../api/crds.md`](../../api/crds.md); links to [`../agent/README.md`](../agent/README.md), [`../agent/tools.md`](../agent/tools.md)
 
 talam-server is the only component that talks to an LLM provider and the only place that holds cross-cluster, historical state ([ADR-0001](../../decisions/0001-server-agent-operator-split.md)). It can run in-cluster or entirely outside Kubernetes — agents only need network reachability to it.
 
@@ -18,8 +18,9 @@ talam-server is the only component that talks to an LLM provider and the only pl
 | Policy registry | Reads `TalamPolicy` objects in its namespace, rejects invalid ones (listed with the reason), and computes each cluster's policy set. It pushes the set to each agent over Telltale once the policies have been read, and again whenever they change; compliance reports come back on the same stream. Violations of policies with `raiseIncident` become incidents ([ADR-0011](../../decisions/0011-mesh-policies-and-compliance.md), [`../../concepts/policy-and-compliance.md`](../../concepts/policy-and-compliance.md)). |
 | Investigation trace | Records every step behind an incident: agent reports, tool calls with arguments and results, what the LLM asked to look at, LLM prompts and responses (including rejected ones), decisions and outcomes. Served at `GET /v1/incidents/{id}/trace` ([ADR-0012](../../decisions/0012-fleet-console-and-investigation-trace.md), [`../../concepts/investigation-trace.md`](../../concepts/investigation-trace.md)). |
 | Vulnerability watch | Every 6 hours, reads Istio's security bulletins and CISA's known exploited vulnerabilities from GitHub, and compares them in code with the mesh versions each agent reports. Sends nothing about the fleet; keeps the last good copy when a source fails, and shows the failure. Served at `GET /v1/security` and on the console's Security page ([ADR-0013](../../decisions/0013-vulnerability-watch.md)). Flags: `-advisories` (default true), `-advisories-interval`, and `-advisories-istio-index-url`, `-advisories-istio-files-url` and `-advisories-kev-url` for a mirror. |
+| Traffic watch | Learns which calls each cluster makes from the counts agents report, then records new callers, new outside addresses, unencrypted calls and bursts of refused or not-found requests. Fixed rules, no LLM; nothing is blocked and no incident is opened. Served at `GET /v1/security/events` and on the console's Security page ([ADR-0015](../../decisions/0015-traffic-watch.md)). Flag: `-traffic-learning` (default 7 days). |
 | REST API + console | HTTPS on port 8443, for `talamctl`, the systems that apply fixes, and the built-in console: incidents with their trace, proposals with approve/reject, per-cluster compliance, and vulnerable mesh versions. Served by talam-server itself as static files (`internal/server/ui`), no build step, under a strict Content-Security-Policy; the console never interprets displayed data as HTML ([ADR-0012](../../decisions/0012-fleet-console-and-investigation-trace.md)). Every request needs an API token or a console session, with roles and cluster scope from the `talam-api-tokens` Secret ([security model](../../concepts/security-model.md#rest-api-and-console)). |
-| Health and metrics | Plain HTTP on port 8081: `/healthz`, `/readyz` (true only on the leader), and Prometheus metrics at `/metrics` (`talam_server_leader`, `talam_incidents_open`, `talam_proposals_pending`, `talam_clusters_connected`, `talam_clusters_stale`, `talam_clusters_with_nack`, `talam_store_writable`, `talam_mesh_pods_affected`, `talam_mesh_pods_known_exploited`, `talam_mesh_pods_unassessed`, `talam_vulnerability_sources_failing`). Counts only. |
+| Health and metrics | Plain HTTP on port 8081: `/healthz`, `/readyz` (true only on the leader), and Prometheus metrics at `/metrics` (`talam_server_leader`, `talam_incidents_open`, `talam_proposals_pending`, `talam_clusters_connected`, `talam_clusters_stale`, `talam_clusters_with_nack`, `talam_store_writable`, `talam_mesh_pods_affected`, `talam_mesh_pods_known_exploited`, `talam_mesh_pods_unassessed`, `talam_vulnerability_sources_failing`, `talam_traffic_events_last_day`, `talam_traffic_proxies_unreachable`). Counts only. |
 
 ## REST API
 
@@ -32,6 +33,7 @@ talam-server is the only component that talks to an LLM provider and the only pl
 | `POST /v1/proposals/{id}/decision` | approver | `{"approve": true, "reason": "..."}` |
 | `POST /v1/proposals/{id}/claim`, `/outcome` | applier | See [remediation flow](../../concepts/remediation-flow.md#hand-off-to-the-system-that-applies-the-fix) |
 | `GET /v1/security` | viewer | Mesh versions per cluster, and the bulletins that list them |
+| `GET /v1/security/events` | viewer | Unusual traffic per cluster, newest first |
 | `GET /v1/clusters`, `/v1/compliance`, `/v1/policies`, `/v1/stats` | viewer | |
 
 ## LLM provider interface
@@ -39,3 +41,22 @@ talam-server is the only component that talks to an LLM provider and the only pl
 Provider-agnostic by design: the gateway targets a small internal interface (`Explain(ctx, evidence) → string`, `Propose(ctx, explanation) → RemediationProposal`), backed by Claude by default with an adapter for any OpenAI-compatible endpoint — so an org can point talam at a self-hosted model for air-gapped clusters. Every output is schema-validated before storage; a malformed or hallucinated patch is rejected and surfaced as "explanation only."
 
 Which provider/model backs the gateway is itself Kubernetes-native: talam-server polls a [`ModelBinding`](../../api/crds.md#modelbinding) custom resource in its own namespace and rebuilds its provider whenever that object changes — no restart needed to switch models or rotate to a different provider. This sits on top of, not instead of, the plain environment-variable path (`ANTHROPIC_API_KEY`, `TALAM_LLM_MODEL`), which remains the fallback when no `ModelBinding` is found or talam-server runs outside Kubernetes entirely (which it can — see the intro above).
+
+### When an LLM call fails
+
+If the explain or propose call fails for an open incident, talam-server tries it again. Each attempt can cost money, so the number is small and kept in the store:
+
+| What failed | Attempts in total |
+|---|---|
+| No reply: a refused key, a rate limit, an outage, a timeout | 5, waiting at least 1, 5, 15 and 60 minutes in between |
+| An explanation that can't be used: cut off, declined, empty or unreadable | 2 |
+| A proposal that can't be used: also one that fails validation | 1 |
+
+- **Retries run one at a time.** If an incident gets no reply, the others wait for the next round 15 seconds later. During an outage that is one incident per round, so with many incidents the waits are longer.
+- **A provider may bill a call that timed out,** although talam never got the reply.
+- **A changed `ModelBinding` or key starts over at once,** with all attempts. The binding is read every 30 seconds.
+- **A restart** gives each incident talam had given up on one more attempt, a minute after the start, because the restart may have brought a new key. An incident whose first explanation was cut short gets one too.
+- **An attempt repeats the step from the latest scan.** With follow-up calls on, repeating an explanation can include up to 3 of those LLM calls. An attempt counts from its start, even if the server is killed during it.
+- **A resolved incident isn't retried.** If the problem comes back, it starts over.
+
+Every attempt is in the incident's trace. The server's log says when the next one is, or that talam has given up.

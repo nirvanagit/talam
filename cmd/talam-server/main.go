@@ -58,6 +58,7 @@ func main() {
 	istioIndex := flag.String("advisories-istio-index-url", advisories.DefaultIstioIndex, "list of Istio's bulletins, as GitHub's git trees API returns it")
 	istioFiles := flag.String("advisories-istio-files-url", advisories.DefaultIstioFiles, "directory the listed bulletins are read from")
 	kevURL := flag.String("advisories-kev-url", advisories.DefaultKEV, "CISA's known exploited vulnerabilities, JSON")
+	trafficLearning := flag.Duration("traffic-learning", 7*24*time.Hour, "how long a cluster's calls are learned before a new one is recorded as unusual (ADR-0015)")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
@@ -130,6 +131,7 @@ func main() {
 		} else {
 			resolver.Dynamic = dyn
 			resolver.Core = core
+			resolver.OnChange = func() { store.RestartLLMRetries(time.Now()) }
 			go resolver.Start(context.Background(), 30*time.Second)
 			log.Info("watching ModelBinding for LLM provider selection", "namespace", *bindingNamespace, "name", *bindingName)
 
@@ -147,7 +149,7 @@ func main() {
 		Policies:       policies,
 		OnNewIncidents: func(incs []api.Incident) { orchestrator.Handle(context.Background(), incs) },
 		Log:            log,
-		Config:         server.TelltaleConfig{MaxStreamAge: *maxStreamAge},
+		Config:         server.TelltaleConfig{MaxStreamAge: *maxStreamAge, TrafficLearning: *trafficLearning},
 	}
 	enricher.Tools = tt // the agents' tools, over their own streams
 	tt.Tokens = &telltale.TokenWatcher{Dir: *tokensDir, Log: log, OnChange: tt.TokensChanged}
@@ -218,6 +220,7 @@ func main() {
 	} else {
 		log.Warn("telltale disabled (-telltale-addr is empty): no agent can report")
 	}
+	go orchestrator.RunRetries(ctx)
 	flushed := make(chan struct{})
 	go func() {
 		store.StartFlusher(ctx, 5*time.Second)
