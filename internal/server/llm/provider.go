@@ -98,11 +98,11 @@ evidence. Prefer removing broken config over inventing new config — if the
 evidence gives you an exact array index (e.g. "subsetIndex") or a JSON pointer
 (e.g. "/spec/http/0" in "path"), use it directly in the path (e.g.
 "/spec/subsets/2"); never guess an index that isn't in the evidence. The patch
-must fix the cause, not only make the symptom or the finding go away. The target
-must be the "resource" of one of the findings and of one of the four kinds above.
-If the fix belongs in another resource or kind, such as an AuthorizationPolicy,
-there is no patch, and the reason should name that fix. If no safe single-resource patch exists, respond with
-{"noPatch": true, "reason": "<why>"}.` + untrustedData
+must fix the cause, not only make the symptom or the finding go away.
+"allowedTargets" lists every resource you may patch. talam refuses a patch for any
+other one, including resources that the evidence or the explanation mentions. If the
+fix belongs in a resource that isn't listed, or no safe patch exists, respond with
+{"noPatch": true, "reason": "<why, and which resource needs what fix>"}.` + untrustedData
 
 // Explain produces the plain-language root cause for an incident.
 func (g *Gateway) Explain(ctx context.Context, inc api.Incident) (explanation string, err error) {
@@ -147,8 +147,9 @@ func (e ErrNoPatch) Error() string { return "no safe patch proposed: " + e.Reaso
 // Propose asks for a structured fix and validates it before returning.
 func (g *Gateway) Propose(ctx context.Context, inc api.Incident, explanation string) (_ *api.RemediationProposal, err error) {
 	input := map[string]any{
-		"evidence":    incidentEvidence(inc),
-		"explanation": explanation,
+		"evidence":       incidentEvidence(inc),
+		"explanation":    explanation,
+		"allowedTargets": allowedTargets(inc),
 	}
 	body, err := json.MarshalIndent(input, "", "  ")
 	if err != nil {
@@ -215,6 +216,20 @@ func targetResourceVersion(inc api.Incident, target mesh.ResourceRef) (string, b
 		return rv, ok && rv != ""
 	}
 	return "", false
+}
+
+// allowedTargets lists the resources that Propose accepts a patch for.
+func allowedTargets(inc api.Incident) []mesh.ResourceRef {
+	out := []mesh.ResourceRef{} // [] rather than null in the prompt
+	for _, f := range inc.Findings {
+		if !patchableKinds[f.Resource.Kind] || slices.Contains(out, f.Resource) {
+			continue
+		}
+		if _, ok := targetResourceVersion(inc, f.Resource); ok {
+			out = append(out, f.Resource)
+		}
+	}
+	return out
 }
 
 var patchableKinds = map[string]bool{

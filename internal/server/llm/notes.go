@@ -29,16 +29,26 @@ only private rules of that namespace come first.) Within a namespace, an exact h
 hides a wildcard. A rule with neither "exportTo" nor a workloadSelector is exported to
 every namespace, so exporting it changes nothing.
 If a rule that applies to these clients hides the one with the subset, the subset
-can be added to it. If its workloadSelector leaves them out, that doesn't help:
-delete that rule, or add a rule without a selector, with the subset, in the client's
-namespace. In the root namespace, that rule's "exportTo" must name the namespace; in
-no case may it be only ".", because Istio then merges it into the other rule.
-If a rule with "definesSubset" and "namespaceIsLookedUp" true is listed, the subset
-exists and the fault is usually in a DestinationRule. Then a patch to the
-VirtualService would only hide the problem.
-Otherwise the broken destination can be taken out. Remove its whole route
-("path") if all its destinations are broken, but only if a later route then takes
-those requests and works: without one they get 404. Remove higher indexes first.`,
+can be added to it. If its workloadSelector leaves them out, adding the subset to it
+doesn't help. Removing its selector helps only if it has "definesSubset" true. If it
+hasn't, delete that rule, or add a rule without a selector, with the subset, in the
+client's namespace. In the root namespace, that rule's "exportTo" must name the
+namespace; in no case may it be only ".", because Istio then merges it into the other
+rule.
+If "subsetDefinedElsewhere" is true, the subset exists and the fault is in a
+DestinationRule. A patch to the VirtualService would only hide it. Unless that
+DestinationRule is one of "allowedTargets", there is no patch; name the rule and its
+fix. If the rule that defines the subset has "namespaceIsLookedUp" false, the subset
+must be defined in a namespace that Istio looks in.
+If "subsetDefinedElsewhere" is false, no DestinationRule for this host defines the
+subset. Either define it, which needs pod labels that the evidence doesn't have, or
+take the broken destination out of the VirtualService. The second is a complete fix
+and is the patch to propose. If all destinations of a route are broken, remove the
+whole route ("path"), but only if it has a "fallbackRoute": the later route without
+conditions, which then takes these requests unless a working route in between does.
+Without one, talam knows of no working route for them, so there is no patch. There is
+none either if "routeCount" is higher than the number of entries, or if
+"subsetDefinedElsewhere" is missing. Remove higher indexes first.`,
 
 	"istio.virtualservice.dangling-host": `The destination host is in neither the Service nor the ServiceEntry registry, so
 HTTP requests sent to it fail with 503.
