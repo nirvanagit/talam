@@ -74,6 +74,7 @@ func TestRepliesThatWereCutOffAreNotUsed(t *testing.T) {
 		{"openai stop", openai("stop"), true},
 		{"openai without a reason", openai(""), true},
 		{"openai length", openai("length"), false},
+		{"openai content_filter", openai("content_filter"), false},
 	} {
 		text, err := c.p.Complete(context.Background(), "", "")
 		if (err == nil) != c.ok || (text == "half") != c.ok {

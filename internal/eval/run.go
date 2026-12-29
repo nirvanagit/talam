@@ -21,13 +21,26 @@ type Result struct {
 	Patch       []api.JSONPatchOp `json:"patch,omitempty"`
 	PatchNote   string            `json:"patchNote"` // what the patch did, or why there is none
 	PatchOK     bool              `json:"patchOK"`
-	// Error is set when a call failed. Such a run says nothing about
-	// accuracy and isn't scored.
-	Error string `json:"error,omitempty"`
+	// ExplainError and FixError are set when a call failed for a reason that
+	// says nothing about accuracy, such as a network error. That part of the
+	// run isn't scored.
+	ExplainError string `json:"explainError,omitempty"`
+	FixError     string `json:"fixError,omitempty"`
 }
 
 // ExplanationOK reports whether the explanation passed every check.
-func (r Result) ExplanationOK() bool { return r.Error == "" && len(r.Problems) == 0 }
+func (r Result) ExplanationOK() bool { return r.ExplainError == "" && len(r.Problems) == 0 }
+
+// modelsFault reports whether a call failed because of what the model
+// answered. A user gets no explanation or fix then, so it counts as wrong.
+func modelsFault(err error) bool {
+	for _, s := range []string{"was cut off", "declined to answer", "empty response", "schema boundary"} {
+		if strings.Contains(err.Error(), s) {
+			return true
+		}
+	}
+	return false
+}
 
 // Incident builds the incident that talam opens for a case.
 func Incident(dir string, c Case) (*Cluster, api.Incident, error) {
@@ -50,11 +63,16 @@ func Run(ctx context.Context, g *llm.Gateway, dir string, c Case, run int) Resul
 	res := Result{Case: c.File, Run: run, Problems: []string{}}
 	cl, inc, err := Incident(dir, c)
 	if err != nil {
-		res.Error = err.Error()
+		res.ExplainError, res.FixError = err.Error(), err.Error()
 		return res
 	}
 	if res.Explanation, err = g.Explain(ctx, inc); err != nil {
-		res.Error = err.Error()
+		res.FixError = "no explanation to propose from"
+		if modelsFault(err) {
+			res.Problems = append(res.Problems, err.Error())
+		} else {
+			res.ExplainError = err.Error()
+		}
 		return res
 	}
 	res.Problems = append(res.Problems, c.CheckExplanation(res.Explanation)...)
@@ -62,11 +80,11 @@ func Run(ctx context.Context, g *llm.Gateway, dir string, c Case, run int) Resul
 	var none llm.ErrNoPatch
 	switch {
 	case errors.As(err, &none):
-		res.PatchOK, res.PatchNote = !c.WantPatch, "none proposed: "+none.Reason
-	case err != nil && strings.Contains(err.Error(), "schema boundary"):
+		res.PatchOK, res.PatchNote = c.Fixed == nil, "none proposed: "+none.Reason
+	case err != nil && modelsFault(err):
 		res.PatchNote = err.Error()
 	case err != nil:
-		res.Error = err.Error()
+		res.FixError = err.Error()
 	default:
 		res.Patch = p.Patch
 		res.PatchOK, res.PatchNote = c.checkPatch(cl, inc.Findings, p)
@@ -83,6 +101,9 @@ func (c Case) CheckExplanation(text string) []string {
 		}
 	}
 	for _, a := range c.Avoids {
+		if slices.Contains(out, a.Name) {
+			continue // two checks can look for one claim
+		}
 		for _, sentence := range sentences(text) {
 			if a.Pattern.MatchString(sentence) && (a.Unless == nil || !a.Unless.MatchString(sentence)) {
 				out = append(out, a.Name)
@@ -98,8 +119,13 @@ func sentences(text string) []string {
 }
 
 // checkPatch applies a patch and runs the analyzers again: the finding must
-// be gone, and nothing new may have appeared.
+// be gone, nothing new may have appeared, and the resource must still do what
+// the case expects of it.
 func (c Case) checkPatch(cl *Cluster, before []mesh.Finding, p *api.RemediationProposal) (bool, string) {
+	old, err := cl.Get(p.Target)
+	if err != nil {
+		return false, "can't be applied: " + err.Error()
+	}
 	if err := cl.Apply(p); err != nil {
 		return false, "can't be applied: " + err.Error()
 	}
@@ -114,8 +140,15 @@ func (c Case) checkPatch(cl *Cluster, before []mesh.Finding, p *api.RemediationP
 		}
 		return false, "causes " + id
 	}
-	if !c.WantPatch {
+	if c.Fixed == nil {
 		return false, "hides the finding, but the fault is elsewhere"
+	}
+	patched, err := cl.Get(p.Target)
+	if err != nil {
+		return false, "after the patch: " + err.Error()
+	}
+	if wrong := c.Fixed(old, patched); wrong != "" {
+		return false, wrong
 	}
 	return true, "resolves the finding"
 }

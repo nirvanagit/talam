@@ -13,36 +13,39 @@ import (
 // an entry here; check a change with cmd/talam-eval.
 var notes = map[string]string{
 	"istio.virtualservice.missing-subset": `Envoy has no cluster for a subset that the DestinationRule in effect doesn't
-define. A request sent to it fails at once with 503 and the response flag NC
-(cluster_not_found) and never reaches a pod. That is not "no healthy upstream"
+define. An HTTP request sent to it fails at once with 503 and the response flag
+NC (cluster_not_found) and never reaches a pod. That is not "no healthy upstream"
 (UH), which means that a cluster exists but has no ready pod.
-Only requests that take one of "routes" fail. In "match", any one inner list
-must hold in full; an empty "match" takes every request that no earlier route
-took. If a route has several destinations, only the share sent to this one
-fails. This finding doesn't affect "otherRoutes".
-"clientsWithThisRoute" are proxies that have this route in their config. It
-isn't evidence that they sent a request that takes it.
+` + routeNotes + `
+"clientsWithThisRoute" are proxies that have this route in their config, up to
+ten of them. It isn't evidence that they sent a request that takes it.
 "otherRulesForHost" are DestinationRules for the host that these clients don't
 get. Istio looks for rules in the client's namespace first, then in the
 Service's, then in the root namespace, and stops at the first one that has any
 for the host. A rule there hides the others, even if its workloadSelector doesn't
-select the client. "exportTo" limits which namespaces see a rule ("." is its
-own). If a rule with "definesSubset" true is listed, the VirtualService is
-right and the fix is in a DestinationRule: export the rule to these clients, or
-change the rule that hides it. A patch to the VirtualService would only hide the
-problem.
-To take a broken destination out, remove its route ("path") if it is the only
-destination there. Never leave a VirtualService without routes.`,
+select the client. (For a client in the root namespace, such as an ingress
+gateway, only private rules of that namespace come first.) Istio never uses a rule
+with "namespaceIsLookedUp" false for these clients. "exportTo" limits which
+namespaces see a rule ("." is its own); a rule with a workloadSelector is never
+seen outside its own.
+If a rule with "definesSubset" and "namespaceIsLookedUp" true is listed, the
+subset exists and the fault is usually in a DestinationRule: the rule isn't
+exported to these clients, its workloadSelector leaves them out, or another rule
+hides it. Then a patch to the VirtualService would only hide the problem.
+Otherwise the broken destination can be taken out. Remove its whole route
+("path") if it is the only destination there, but only if a later route then takes
+those requests and works: without one they get 404. Remove higher indexes first.`,
 
 	"istio.virtualservice.dangling-host": `The destination host is in neither the Service nor the ServiceEntry registry, so
-requests sent to it fail with 503. Only requests that take one of "routes" fail.
-In "match", any one inner list must hold in full; an empty "match" takes every
-request that no earlier route took. This finding doesn't affect "otherRoutes".`,
+HTTP requests sent to it fail with 503.
+` + routeNotes,
 
 	"istio.virtualservice.host-conflict": `For traffic from sidecars, Istio applies one VirtualService per host here: the one
 in "appliedVirtualService". It ignores the reported one for that host, without
-an error, so its routes, faults, retries and timeouts have no effect. Requests
-don't fail because of this; they follow the applied VirtualService.`,
+an error, so its routes, faults, retries and timeouts have no effect on that
+traffic. Requests don't fail because of this; they follow the applied
+VirtualService. If the ignored one is also bound to a gateway, it still applies
+there.`,
 
 	"istio.authz.deny-all-shadow": `Istio checks DENY policies before ALLOW policies. A request that matches a DENY
 rule is refused, and no ALLOW policy can change that, however narrow it is:
@@ -60,19 +63,25 @@ has any. Clients see the TCP connection close right after it opens, not a 403.
 HTTP ports of the same workload behave as the rule intends.`,
 
 	"istio.peerauth.mtls-mismatch": `A sidecar in STRICT mode accepts only Istio mTLS. A client that this
-DestinationRule makes send anything else has its connection reset and sees 503
-"upstream connect error or disconnect/reset before headers". Only clients that
-use this DestinationRule are affected. Istio picks mTLS by itself when a rule
-sets no TLS mode, so removing the setting works as well as ISTIO_MUTUAL.`,
+DestinationRule makes send anything else has its connection reset; an HTTP client
+sees 503 "upstream connect error or disconnect/reset before headers". Only clients
+that use this DestinationRule are affected.
+Mode ISTIO_MUTUAL in "setting" fixes it. For a wildcard host, that would also force
+mTLS on matching Services without a sidecar and break them. Removing the setting is
+right there, and usually works elsewhere, because Istio then picks mTLS by itself.
+Remove the whole "tls" object, not only its mode: an empty one still means
+DISABLE. Without a subset's or port's own setting, the rule's setting applies.`,
 
-	"istio.destinationrule.orphaned-subset": `The subset is defined but selects no pod. A request routed to it gets 503 "no
-healthy upstream" (UH). The evidence doesn't say whether any VirtualService
-routes to it; if none does, no traffic is affected.`,
+	"istio.destinationrule.orphaned-subset": `The subset is defined but selects no pod. An HTTP request routed to it gets 503 "no
+healthy upstream" (UH), or cluster_not_found (NC) if "serviceResolved" is false,
+because the Service itself doesn't exist. The evidence doesn't say whether any
+VirtualService routes to the subset; if none does, no traffic is affected.`,
 
-	"istio.service.no-ready-endpoints": `The pods exist but none is ready, so Envoy has no healthy endpoint and requests
+	"istio.service.no-ready-endpoints": `The pods exist but none is ready, so Envoy has no healthy endpoint and HTTP requests
 get 503 "no healthy upstream" (UH). If "subsets" is given, only requests routed to
-those subsets fail. The Istio config is not the cause. The evidence doesn't say
-why the pods aren't ready; that needs the pods' events, logs and probes.`,
+those subsets fail. The routing to these pods is not the cause. The evidence
+doesn't say why the pods aren't ready; that needs their events, logs and probes.
+Taking the route away would only hide the problem.`,
 
 	"istio.gateway.unbound-selector": `No pod matches the Gateway's selector, so no proxy serves its ports and hosts.
 Other Gateways aren't affected.`,
@@ -80,8 +89,17 @@ Other Gateways aren't affected.`,
 	"istio.sidecar.injection-skew": `Istio adds a sidecar only when a pod is created, so labeling a namespace changes
 nothing for pods that already run. They work, but outside the mesh: they don't
 enforce AuthorizationPolicies or mTLS, and STRICT workloads refuse their
-requests. The evidence doesn't show that any request is failing now.`,
+requests. The evidence doesn't show that any request is failing now. If
+"revisionFound" is false, restarting the pods alone may inject nothing.`,
 }
+
+// routeNotes explains the "routes" evidence of the VirtualService analyzers.
+const routeNotes = `Only traffic that takes one of "routes" is affected. In "match", any one inner
+list must hold in full; an empty "match" takes everything that no earlier route
+took. If a route has several destinations, only the share sent to this one ("weight")
+fails. If "routeCount" is higher than the number of "routes" listed, there are more.
+This finding doesn't affect "otherRoutes". On a route under /spec/tcp or /spec/tls,
+clients see a closed connection instead of a 503.`
 
 // notesFor returns the notes for an incident's analyzers as a section of the
 // system prompt, or "".

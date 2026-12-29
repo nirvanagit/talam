@@ -3,6 +3,7 @@ package istio
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/nirvanagit/talam/internal/istiostate"
@@ -91,8 +92,8 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 				RelatedRefs: related,
 				RawEvidence: map[string]any{
 					"host": d.Host, "subset": d.Subset, "reason": why,
-					"routes": routes, "otherRoutes": others,
-					"destinationRules": len(rules), "otherRulesForHost": otherRules(st, rules, host, d.Subset),
+					"routes": capped(routes), "routeCount": len(routes), "otherRoutes": others,
+					"destinationRules": len(rules), "otherRulesForHost": otherRules(st, rules, clients, svcNS, host, d.Subset),
 					"clientsWithThisRoute": capped(affected), "clientsWithThisRouteCount": len(affected),
 					"resourceVersion": vs.ResourceVersion,
 				},
@@ -114,7 +115,7 @@ type routeEvidence struct {
 	Weight          int64      `json:"weight,omitempty"`
 }
 
-// routesTo returns the first ten of vs's destinations that broken selects,
+// routesTo returns vs's destinations that broken selects,
 // each with its route, and how many routes have no such destination.
 func routesTo(vs *istiostate.VirtualService, broken func(istiostate.Destination) bool) (hits []routeEvidence, others int) {
 	hits = []routeEvidence{}
@@ -125,13 +126,11 @@ func routesTo(vs *istiostate.VirtualService, broken func(istiostate.Destination)
 				continue
 			}
 			hit = true
-			if len(hits) < 10 {
-				match := r.Match
-				if match == nil {
-					match = [][]string{}
-				}
-				hits = append(hits, routeEvidence{Path: r.Path, Match: match, Destinations: r.Destinations, DestinationPath: d.Path, Weight: d.Weight})
+			match := r.Match
+			if match == nil {
+				match = [][]string{}
 			}
+			hits = append(hits, routeEvidence{Path: r.Path, Match: match, Destinations: r.Destinations, DestinationPath: d.Path, Weight: d.Weight})
 		}
 		if !hit {
 			others++
@@ -140,31 +139,34 @@ func routesTo(vs *istiostate.VirtualService, broken func(istiostate.Destination)
 	return hits, others
 }
 
-// otherRules returns up to ten DestinationRules for host that aren't in
-// effect, with the fields that limit who uses them. They tell a subset that
-// nobody defined from one whose rule these clients don't get, and may
-// include the rule that gets in its way.
-func otherRules(st *istiostate.State, inEffect []istiostate.DestinationRule, host, subset string) []map[string]any {
+// otherRules returns up to ten DestinationRules that match host but aren't in
+// effect, with what limits who uses them. They tell a subset that nobody
+// defined from one whose rule these clients don't get, and may include the
+// rule that gets in its way.
+func otherRules(st *istiostate.State, inEffect []istiostate.DestinationRule, clients []client, serviceNS, host, subset string) []map[string]any {
+	lookedUp := map[string]bool{serviceNS: true, istiostate.DefaultRootNamespace: true}
+	for _, c := range clients {
+		lookedUp[c.namespace] = true
+	}
+	used := map[string]bool{}
+	for _, r := range inEffect {
+		used[r.Namespace+"/"+r.Name] = true
+	}
 	out := []map[string]any{}
 	for _, dr := range st.DestinationRules {
-		if len(out) == 10 {
-			break
-		}
-		if resolvedHost(dr.Host, dr.Namespace) != host {
-			continue
-		}
-		used := false
-		for _, r := range inEffect {
-			used = used || r.Namespace == dr.Namespace && r.Name == dr.Name
-		}
-		if used {
+		h := resolvedHost(dr.Host, dr.Namespace)
+		matches := h == host || strings.HasPrefix(h, "*") && strings.HasSuffix(host, h[1:])
+		if !matches || used[dr.Namespace+"/"+dr.Name] {
 			continue
 		}
 		defines := false
 		for _, s := range dr.Subsets {
 			defines = defines || s.Name == subset
 		}
-		rule := map[string]any{"destinationRule": dr.Namespace + "/" + dr.Name, "definesSubset": defines}
+		rule := map[string]any{
+			"destinationRule": dr.Namespace + "/" + dr.Name, "host": dr.Host,
+			"definesSubset": defines, "namespaceIsLookedUp": lookedUp[dr.Namespace],
+		}
 		if len(dr.ExportTo) > 0 {
 			rule["exportTo"] = dr.ExportTo
 		}
@@ -173,7 +175,9 @@ func otherRules(st *istiostate.State, inEffect []istiostate.DestinationRule, hos
 		}
 		out = append(out, rule)
 	}
-	return out
+	// Those that define the subset matter most if the list is cut.
+	sort.SliceStable(out, func(i, j int) bool { return out[i]["definesSubset"].(bool) && !out[j]["definesSubset"].(bool) })
+	return capped(out)
 }
 
 type client struct {
@@ -241,7 +245,7 @@ func sidecarPods(core *mesh.CoreState, ns string) []mesh.Pod {
 }
 
 // capped keeps evidence lists short: the first ten entries.
-func capped(list []string) []string {
+func capped[T any](list []T) []T {
 	if len(list) > 10 {
 		return list[:10]
 	}

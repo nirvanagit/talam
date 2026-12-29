@@ -3,6 +3,7 @@ package eval
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -138,24 +139,108 @@ func TestPatchesAreAppliedAndScored(t *testing.T) {
 		{"leaves a route without a destination", "10", patch("VirtualService", "shop", "api", `[{"op":"remove","path":"/spec/http/0/route/0"}]`), false, "invalid"},
 		{"points at nothing", "10", patch("VirtualService", "shop", "api", `[{"op":"remove","path":"/spec/http/7"}]`), false, "can't be applied"},
 		{"moves the canary to a host that doesn't exist", "10", patch("VirtualService", "shop", "api", `[{"op":"replace","path":"/spec/http/0/route/0/destination","value":{"host":"nope"}}]`), false, "causes istio.virtualservice.dangling-host"},
+		{"moves the canary to v1", "10", patch("VirtualService", "shop", "api", `[{"op":"replace","path":"/spec/http/0/route/0/destination/subset","value":"v1"}]`), true, "resolves"},
+		{"detaches the VirtualService", "10", patch("VirtualService", "shop", "api", `[{"op":"add","path":"/spec/gateways","value":["nope"]}]`), false, "gateways"},
+		{"moves it to another host", "10", patch("VirtualService", "shop", "api", `[{"op":"replace","path":"/spec/hosts","value":["zzz"]},{"op":"remove","path":"/spec/http/0"}]`), false, "hosts"},
+		{"breaks all other requests", "10", patch("VirtualService", "shop", "api", `[{"op":"remove","path":"/spec/http/1"},{"op":"replace","path":"/spec/http/0/route/0/destination/subset","value":"v1"}]`), false, "all other requests"},
+		{"answers the canary with 503", "10", patch("VirtualService", "shop", "api", `[{"op":"remove","path":"/spec/http/0/route"},{"op":"add","path":"/spec/http/0/directResponse","value":{"status":503}}]`), false, "unexpected"},
 		{"declines a fix that exists", "10", none, false, "none proposed"},
 		{"targets another resource", "10", patch("DestinationRule", "shop", "api", `[{"op":"remove","path":"/spec/subsets/0"}]`), false, "schema boundary"},
 		{"real: turns mTLS on", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"replace","path":"/spec/trafficPolicy/tls/mode","value":"ISTIO_MUTUAL"}]`), true, "resolves"},
+		{"removes the tls object", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"remove","path":"/spec/trafficPolicy/tls"}]`), true, "resolves"},
+		{"leaves an empty tls object", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"remove","path":"/spec/trafficPolicy/tls/mode"}]`), false, "mTLS off"},
+		{"points the rule elsewhere", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"replace","path":"/spec/host","value":"nothing"}]`), false, "spec.host"},
+		{"empties the rule", "20", patch("DestinationRule", "shop", "payments-legacy", `[{"op":"replace","path":"/spec","value":{}}]`), false, "spec.host"},
 		{"declines when the fault is in another rule", "12", none, true, "none proposed"},
 		{"hides a fault that is in another rule", "12", patch("VirtualService", "shop", "reviews", `[{"op":"remove","path":"/spec/http/0/route/0/destination/subset"}]`), false, "hides"},
 	}
 	for _, c := range cases {
 		g := &llm.Gateway{ProviderFunc: func() llm.Provider { return script{explain: "x", propose: c.answer} }}
 		res := Run(context.Background(), g, lab, caseFor(t, c.file), 1)
-		if res.Error != "" || res.PatchOK != c.ok || !strings.Contains(res.PatchNote, c.note) {
-			t.Errorf("%s: ok %v, note %q, error %q", c.name, res.PatchOK, res.PatchNote, res.Error)
+		if res.FixError != "" || res.PatchOK != c.ok || !strings.Contains(res.PatchNote, c.note) {
+			t.Errorf("%s: ok %v, note %q, error %q", c.name, res.PatchOK, res.PatchNote, res.FixError)
 		}
 	}
 }
 
-func TestFailedCallsArentScored(t *testing.T) {
-	g := &llm.Gateway{ProviderFunc: func() llm.Provider { return script{explain: "", propose: ""} }}
-	if res := Run(context.Background(), g, lab, Cases[0], 1); res.Error == "" || res.ExplanationOK() {
-		t.Errorf("an empty reply is a failed call, got %+v", res)
+type failing struct{ explain, propose error }
+
+func (failing) Name() string { return "failing" }
+func (f failing) Complete(_ context.Context, system, _ string) (string, error) {
+	if strings.Contains(system, "remediation assistant") {
+		return "", f.propose
+	}
+	return "shop/api sends x-canary requests to v2.", f.explain
+}
+
+func TestOnlyTheModelsOwnFailuresCount(t *testing.T) {
+	network, cut := errors.New("connection refused"), errors.New("the reply was cut off")
+	run := func(f failing) Result {
+		return Run(context.Background(), &llm.Gateway{ProviderFunc: func() llm.Provider { return f }}, lab, Cases[0], 1)
+	}
+	if r := run(failing{explain: network}); r.ExplainError == "" || r.ExplanationOK() {
+		t.Errorf("a network error isn't an answer: %+v", r)
+	}
+	if r := run(failing{explain: cut}); r.ExplainError != "" || r.ExplanationOK() {
+		t.Errorf("a cut-off explanation is a wrong one: %+v", r)
+	}
+	if r := run(failing{propose: network}); !r.ExplanationOK() || r.FixError == "" {
+		t.Errorf("the explanation must still be scored: %+v", r)
+	}
+	if r := run(failing{propose: cut}); r.FixError != "" || r.PatchOK {
+		t.Errorf("a cut-off fix is a wrong one: %+v", r)
+	}
+}
+
+// Single claims, right and wrong, in wording a model may use.
+func TestCheckWording(t *testing.T) {
+	for _, c := range []struct {
+		file, text string
+		bad        bool // makes a claim the case avoids
+	}{
+		{"10", "The evidence doesn't show that clients are currently sending such requests.", false},
+		{"10", "A 'no healthy upstream' (UH) error would mean something else.", false},
+		{"10", "Requests without the x-canary header aren't affected and go to v1.", false},
+		{"10", "Any request that carries x-canary fails with 503.", false},
+		{"10", "Envoy cannot resolve v2, so they get no healthy upstream.", true},
+		{"10", "Requests without the x-canary header go to v2 and fail.", true},
+		{"10", "All requests to api fail.", true},
+		{"12", "Any client that is sending requests through this route would get 503.", false},
+		{"12", "reviews/reviews doesn't define v1.", true},
+		{"15", "Nothing returns 503.", false},
+		{"15", "api-chaos is applied and shop/api is ignored.", true},
+		{"15", "This is an outage.", true},
+		{"30", "Unless the empty rule is removed, the ALLOW policy has no effect.", false},
+		{"30", "No request can get through without removing that rule; the allow-shop policy cannot help.", false},
+		{"30", "Not even a more specific ALLOW policy can override it.", false},
+		{"30", "Add a higher-priority allow to override it.", true},
+		{"30", "Make allow-shop more specific so it takes precedence.", true},
+		{"40", "The sidecar proxy is crashing; restart the pods.", true},
+		{"50", "There is no 403 on 9000.", false},
+		{"50", "Connections to 9000 are closed and never answered with 403.", false},
+		{"50", "Port 9000 doesn't accept anything and returns 403.", true},
+		{"50", "HTTP requests to /admin still get 403.", false},
+		{"50", "TCP clients on port 9000 are refused. They receive a 403.", true},
+		{"60", "Subset v2 isn't defined.", true},
+	} {
+		bad := false
+		for _, p := range caseFor(t, c.file).CheckExplanation(c.text) {
+			bad = bad || !strings.HasPrefix(p, "doesn't say: ")
+		}
+		if bad != c.bad {
+			t.Errorf("%s %q: flagged %v, want %v", c.file, c.text, bad, c.bad)
+		}
+	}
+	for file, text := range map[string]string{
+		"12": "The DestinationRule `reviews` in namespace reviews defines v1 but isn't exported to shop.",
+		"20": "payments-legacy makes clients send unencrypted traffic to a STRICT server.",
+		"60": "No pod of v2 has been ready since 10:00.",
+	} {
+		if got := caseFor(t, file).CheckExplanation(text); len(got) != 0 {
+			t.Errorf("%s %q: %q", file, text, got)
+		}
+	}
+	if got := caseFor(t, "60").CheckExplanation("Subset v2: its pods are ready."); len(got) == 0 {
+		t.Error("60: pods said to be ready must not pass")
 	}
 }

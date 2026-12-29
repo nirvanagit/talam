@@ -144,8 +144,8 @@ ANTHROPIC_API_KEY=... go run ./cmd/talam-eval -runs 3  # 66 requests, billed to 
 ```
 
 - An **explanation** passes if it states the scenario's facts and makes none of its known wrong claims (`internal/eval/cases.go`). This matches wording, so read the answers behind a failure (`-out answers.json`) before you trust it.
-- A **fix** passes if, once applied, the finding is gone and no new one appears. If the fault is in another resource, or talam can't patch the reported one, proposing nothing is the right answer.
-- Failed calls aren't scored. The same model can answer differently each time, so compare several runs.
+- A **fix** passes if, once applied, the finding is gone, no new one appears, and the resource still serves its other traffic. If the fault is in another resource, or talam can't patch the reported one, proposing nothing is the right answer.
+- A reply that was cut off or refused counts as wrong. Network and API errors aren't scored. The same model can answer differently each time, so compare several runs.
 
 Run it before and after you change a prompt, the notes in `internal/server/llm/notes.go`, an analyzer's evidence or the default model. The notes were written with these scenarios in mind, so a good score doesn't show how talam does on faults outside the lab. It also doesn't cover tool calls or reopened incidents.
 

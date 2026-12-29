@@ -74,8 +74,11 @@ func (o *OpenAICompatible) Complete(ctx context.Context, system, user string) (s
 	if len(parsed.Choices) == 0 {
 		return "", fmt.Errorf("openai-compatible endpoint returned no choices")
 	}
-	if parsed.Choices[0].FinishReason == "length" {
+	switch parsed.Choices[0].FinishReason {
+	case "length":
 		return "", fmt.Errorf("the reply was cut off (finish_reason \"length\")")
+	case "content_filter":
+		return "", fmt.Errorf("the model declined to answer (finish_reason \"content_filter\")")
 	}
 	return parsed.Choices[0].Message.Content, nil
 }

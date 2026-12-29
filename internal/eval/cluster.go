@@ -198,15 +198,19 @@ func (cl *Cluster) Findings() ([]mesh.Finding, error) {
 	return out, nil
 }
 
+// Get returns a resource as it is now.
+func (cl *Cluster) Get(ref mesh.ResourceRef) (*unstructured.Unstructured, error) {
+	r, ok := resources[ref.Kind]
+	if !ok {
+		return nil, fmt.Errorf("the test cluster has no kind %s", ref.Kind)
+	}
+	return cl.client.Resource(r).Namespace(ref.Namespace).Get(context.Background(), ref.Name, metav1.GetOptions{})
+}
+
 // Apply applies a proposal's patch as it is, including its test of the
 // resource version, and refuses a result that Istio's validation would.
 func (cl *Cluster) Apply(p *api.RemediationProposal) error {
-	r, ok := resources[p.Target.Kind]
-	if !ok {
-		return fmt.Errorf("kind %s can't be patched", p.Target.Kind)
-	}
-	client := cl.client.Resource(r).Namespace(p.Target.Namespace)
-	live, err := client.Get(context.Background(), p.Target.Name, metav1.GetOptions{})
+	live, err := cl.Get(p.Target)
 	if err != nil {
 		return err
 	}

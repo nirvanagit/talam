@@ -1,6 +1,7 @@
 package istio
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -584,5 +585,38 @@ func TestMissingSubsetGatewayClients(t *testing.T) {
 	st.VirtualServices[0].Gateways = []string{"web"}
 	if got := run(t, MissingSubset{}, s); len(got) != 0 {
 		t.Fatalf("gateway-only route, exported rule: %+v", got)
+	}
+}
+
+// The evidence must tell which rules could serve a client and which never can.
+func TestMissingSubsetListsOtherRules(t *testing.T) {
+	s := fixture()
+	st := stateOf(s)
+	host := "httpbin.demo.svc.cluster.local"
+	v9 := []istiostate.Subset{{Name: "v9"}}
+	st.VirtualServices = []istiostate.VirtualService{{Namespace: "web", Name: "to-httpbin", Hosts: []string{host},
+		Destinations: []istiostate.Destination{{Host: host, Subset: "v9", Route: "/spec/http/1", Path: "/spec/http/1/route/0"}},
+		Routes:       []istiostate.Route{{Path: "/spec/http/0", Destinations: 1}, {Path: "/spec/http/1", Destinations: 1}}}}
+	st.DestinationRules = []istiostate.DestinationRule{
+		{Namespace: "web", Name: "in-effect", Host: host},
+		{Namespace: "demo", Name: "hidden", Host: "httpbin", Subsets: v9},
+		{Namespace: "third", Name: "never", Host: host, Subsets: v9},
+		{Namespace: "demo", Name: "wildcard", Host: "*.demo.svc.cluster.local", Subsets: v9},
+		{Namespace: "demo", Name: "unrelated", Host: "other", Subsets: v9},
+	}
+	got := run(t, MissingSubset{}, s)
+	if len(got) != 1 {
+		t.Fatalf("want one finding, got %+v", got)
+	}
+	ev := got[0].RawEvidence
+	lookedUp := map[string]bool{}
+	for _, r := range ev["otherRulesForHost"].([]map[string]any) {
+		lookedUp[r["destinationRule"].(string)] = r["namespaceIsLookedUp"].(bool)
+	}
+	if want := map[string]bool{"demo/hidden": true, "demo/wildcard": true, "third/never": false}; !reflect.DeepEqual(lookedUp, want) {
+		t.Errorf("other rules = %v, want %v", lookedUp, want)
+	}
+	if ev["routeCount"] != 1 || ev["otherRoutes"] != 1 || ev["routes"].([]routeEvidence)[0].Path != "/spec/http/1" {
+		t.Errorf("routes = %+v", ev)
 	}
 }

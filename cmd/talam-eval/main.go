@@ -75,6 +75,15 @@ func run() error {
 	if need := 2 * len(cases) * *runs; need > *limit {
 		return fmt.Errorf("this needs %d requests and -max-requests is %d", need, *limit)
 	}
+	// Opened first: a bad path must not lose answers that were paid for.
+	var file *os.File
+	if *out != "" {
+		var err error
+		if file, err = os.OpenFile(*out, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600); err != nil {
+			return err
+		}
+		defer file.Close()
+	}
 	meter := &meter{next: http.DefaultTransport, limit: *limit, models: map[string]int{}, stops: map[string]int{}}
 	provider.Client.Transport = meter
 	gateway := &llm.Gateway{ProviderFunc: func() llm.Provider { return provider }}
@@ -95,10 +104,10 @@ func run() error {
 	}
 	wg.Wait()
 
-	report(os.Stdout, cases, results, *runs)
+	failed := report(os.Stdout, cases, results, *runs)
 	fmt.Printf("\nasked for %s; served by %v; %d requests, %d input and %d output tokens; stop reasons %v\n",
 		provider.Model, meter.models, meter.requests, meter.input, meter.output, meter.stops)
-	if *out != "" {
+	if file != nil {
 		b, err := json.MarshalIndent(map[string]any{
 			"model": provider.Model, "servedBy": meter.models, "requests": meter.requests,
 			"inputTokens": meter.input, "outputTokens": meter.output, "stopReasons": meter.stops, "results": results,
@@ -106,56 +115,88 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		return os.WriteFile(*out, append(b, '\n'), 0o600)
+		if _, err := file.Write(append(b, '\n')); err != nil {
+			return err
+		}
+	}
+	if failed > 0 {
+		return fmt.Errorf("%d answers couldn't be scored", failed)
 	}
 	return nil
 }
 
-func report(w io.Writer, cases []eval.Case, results []eval.Result, runs int) {
-	var explained, fixed, scored int
-	fmt.Fprintf(w, "%-34s %-12s %s\n", "case", "explanation", "fix")
-	for i, c := range cases {
-		var e, f, n int
-		for _, r := range results[i*runs : (i+1)*runs] {
-			if r.Error != "" {
-				continue
-			}
-			n++
-			if r.ExplanationOK() {
-				e++
-			}
-			if r.PatchOK {
-				f++
-			}
-		}
-		fmt.Fprintf(w, "%-34s %-12s %d/%d\n", strings.TrimSuffix(c.File, ".yaml"), fmt.Sprintf("%d/%d", e, n), f, n)
-		explained, fixed, scored = explained+e, fixed+f, scored+n
-	}
-	fmt.Fprintf(w, "%-34s %-12s %d/%d\n", "total", fmt.Sprintf("%d/%d", explained, scored), fixed, scored)
-	if scored > 0 {
-		fmt.Fprintf(w, "95%% interval: explanations %s, fixes %s (too narrow if runs of one case agree with each other)\n", wilson(explained, scored), wilson(fixed, scored))
-	}
-	for _, r := range results {
-		if r.Error != "" {
-			fmt.Fprintf(w, "\nnot scored: %s run %d: %s\n", r.Case, r.Run, r.Error)
-			continue
-		}
-		for _, p := range r.Problems {
-			fmt.Fprintf(w, "\n%s run %d: %s\n", r.Case, r.Run, p)
-		}
-		if !r.PatchOK {
-			fmt.Fprintf(w, "\n%s run %d: fix: %s\n", r.Case, r.Run, r.PatchNote)
-		}
+// tally counts right answers among scored ones.
+type tally struct{ ok, n int }
+
+func (t *tally) add(ok bool) {
+	t.n++
+	if ok {
+		t.ok++
 	}
 }
 
-// wilson is the 95% Wilson score interval for k successes in n tries.
-func wilson(k, n int) string {
+func (t tally) String() string { return fmt.Sprintf("%d/%d", t.ok, t.n) }
+
+// report prints the scores and returns how many answers it couldn't score.
+func report(w io.Writer, cases []eval.Case, results []eval.Result, runs int) (failed int) {
+	// Declining is right in most cases, so fixes that exist are counted
+	// apart: a model that always declines would look good in one total.
+	var explained, fixed, declined tally
+	fmt.Fprintf(w, "%-34s %-12s %-6s %s\n", "case", "explanation", "fix", "right answer")
+	for i, c := range cases {
+		var e, f tally
+		for _, r := range results[i*runs : (i+1)*runs] {
+			if r.ExplainError == "" {
+				e.add(r.ExplanationOK())
+				explained.add(r.ExplanationOK())
+			}
+			if r.FixError != "" {
+				continue
+			}
+			f.add(r.PatchOK)
+			if c.Fixed != nil {
+				fixed.add(r.PatchOK)
+			} else {
+				declined.add(r.PatchOK)
+			}
+		}
+		want := "propose none"
+		if c.Fixed != nil {
+			want = "a patch"
+		}
+		fmt.Fprintf(w, "%-34s %-12s %-6s %s\n", strings.TrimSuffix(c.File, ".yaml"), e, f, want)
+	}
+	fmt.Fprintln(w, "\nThe 95% intervals are too narrow if the runs of one case agree with each other.")
+	fmt.Fprintf(w, "explanations right:                 %s %s\n", explained, wilson(explained))
+	fmt.Fprintf(w, "patched when a patch was right:     %s %s\n", fixed, wilson(fixed))
+	fmt.Fprintf(w, "declined when declining was right:  %s %s\n", declined, wilson(declined))
+	for _, r := range results {
+		for _, p := range r.Problems {
+			fmt.Fprintf(w, "\n%s run %d: %s\n", r.Case, r.Run, p)
+		}
+		if r.FixError == "" && !r.PatchOK {
+			fmt.Fprintf(w, "\n%s run %d: fix: %s\n", r.Case, r.Run, r.PatchNote)
+		}
+		for part, err := range map[string]string{"explanation": r.ExplainError, "fix": r.FixError} {
+			if err != "" {
+				failed++
+				fmt.Fprintf(w, "\nnot scored: %s run %d, %s: %s\n", r.Case, r.Run, part, err)
+			}
+		}
+	}
+	return failed
+}
+
+// wilson is the 95% Wilson score interval.
+func wilson(t tally) string {
+	if t.n == 0 {
+		return ""
+	}
 	const z = 1.96
-	p, m := float64(k)/float64(n), float64(n)
-	mid := (p + z*z/(2*m)) / (1 + z*z/m)
-	half := z / (1 + z*z/m) * math.Sqrt(p*(1-p)/m+z*z/(4*m*m))
-	return fmt.Sprintf("%.0f-%.0f%%", 100*max(0, mid-half), 100*min(1, mid+half))
+	p, n := float64(t.ok)/float64(t.n), float64(t.n)
+	mid := (p + z*z/(2*n)) / (1 + z*z/n)
+	half := z / (1 + z*z/n) * math.Sqrt(p*(1-p)/n+z*z/(4*n*n))
+	return fmt.Sprintf("(95%% interval %.0f-%.0f%%)", 100*max(0, mid-half), 100*min(1, mid+half))
 }
 
 // meter counts what the API reports about each reply and enforces the limit
