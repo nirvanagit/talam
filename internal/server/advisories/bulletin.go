@@ -52,6 +52,13 @@ const (
 	MatchUnreadable Match = "Unreadable"
 )
 
+// unreadable is whether b lists versions in a form talam doesn't know.
+func (b Bulletin) unreadable() bool {
+	return slices.ContainsFunc(b.Unclear, func(s string) bool {
+		return hasVersionRE.MatchString(s) && !andLaterRE.MatchString(s)
+	})
+}
+
 // Match decides how b applies to v.
 func (b Bulletin) Match(v Version) Match {
 	covered := false
@@ -61,12 +68,9 @@ func (b Bulletin) Match(v Version) Match {
 		}
 		covered = covered || r.OpenStart || v.compare(r.From.line()) >= 0
 	}
-	for _, s := range b.Unclear {
-		if hasVersionRE.MatchString(s) && !andLaterRE.MatchString(s) {
-			return MatchUnreadable
-		}
-	}
 	switch {
+	case b.unreadable():
+		return MatchUnreadable
 	case !covered && len(b.Ranges) > 0:
 		return MatchNotCovered
 	case len(b.Unclear) > 0:

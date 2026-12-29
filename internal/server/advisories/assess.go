@@ -50,6 +50,9 @@ func (st State) Assess(tag string) Assessment {
 	all := st.Newest()
 	uncovered, unreadable, inWords := 0, len(st.Unread), 0
 	for _, b := range all {
+		if b.unreadable() { // even if another of its entries lists v
+			unreadable++
+		}
 		switch b.Match(v) {
 		case MatchAffected:
 			a.Bulletins = append(a.Bulletins, b)
@@ -63,15 +66,13 @@ func (st State) Assess(tag string) Assessment {
 			}
 		case MatchNotCovered:
 			uncovered++
-		case MatchUnreadable:
-			unreadable++
 		case MatchUnclear:
 			inWords++
 		}
 	}
 	switch {
 	case unreadable > 0:
-		a.Reason = fmt.Sprintf("%d bulletin(s) couldn't be read, so they may list this version too", unreadable)
+		a.Reason = fmt.Sprintf("%d bulletin(s) couldn't be read in full, so they may list this version or later ones", unreadable)
 	case uncovered > 0:
 		a.Reason = "some bulletins list only newer minor versions, so they don't say whether this one is affected"
 	case inWords > 0 && len(a.Bulletins) == 0:

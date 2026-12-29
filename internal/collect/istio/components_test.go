@@ -74,6 +74,12 @@ func TestWorkloadName(t *testing.T) {
 	if got := workloadName(pod); got != "web" {
 		t.Errorf("ReplicaSet pod: %q", got)
 	}
+	refs := pod.GetOwnerReferences()
+	refs[0].Name = strings.Repeat("x", 254)
+	pod.SetOwnerReferences(refs)
+	if got := workloadName(pod); got != "web-5f6-xyz" {
+		t.Errorf("impossible owner name: %q", got)
+	}
 	if got := workloadName(obj("v1", "Pod", "shop", "alone", nil)); got != "alone" {
 		t.Errorf("bare pod: %q", got)
 	}

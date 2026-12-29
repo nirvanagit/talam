@@ -14,6 +14,9 @@ import (
 // doesn't check it, so a pod can name a longer one; it can't be pulled.
 const maxImageTag = 128
 
+// maxName is the longest name a Kubernetes object can have.
+const maxName = 253
+
 // meshComponents says which Istio software a pod runs and its versions, with
 // Pods left at 0 (ADR-0013). It is empty for a pod that runs none, or that
 // has finished. Only the image's tag is kept: its registry and name, and
@@ -76,6 +79,9 @@ func workloadName(u *unstructured.Unstructured) string {
 	for _, o := range u.GetOwnerReferences() {
 		if o.Controller == nil || !*o.Controller {
 			continue
+		}
+		if len(o.Name) > maxName {
+			break // Kubernetes doesn't check it; no real object has this name
 		}
 		if hash := u.GetLabels()["pod-template-hash"]; o.Kind == "ReplicaSet" && hash != "" {
 			return strings.TrimSuffix(o.Name, "-"+hash)

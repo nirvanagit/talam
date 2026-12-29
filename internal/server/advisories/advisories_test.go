@@ -158,6 +158,10 @@ func TestAssessDoesNotReassureAboutWhatItCannotRead(t *testing.T) {
 			t.Errorf("%q: %+v", s, a)
 		}
 	}
+	partly := state(mustParse(t, 2, `"1.30.0 to 1.30.3", "1.30.4 - 1.30.6"`, "5", ""))
+	if a := partly.Assess("1.30.2"); a.Verdict != VerdictAffected || a.UpgradeTo != "" || a.Reason == "" {
+		t.Errorf("partly readable bulletin: %+v", a)
+	}
 	st := state(clear)
 	st.Unread = []string{"ISTIO-SECURITY-2026-002"}
 	if a := st.Assess("1.30.4"); a.Verdict != VerdictUnknown {
