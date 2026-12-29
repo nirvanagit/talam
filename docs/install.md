@@ -125,7 +125,6 @@ metadata:
 spec:
   clusterName: this-cluster
   meshBackend: istio
-  scanInterval: 30s
   telltale:
     address: talam-server.talam-system.svc:9443
     credentialsSecret: talam-agent-credentials
@@ -165,7 +164,7 @@ These check strict mTLS, that workloads are in the mesh, and deny-by-default aut
 kubectl -n talam-system port-forward svc/talam-server 8443:8443
 ```
 
-Then open https://localhost:8443 and sign in with the token in `telltale/me.token`. Your browser warns about the certificate, because it doesn't know the CA from step 2. To avoid the warning, import `telltale/ca/ca.crt`, or give the server a certificate your browser trusts with its `-tls-dir` flag. The first scan runs within `scanInterval`.
+Then open https://localhost:8443 and sign in with the token in `telltale/me.token`. Your browser warns about the certificate, because it doesn't know the CA from step 2. To avoid the warning, import `telltale/ca/ca.crt`, or give the server a certificate your browser trusts with its `-tls-dir` flag. The first scan runs within 30 seconds.
 
 `talamctl` is on the release page for Linux and macOS:
 
@@ -209,7 +208,11 @@ VERSION=v0.2.0
 BASE=https://github.com/nirvanagit/talam/releases/download/$VERSION
 ```
 
-If you have several clusters, do steps 1 and 2 on the server's cluster first. Then do steps 2 to 5 on each other cluster that runs an agent, with that cluster's credentials in place. The bundle also contains talam-server: on a cluster that doesn't need one, delete that Deployment again after step 2 and wait only for `talam-operator`.
+If you have several clusters:
+
+- Do all the steps on the server's cluster first. Skip step 3 if it runs no agent. In step 1, create a token for every cluster, and add the name other clusters reach the server by to `-hosts`. Make port 9443 reachable from them.
+- Then, on each other cluster that runs an agent, create its `talam-agent-credentials` Secret and do steps 2 to 5. In step 3, set `spec.telltale.address` to the server's external name and port 9443.
+- The bundle also contains talam-server. On a cluster that doesn't need one, delete that Deployment after step 2 and wait only for `talam-operator`. Applying a bundle again brings it back.
 
 1. Create the credentials as in [step 2](#2-create-the-credentials), in the existing `talam-system` namespace. Skip its last line; the server restarts in the next step. Use each cluster's existing `clusterName` as `CLUSTER`, so its incidents carry on under the same name.
 2. Apply the new release's CRDs, then the install bundle:
