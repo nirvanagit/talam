@@ -80,12 +80,13 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 
 ### Fixed
 
-- **Fixes for reopened incidents can be applied.** When an incident came back, the LLM got only the findings from before it was resolved, and the proposed patch was pinned to the resource's oldest known version. The API server refused it.
+- **The LLM sees only the latest scan's findings.** It used to get an incident's older findings too, and when an incident came back, only those. The proposed patch was also pinned to the resource's oldest known version, so the API server refused it.
 
 ### Known limitations
 
 - `TalamAgent.spec.scanInterval` has no effect, as in v0.1.0: every agent scans every 30 seconds.
 - An incident whose explanation failed, for example because there was no LLM credential yet, isn't explained again until it resolves and comes back.
+- An incident that comes back gets no new proposal if it already has one that wasn't rejected and didn't fail. The old patch is then refused if the resource has changed.
 
 ## [v0.1.0] — 2026-12-28
 
