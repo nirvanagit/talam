@@ -74,8 +74,10 @@ type VirtualService struct {
 	DestinationHosts []string `json:"destinationHosts,omitempty"`
 	// Destinations are the route destinations across http, tcp and tls
 	// routes, with the subset and port each one names.
-	Destinations    []Destination `json:"destinations,omitempty"`
-	ResourceVersion string        `json:"resourceVersion"`
+	Destinations []Destination `json:"destinations,omitempty"`
+	// Routes are the http, tcp and tls routes, in spec order.
+	Routes          []Route `json:"routes,omitempty"`
+	ResourceVersion string  `json:"resourceVersion"`
 }
 
 // Destination is one route destination of a VirtualService.
@@ -83,6 +85,25 @@ type Destination struct {
 	Host   string `json:"host"`
 	Subset string `json:"subset,omitempty"`
 	Port   int64  `json:"port,omitempty"`
+	// Weight is the share of the route's traffic this destination gets, as
+	// written; 0 when unset.
+	Weight int64 `json:"weight,omitempty"`
+	// Route is the Path of the route it belongs to, and Path its own JSON
+	// pointer, e.g. "/spec/http/0/route/1".
+	Route string `json:"route,omitempty"`
+	Path  string `json:"path,omitempty"`
+}
+
+// Route is one http, tcp or tls route of a VirtualService.
+type Route struct {
+	// Path is the route's JSON pointer, e.g. "/spec/http/0". A patch needs
+	// it, and it is valid only for the VirtualService's ResourceVersion.
+	Path string `json:"path"`
+	// Match is what MatchConditions returns; empty when the route takes
+	// everything that no earlier route took.
+	Match [][]string `json:"match,omitempty"`
+	// Destinations is len(route).
+	Destinations int `json:"destinations"`
 }
 
 // Gateway is a minimal view of networking.istio.io/v1 Gateway.
@@ -98,6 +119,7 @@ type ServiceEntry struct {
 	Namespace       string   `json:"namespace"`
 	Name            string   `json:"name"`
 	Hosts           []string `json:"hosts,omitempty"`
+	ExportTo        []string `json:"exportTo,omitempty"`
 	ResourceVersion string   `json:"resourceVersion"`
 }
 
@@ -153,6 +175,9 @@ type AuthorizationPolicy struct {
 // uses, and its conditions that also apply to TCP. Values aren't kept,
 // except ports.
 type AuthzRule struct {
+	// Unconditional is true when the rule has no from, to or when, so it
+	// matches every request.
+	Unconditional bool `json:"unconditional,omitempty"`
 	// HTTPOnly lists the HTTP-only attributes the rule sets, values or
 	// notValues (e.g. "to.operation.paths", "when request.headers[x-user]").
 	// On a TCP filter chain istiod drops them from a DENY or AUDIT rule

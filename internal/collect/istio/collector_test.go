@@ -198,7 +198,7 @@ func TestSnapshotCollectsRoutingAndTLSDetail(t *testing.T) {
 	if dr.TLSMode != "DISABLE" || dr.PortTLSModes["9090"] != "SIMPLE" || dr.Subsets[0].TLSMode != "ISTIO_MUTUAL" {
 		t.Errorf("DestinationRule TLS = %+v", dr)
 	}
-	if got := st.VirtualServices[0].Destinations; len(got) != 1 || got[0] != (istiostate.Destination{Host: "web", Subset: "v2", Port: 8080}) {
+	if got := st.VirtualServices[0].Destinations; len(got) != 1 || got[0] != (istiostate.Destination{Host: "web", Subset: "v2", Port: 8080, Route: "/spec/http/0", Path: "/spec/http/0/route/0"}) {
 		t.Errorf("VirtualService destinations = %+v", got)
 	}
 	if got := st.VirtualServices[0].ExportTo; !reflect.DeepEqual(got, []string{"."}) {
@@ -329,5 +329,21 @@ func TestSnapshotCollectsRound2Inputs(t *testing.T) {
 	}
 	if !reflect.DeepEqual(r, want) {
 		t.Errorf("rule = %+v\nwant   %+v", r, want)
+	}
+}
+
+func TestTLSMode(t *testing.T) {
+	for _, c := range []struct {
+		policy map[string]any
+		want   string
+	}{
+		{map[string]any{}, ""},
+		{map[string]any{"tls": map[string]any{}}, "DISABLE"},
+		{map[string]any{"tls": map[string]any{"sni": "x"}}, "DISABLE"},
+		{map[string]any{"tls": map[string]any{"mode": "ISTIO_MUTUAL"}}, "ISTIO_MUTUAL"},
+	} {
+		if got := tlsMode(map[string]any{"trafficPolicy": c.policy}, "trafficPolicy", "tls"); got != c.want {
+			t.Errorf("%v: %q, want %q", c.policy, got, c.want)
+		}
 	}
 }
