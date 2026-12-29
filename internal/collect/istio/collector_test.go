@@ -198,7 +198,7 @@ func TestSnapshotCollectsRoutingAndTLSDetail(t *testing.T) {
 	if dr.TLSMode != "DISABLE" || dr.PortTLSModes["9090"] != "SIMPLE" || dr.Subsets[0].TLSMode != "ISTIO_MUTUAL" {
 		t.Errorf("DestinationRule TLS = %+v", dr)
 	}
-	if got := st.VirtualServices[0].Destinations; len(got) != 1 || got[0] != (istiostate.Destination{Host: "web", Subset: "v2", Port: 8080}) {
+	if got := st.VirtualServices[0].Destinations; len(got) != 1 || got[0] != (istiostate.Destination{Host: "web", Subset: "v2", Port: 8080, Route: "/spec/http/0", Path: "/spec/http/0/route/0"}) {
 		t.Errorf("VirtualService destinations = %+v", got)
 	}
 	if got := st.VirtualServices[0].ExportTo; !reflect.DeepEqual(got, []string{"."}) {

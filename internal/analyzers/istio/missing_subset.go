@@ -75,6 +75,7 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 			if len(affected) == 0 {
 				continue
 			}
+			routes, others := routesTo(vs, func(x istiostate.Destination) bool { return x.Host == d.Host && x.Subset == d.Subset })
 			related := make([]mesh.ResourceRef, 0, len(rules))
 			for _, r := range rules {
 				related = append(related, mesh.ResourceRef{Kind: "DestinationRule", Namespace: r.Namespace, Name: r.Name})
@@ -90,7 +91,9 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 				RelatedRefs: related,
 				RawEvidence: map[string]any{
 					"host": d.Host, "subset": d.Subset, "reason": why,
-					"destinationRules": len(rules), "affectedClients": capped(affected), "affectedClientCount": len(affected),
+					"routes": routes, "otherRoutes": others,
+					"destinationRules": len(rules), "otherRulesForHost": otherRules(st, rules, host, d.Subset),
+					"clientsWithThisRoute": capped(affected), "clientsWithThisRouteCount": len(affected),
 					"resourceVersion": vs.ResourceVersion,
 				},
 				DetectedAt: snap.CollectedAt,
@@ -99,6 +102,78 @@ func (a MissingSubset) Analyze(_ context.Context, snap *mesh.MeshSnapshot) ([]me
 		}
 	}
 	return findings, nil
+}
+
+// routeEvidence says which requests a broken destination concerns, and where
+// it is in the VirtualService, which a patch needs.
+type routeEvidence struct {
+	Path            string     `json:"path"`
+	Match           [][]string `json:"match"`
+	Destinations    int        `json:"destinationsInRoute"`
+	DestinationPath string     `json:"destinationPath"`
+	Weight          int64      `json:"weight,omitempty"`
+}
+
+// routesTo returns the first ten of vs's destinations that broken selects,
+// each with its route, and how many routes have no such destination.
+func routesTo(vs *istiostate.VirtualService, broken func(istiostate.Destination) bool) (hits []routeEvidence, others int) {
+	hits = []routeEvidence{}
+	for _, r := range vs.Routes {
+		hit := false
+		for _, d := range vs.Destinations {
+			if d.Route != r.Path || !broken(d) {
+				continue
+			}
+			hit = true
+			if len(hits) < 10 {
+				match := r.Match
+				if match == nil {
+					match = [][]string{}
+				}
+				hits = append(hits, routeEvidence{Path: r.Path, Match: match, Destinations: r.Destinations, DestinationPath: d.Path, Weight: d.Weight})
+			}
+		}
+		if !hit {
+			others++
+		}
+	}
+	return hits, others
+}
+
+// otherRules returns up to ten DestinationRules for host that aren't in
+// effect, with the fields that limit who uses them. They tell a subset that
+// nobody defined from one whose rule these clients don't get, and may
+// include the rule that gets in its way.
+func otherRules(st *istiostate.State, inEffect []istiostate.DestinationRule, host, subset string) []map[string]any {
+	out := []map[string]any{}
+	for _, dr := range st.DestinationRules {
+		if len(out) == 10 {
+			break
+		}
+		if resolvedHost(dr.Host, dr.Namespace) != host {
+			continue
+		}
+		used := false
+		for _, r := range inEffect {
+			used = used || r.Namespace == dr.Namespace && r.Name == dr.Name
+		}
+		if used {
+			continue
+		}
+		defines := false
+		for _, s := range dr.Subsets {
+			defines = defines || s.Name == subset
+		}
+		rule := map[string]any{"destinationRule": dr.Namespace + "/" + dr.Name, "definesSubset": defines}
+		if len(dr.ExportTo) > 0 {
+			rule["exportTo"] = dr.ExportTo
+		}
+		if len(dr.WorkloadSelector) > 0 {
+			rule["workloadSelector"] = dr.WorkloadSelector
+		}
+		out = append(out, rule)
+	}
+	return out
 }
 
 type client struct {

@@ -65,6 +65,13 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 - `make proto-breaking` (in CI) refuses an incompatible change to `telltale.proto`. `ResourceRef` has an API `group`, so a Gateway API `Gateway` and an Istio `Gateway` can't share an incident.
 - `make deploy` creates the Telltale credentials for the local kind cluster once (`scripts/telltale-credentials.sh`) and keeps them on later runs.
 
+### Added: LLM accuracy
+
+- **The LLM gets facts it used to guess.** `missing-subset` and `dangling-host` say which routes are broken, which requests take them (the header or path they match on, never its value) and where the route is in the VirtualService, so a patch can name it. `missing-subset` also lists the DestinationRules these clients don't get, and calls the clients `clientsWithThisRoute` instead of `affectedClients`. `deny-all-shadow` says which rule has no conditions.
+- **Notes on Istio's behavior** for each analyzer are part of the prompt, for example that no ALLOW policy can override a matching DENY.
+- `get_virtual_service` returns which conditions a route matches on, without their values, instead of only counting them.
+- **`talam-eval`** scores the LLM's explanations and fixes on the scenario lab, without a cluster. See [Measure the LLM's accuracy](contribute.md#measure-the-llms-accuracy).
+
 ### Added: analyzers
 
 - **Seven analyzers for common production failures** ([catalog](api/analyzer-catalog.md)):
@@ -80,6 +87,7 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 
 ### Fixed
 
+- **A reply from the LLM that was cut off is no longer used.** It could be stored as if it were a whole explanation. Replies may now be up to 8,192 tokens, because current models spend part of that on thinking.
 - **The LLM sees only the latest scan's findings.** It used to get an incident's older findings too, and when an incident came back, only those. The proposed patch was also pinned to the resource's oldest known version, so the API server refused it.
 
 ### Known limitations

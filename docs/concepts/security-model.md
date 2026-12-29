@@ -52,7 +52,7 @@ talam-server can call read-only tools that the agent serves over the connection 
 
 ## Evidence redaction
 
-Collectors strip `Secret` contents and header/payload bodies before evidence ever reaches the [`Finding.RawEvidence`](finding-and-incident.md#finding) field — only config shape and metadata are eligible to leave the cluster, and only config shape and metadata are what the LLM gateway ever sees.
+Collectors strip `Secret` contents and header/payload bodies before evidence ever reaches the [`Finding.RawEvidence`](finding-and-incident.md#finding) field — only config shape and metadata are eligible to leave the cluster, and only config shape and metadata are what the LLM gateway ever sees. For a VirtualService's match conditions, that is the kind of condition and the name of the header, query parameter or label, never the value it is compared with.
 
 ## Approval audit trail
 

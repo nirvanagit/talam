@@ -512,7 +512,7 @@ func TestMissingSubsetRuleSelection(t *testing.T) {
 				}
 				return
 			}
-			if len(got) != 1 || got[0].RawEvidence["affectedClientCount"] != c.affected {
+			if len(got) != 1 || got[0].RawEvidence["clientsWithThisRouteCount"] != c.affected {
 				t.Fatalf("want one finding with %d affected clients: %+v", c.affected, got)
 			}
 		})
@@ -569,12 +569,12 @@ func TestMissingSubsetGatewayClients(t *testing.T) {
 	st.VirtualServices = []istiostate.VirtualService{{Namespace: "demo", Name: "ingress", Hosts: []string{"httpbin.example.com"}, Gateways: []string{"web"},
 		Destinations: []istiostate.Destination{{Host: "httpbin", Subset: "v1"}}}}
 	got := run(t, MissingSubset{}, s)
-	if len(got) != 1 || got[0].RawEvidence["affectedClients"].([]string)[0] != "istio-system/ingress" {
+	if len(got) != 1 || got[0].RawEvidence["clientsWithThisRoute"].([]string)[0] != "istio-system/ingress" {
 		t.Fatalf("the gateway gets no rule for httpbin: %+v", got)
 	}
 	// With "mesh" too, demo's sidecar is evaluated but is fine.
 	st.VirtualServices[0].Gateways = []string{"demo/web", "mesh"}
-	if got := run(t, MissingSubset{}, s); len(got) != 1 || got[0].RawEvidence["affectedClientCount"] != 1 {
+	if got := run(t, MissingSubset{}, s); len(got) != 1 || got[0].RawEvidence["clientsWithThisRouteCount"] != 1 {
 		t.Fatalf("only the gateway is affected: %+v", got)
 	}
 	// Exported rule: fine for the gateway. A selector rule in demo that
