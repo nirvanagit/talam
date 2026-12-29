@@ -1,6 +1,6 @@
 # Security model
 
-**Related:** reads [`ADR-0001`](../decisions/0001-server-agent-operator-split.md), [`ADR-0007`](../decisions/0007-agent-never-applies-remediation.md), [`ADR-0011`](../decisions/0011-mesh-policies-and-compliance.md), [`ADR-0012`](../decisions/0012-fleet-console-and-investigation-trace.md), [`ADR-0013`](../decisions/0013-vulnerability-watch.md); read by [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`finding-and-incident.md`](finding-and-incident.md)
+**Related:** reads [`ADR-0001`](../decisions/0001-server-agent-operator-split.md), [`ADR-0007`](../decisions/0007-agent-never-applies-remediation.md), [`ADR-0011`](../decisions/0011-mesh-policies-and-compliance.md), [`ADR-0012`](../decisions/0012-fleet-console-and-investigation-trace.md), [`ADR-0013`](../decisions/0013-vulnerability-watch.md), [`ADR-0014`](../decisions/0014-blast-radius.md); read by [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`finding-and-incident.md`](finding-and-incident.md)
 
 The server/agent/operator split ([ADR-0001](../decisions/0001-server-agent-operator-split.md)) exists partly to keep trust boundaries small and legible. These mechanisms enforce it:
 
@@ -57,6 +57,12 @@ Besides the LLM provider, talam-server reads two public lists over HTTPS, from `
 What the lists say is untrusted: talam keeps only the fields it parses, limits their size, shows them as text, and doesn't send them to the LLM. Someone who can change those repositories, or your mirror, can make talam miss or invent a vulnerability; they can't change anything in a cluster.
 
 The agent reports the image tags of mesh components for this, to talam-server only.
+
+## The blast-radius report
+
+The agent reports what each workload could reach if it were taken over ([ADR-0014](../decisions/0014-blast-radius.md)): workload and ServiceAccount names, how they are exposed, and the names of the policies that decide. It reads NetworkPolicies for this, and whether a Kubernetes API token is mounted, never the token. IP addresses of pods stay in the cluster.
+
+This is a useful map for an attacker too. It is stored on talam-server's volume, and any principal with the `viewer` role for a cluster can read it, so give that role only to people who may know the cluster's weak spots. It isn't sent to the LLM. A violation of one of its policy checks is, like any other incident, if the policy sets `raiseIncident`.
 
 ## Evidence redaction
 

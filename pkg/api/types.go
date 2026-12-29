@@ -316,3 +316,20 @@ type SecurityBulletin struct {
 	Unclear          []string `json:"unclear,omitempty"`
 	AffectedClusters []string `json:"affectedClusters,omitempty"`
 }
+
+// ClusterReach is what one cluster's workloads could reach if they were taken
+// over (ADR-0014), served by GET /v1/blast-radius.
+type ClusterReach struct {
+	Cluster   string `json:"cluster"`
+	Connected bool   `json:"connected"`
+	// OutOfDateSince is set when Workloads may no longer be right: the time
+	// of the last scan the server has.
+	OutOfDateSince *time.Time `json:"outOfDateSince,omitempty"`
+	// Reported is false when the agent hasn't reported it: it is older than
+	// this feature, or hasn't scanned yet.
+	Reported bool `json:"reported"`
+	// Total is how many workloads the cluster has. Workloads lists fewer if
+	// the report was too large.
+	Total     int                  `json:"total"`
+	Workloads []mesh.WorkloadReach `json:"workloads"`
+}

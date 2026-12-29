@@ -10,7 +10,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"time"
+
+	networkingv1 "k8s.io/api/networking/v1"
 )
 
 // MeshBackend tags which mesh implementation an analyzer or snapshot targets.
@@ -83,6 +86,10 @@ type CoreState struct {
 	Namespaces []Namespace `json:"namespaces"`
 	Services   []Service   `json:"services"`
 	Pods       []Pod       `json:"pods"`
+	// NetworkPolicies are the cluster's Kubernetes NetworkPolicies.
+	NetworkPolicies []networkingv1.NetworkPolicy `json:"networkPolicies,omitempty"`
+	// APIServers are the addresses behind the "kubernetes" Service.
+	APIServers []netip.AddrPort `json:"apiServers,omitempty"`
 }
 
 // Namespace is a minimal view of a Kubernetes Namespace. Labels are what mesh
@@ -98,6 +105,8 @@ type Service struct {
 	Name      string            `json:"name"`
 	Selector  map[string]string `json:"selector,omitempty"`
 	Ports     []ServicePort     `json:"ports,omitempty"`
+	// Type is spec.type: ClusterIP, NodePort, LoadBalancer or ExternalName.
+	Type string `json:"type,omitempty"`
 }
 
 // ServicePort is one Service port and the pod port it forwards to.
@@ -127,9 +136,24 @@ type Pod struct {
 	// (mesh image tags are in MeshSnapshot.Components). Mesh enrollment
 	// checks look for a proxy container by name.
 	Containers []string `json:"containers,omitempty"`
-	// InjectAnnotation is the pod's sidecar.istio.io/inject annotation, the
-	// only annotation collected ("" when absent).
+	// InjectAnnotation is the pod's sidecar.istio.io/inject annotation, ""
+	// when absent. It and CaptureAnnotations are the only annotations
+	// collected.
 	InjectAnnotation string `json:"injectAnnotation,omitempty"`
+	// CaptureAnnotations are the annotations that change which traffic goes
+	// through the sidecar, keyed without "traffic.sidecar.istio.io/".
+	CaptureAnnotations map[string]string `json:"captureAnnotations,omitempty"`
+	// ServiceAccount is the identity the pod runs as.
+	ServiceAccount string `json:"serviceAccount,omitempty"`
+	// APIToken is whether Kubernetes' API token for the ServiceAccount is
+	// mounted at its default path in a container other than the proxy.
+	APIToken bool `json:"apiToken,omitempty"`
+	// OwnerKind and OwnerName are what created the pod: the Deployment
+	// rather than its ReplicaSet, or the pod itself if nothing did.
+	OwnerKind string `json:"ownerKind,omitempty"`
+	OwnerName string `json:"ownerName,omitempty"`
+	// IP is status.podIP, to match NetworkPolicies written with addresses.
+	IP string `json:"ip,omitempty"`
 	// HostNetwork pods are never injected.
 	HostNetwork bool `json:"hostNetwork,omitempty"`
 	// NamedPorts maps the pod's named container ports to their numbers, to

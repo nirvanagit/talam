@@ -332,6 +332,52 @@ function renderSecurity(sec) {
 
 // --- Refresh loop -----------------------------------------------------------
 
+// --- Blast radius (ADR-0014) ------------------------------------------------
+
+const accessClass = { Open: 'Critical', Limited: 'Warning', Unknown: 'Unknown', Blocked: 'Compliant' };
+const access = (a) => [badge(accessClass[a.verdict] || 'Unknown', a.verdict), h('div', { class: 'muted' }, a.why)];
+
+function reachTargets(w) {
+  const targets = w.targets || [];
+  const total = w.open + w.limited + w.unknown + w.blocked;
+  const count = h('div', null, `${w.open} of ${total} freely`,
+    w.limited > 0 && `, ${w.limited} for some requests`, w.unknown > 0 && `, ${w.unknown} unknown`);
+  if (!targets.length) return count;
+  return [count, h('details', null, h('summary', null, 'which, and why'),
+    h('table', null,
+      h('tr', null, ['Workload', 'Pod ports', 'Access'].map((t) => h('th', null, t))),
+      targets.map((t) => h('tr', null, h('td', { class: 'res' }, `${t.namespace}/${t.name}`), h('td', null, t.ports), h('td', null, access(t))))),
+    targets.length < w.open + w.limited + w.unknown && h('div', { class: 'muted' }, 'Only some are listed; the counts are complete.'))];
+}
+
+function renderReach(clusters) {
+  fill('#reach', [
+    h('div', { class: 'muted' }, 'Worked out from Kubernetes NetworkPolicies and Istio policies, assuming an attacker who can skip the pod\'s own proxy. '
+      + 'It can\'t tell whether your network plugin enforces NetworkPolicies. Workloads reachable from outside come first.'),
+    ...(clusters.length ? clusters.map((c) => h('div', { class: 'row mt-s' },
+      h('div', { class: 'top' },
+        h('strong', null, c.cluster),
+        !c.connected && badge('stale', 'agent not connected'),
+        c.outOfDateSince && badge('stale', 'as of ' + fmtTime(c.outOfDateSince))),
+      !c.reported
+        ? h('div', { class: 'muted' }, "Not reported: this cluster's agent hasn't said what its workloads can reach. It may be older than this feature.")
+        : !c.workloads.length
+          ? h('div', { class: 'muted' }, 'The agent found no workloads outside the system namespaces.')
+          : [c.workloads.length < c.total && h('div', { class: 'err' }, `The report was too large: ${c.workloads.length} of ${c.total} workloads are shown.`),
+            h('table', null,
+              h('tr', null, ['Workload', 'Other workloads', 'Internet', 'Cloud metadata', 'Kubernetes API'].map((t) => h('th', null, t))),
+              c.workloads.map((w) => h('tr', null,
+                h('td', null, h('div', { class: 'res' }, `${w.namespace}/${w.name}`), h('div', { class: 'muted' }, w.kind),
+                  w.exposedBy && badge('Warning', 'reachable from outside'),
+                  w.exposedBy && w.exposedBy.map((e) => h('div', { class: 'muted' }, e)),
+                  !w.inMesh && h('div', null, badge('Info', 'not in the mesh'))),
+                h('td', null, reachTargets(w)),
+                h('td', null, access(w.internet)),
+                h('td', null, access(w.metadata)),
+                h('td', null, access(w.kubeApi), h('div', { class: 'muted' }, w.apiToken ? 'An API token is mounted.' : 'No API token is mounted.')))))])) : [empty('No clusters yet.')]),
+  ]);
+}
+
 // Changes at every sign-in and sign-out. An answer that was asked for by the
 // previous user must not be shown to the next one.
 let signedInSince = 0;
@@ -340,8 +386,9 @@ async function refresh() {
   if (!me) return;
   const at = signedInSince;
   try {
-    const [stats, incidents, proposals, compliance, policies, security] = await Promise.all([
+    const [stats, incidents, proposals, compliance, policies, security, reach] = await Promise.all([
       j('/v1/stats'), j('/v1/incidents'), j('/v1/proposals'), j('/v1/compliance'), j('/v1/policies'), j('/v1/security'),
+      j('/v1/blast-radius'),
     ]);
     if (at !== signedInSince) return;
     $('#provider').textContent = 'LLM: ' + (stats.llmProvider || 'unresolved');
@@ -360,6 +407,7 @@ async function refresh() {
     if (changed('compliance', compliance)) renderCompliance(compliance);
     if (changed('policies', policies)) renderPolicies(policies);
     if (changed('security', security)) renderSecurity(security);
+    if (changed('reach', reach)) renderReach(reach);
     await renderIncidentDetail();
   } catch (e) {
     if (at !== signedInSince) return;
@@ -382,7 +430,7 @@ function showLogin() {
   for (const k of Object.keys(rendered)) delete rendered[k];
   // Leave no cluster data on a signed-out page.
   ['#stats', '#incidents', '#incident-detail', '#proposals', '#compliance', '#policies',
-    '#security-sources', '#security-clusters', '#security-bulletins'].forEach((s) => fill(s, []));
+    '#security-sources', '#security-clusters', '#security-bulletins', '#reach'].forEach((s) => fill(s, []));
   $('#app').hidden = true;
   $('#user').hidden = true;
   $('#login').hidden = false;

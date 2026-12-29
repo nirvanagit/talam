@@ -33,6 +33,9 @@ const (
 	// CapInventory: the agent reports which mesh versions the cluster runs
 	// (ADR-0013), once the server has accepted it.
 	CapInventory = "inventory.v1"
+	// CapReach: the agent reports what each workload could reach if it were
+	// taken over (ADR-0014), once the server has accepted it.
+	CapReach = "reach.v1"
 	// CapCheckPrefix advertises one policy check the agent can evaluate,
 	// e.g. "check:istio.mtls.strict".
 	CapCheckPrefix = "check:"

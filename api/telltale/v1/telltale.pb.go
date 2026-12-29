@@ -209,6 +209,7 @@ type AgentMessage struct {
 	//	*AgentMessage_Ack
 	//	*AgentMessage_Nack
 	//	*AgentMessage_Inventory
+	//	*AgentMessage_Reach
 	Msg           isAgentMessage_Msg `protobuf_oneof:"msg"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -314,6 +315,15 @@ func (x *AgentMessage) GetInventory() *InventoryReport {
 	return nil
 }
 
+func (x *AgentMessage) GetReach() *ReachReport {
+	if x != nil {
+		if x, ok := x.Msg.(*AgentMessage_Reach); ok {
+			return x.Reach
+		}
+	}
+	return nil
+}
+
 type isAgentMessage_Msg interface {
 	isAgentMessage_Msg()
 }
@@ -346,6 +356,10 @@ type AgentMessage_Inventory struct {
 	Inventory *InventoryReport `protobuf:"bytes,7,opt,name=inventory,proto3,oneof"` // ADR-0013; only if "inventory.v1" was accepted
 }
 
+type AgentMessage_Reach struct {
+	Reach *ReachReport `protobuf:"bytes,8,opt,name=reach,proto3,oneof"` // ADR-0014; only if "reach.v1" was accepted
+}
+
 func (*AgentMessage_Hello) isAgentMessage_Msg() {}
 
 func (*AgentMessage_Report) isAgentMessage_Msg() {}
@@ -359,6 +373,8 @@ func (*AgentMessage_Ack) isAgentMessage_Msg() {}
 func (*AgentMessage_Nack) isAgentMessage_Msg() {}
 
 func (*AgentMessage_Inventory) isAgentMessage_Msg() {}
+
+func (*AgentMessage_Reach) isAgentMessage_Msg() {}
 
 type ServerMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1980,6 +1996,375 @@ func (x *MeshComponent) GetPods() uint32 {
 	return 0
 }
 
+// ReachReport is state of the world: what each workload could reach if it
+// were taken over, according to the cluster's configuration. It replaces the
+// cluster's previous one.
+type ReachReport struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Version   string                 `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"` // hash of everything below except scanned_at
+	Nonce     string                 `protobuf:"bytes,2,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	ScannedAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=scanned_at,json=scannedAt,proto3" json:"scanned_at,omitempty"`
+	Workloads []*WorkloadReach       `protobuf:"bytes,4,rep,name=workloads,proto3" json:"workloads,omitempty"`
+	// How many workloads the cluster has, if the report was too large to list
+	// them all; otherwise len(workloads).
+	WorkloadsTotal uint32 `protobuf:"varint,5,opt,name=workloads_total,json=workloadsTotal,proto3" json:"workloads_total,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ReachReport) Reset() {
+	*x = ReachReport{}
+	mi := &file_telltale_v1_telltale_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReachReport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReachReport) ProtoMessage() {}
+
+func (x *ReachReport) ProtoReflect() protoreflect.Message {
+	mi := &file_telltale_v1_telltale_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReachReport.ProtoReflect.Descriptor instead.
+func (*ReachReport) Descriptor() ([]byte, []int) {
+	return file_telltale_v1_telltale_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ReachReport) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+func (x *ReachReport) GetNonce() string {
+	if x != nil {
+		return x.Nonce
+	}
+	return ""
+}
+
+func (x *ReachReport) GetScannedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ScannedAt
+	}
+	return nil
+}
+
+func (x *ReachReport) GetWorkloads() []*WorkloadReach {
+	if x != nil {
+		return x.Workloads
+	}
+	return nil
+}
+
+func (x *ReachReport) GetWorkloadsTotal() uint32 {
+	if x != nil {
+		return x.WorkloadsTotal
+	}
+	return 0
+}
+
+type WorkloadReach struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Namespace      string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	Kind           string                 `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"` // "Deployment", "StatefulSet", ... or "Pod"
+	Name           string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Pods           uint32                 `protobuf:"varint,4,opt,name=pods,proto3" json:"pods,omitempty"`
+	ServiceAccount string                 `protobuf:"bytes,5,opt,name=service_account,json=serviceAccount,proto3" json:"service_account,omitempty"`
+	InMesh         bool                   `protobuf:"varint,6,opt,name=in_mesh,json=inMesh,proto3" json:"in_mesh,omitempty"`
+	// What makes it reachable from outside the cluster, e.g.
+	// "VirtualService shop/web". Empty if talam knows of nothing.
+	ExposedBy []string `protobuf:"bytes,7,rep,name=exposed_by,json=exposedBy,proto3" json:"exposed_by,omitempty"`
+	Internet  *Access  `protobuf:"bytes,8,opt,name=internet,proto3" json:"internet,omitempty"`
+	Metadata  *Access  `protobuf:"bytes,9,opt,name=metadata,proto3" json:"metadata,omitempty"`
+	KubeApi   *Access  `protobuf:"bytes,10,opt,name=kube_api,json=kubeApi,proto3" json:"kube_api,omitempty"`
+	ApiToken  bool     `protobuf:"varint,11,opt,name=api_token,json=apiToken,proto3" json:"api_token,omitempty"` // a Kubernetes API token is mounted
+	// Counts of the other workloads by verdict; complete even if targets is
+	// cut short.
+	Open          uint32         `protobuf:"varint,12,opt,name=open,proto3" json:"open,omitempty"`
+	Limited       uint32         `protobuf:"varint,13,opt,name=limited,proto3" json:"limited,omitempty"`
+	Unknown       uint32         `protobuf:"varint,14,opt,name=unknown,proto3" json:"unknown,omitempty"`
+	Blocked       uint32         `protobuf:"varint,15,opt,name=blocked,proto3" json:"blocked,omitempty"`
+	Targets       []*ReachTarget `protobuf:"bytes,16,rep,name=targets,proto3" json:"targets,omitempty"` // those not blocked, the worst first
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorkloadReach) Reset() {
+	*x = WorkloadReach{}
+	mi := &file_telltale_v1_telltale_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorkloadReach) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorkloadReach) ProtoMessage() {}
+
+func (x *WorkloadReach) ProtoReflect() protoreflect.Message {
+	mi := &file_telltale_v1_telltale_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorkloadReach.ProtoReflect.Descriptor instead.
+func (*WorkloadReach) Descriptor() ([]byte, []int) {
+	return file_telltale_v1_telltale_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *WorkloadReach) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *WorkloadReach) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
+}
+
+func (x *WorkloadReach) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *WorkloadReach) GetPods() uint32 {
+	if x != nil {
+		return x.Pods
+	}
+	return 0
+}
+
+func (x *WorkloadReach) GetServiceAccount() string {
+	if x != nil {
+		return x.ServiceAccount
+	}
+	return ""
+}
+
+func (x *WorkloadReach) GetInMesh() bool {
+	if x != nil {
+		return x.InMesh
+	}
+	return false
+}
+
+func (x *WorkloadReach) GetExposedBy() []string {
+	if x != nil {
+		return x.ExposedBy
+	}
+	return nil
+}
+
+func (x *WorkloadReach) GetInternet() *Access {
+	if x != nil {
+		return x.Internet
+	}
+	return nil
+}
+
+func (x *WorkloadReach) GetMetadata() *Access {
+	if x != nil {
+		return x.Metadata
+	}
+	return nil
+}
+
+func (x *WorkloadReach) GetKubeApi() *Access {
+	if x != nil {
+		return x.KubeApi
+	}
+	return nil
+}
+
+func (x *WorkloadReach) GetApiToken() bool {
+	if x != nil {
+		return x.ApiToken
+	}
+	return false
+}
+
+func (x *WorkloadReach) GetOpen() uint32 {
+	if x != nil {
+		return x.Open
+	}
+	return 0
+}
+
+func (x *WorkloadReach) GetLimited() uint32 {
+	if x != nil {
+		return x.Limited
+	}
+	return 0
+}
+
+func (x *WorkloadReach) GetUnknown() uint32 {
+	if x != nil {
+		return x.Unknown
+	}
+	return 0
+}
+
+func (x *WorkloadReach) GetBlocked() uint32 {
+	if x != nil {
+		return x.Blocked
+	}
+	return 0
+}
+
+func (x *WorkloadReach) GetTargets() []*ReachTarget {
+	if x != nil {
+		return x.Targets
+	}
+	return nil
+}
+
+type Access struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Verdict       string                 `protobuf:"bytes,1,opt,name=verdict,proto3" json:"verdict,omitempty"` // "Blocked", "Unknown", "Limited" or "Open"
+	Why           string                 `protobuf:"bytes,2,opt,name=why,proto3" json:"why,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Access) Reset() {
+	*x = Access{}
+	mi := &file_telltale_v1_telltale_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Access) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Access) ProtoMessage() {}
+
+func (x *Access) ProtoReflect() protoreflect.Message {
+	mi := &file_telltale_v1_telltale_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Access.ProtoReflect.Descriptor instead.
+func (*Access) Descriptor() ([]byte, []int) {
+	return file_telltale_v1_telltale_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *Access) GetVerdict() string {
+	if x != nil {
+		return x.Verdict
+	}
+	return ""
+}
+
+func (x *Access) GetWhy() string {
+	if x != nil {
+		return x.Why
+	}
+	return ""
+}
+
+type ReachTarget struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	Name          string                 `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
+	Ports         string                 `protobuf:"bytes,3,opt,name=ports,proto3" json:"ports,omitempty"`
+	Access        *Access                `protobuf:"bytes,4,opt,name=access,proto3" json:"access,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReachTarget) Reset() {
+	*x = ReachTarget{}
+	mi := &file_telltale_v1_telltale_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReachTarget) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReachTarget) ProtoMessage() {}
+
+func (x *ReachTarget) ProtoReflect() protoreflect.Message {
+	mi := &file_telltale_v1_telltale_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReachTarget.ProtoReflect.Descriptor instead.
+func (*ReachTarget) Descriptor() ([]byte, []int) {
+	return file_telltale_v1_telltale_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *ReachTarget) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *ReachTarget) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ReachTarget) GetPorts() string {
+	if x != nil {
+		return x.Ports
+	}
+	return ""
+}
+
+func (x *ReachTarget) GetAccess() *Access {
+	if x != nil {
+		return x.Access
+	}
+	return nil
+}
+
 // McpFrame is one MCP JSON-RPC message, verbatim.
 type McpFrame struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1990,7 +2375,7 @@ type McpFrame struct {
 
 func (x *McpFrame) Reset() {
 	*x = McpFrame{}
-	mi := &file_telltale_v1_telltale_proto_msgTypes[23]
+	mi := &file_telltale_v1_telltale_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2002,7 +2387,7 @@ func (x *McpFrame) String() string {
 func (*McpFrame) ProtoMessage() {}
 
 func (x *McpFrame) ProtoReflect() protoreflect.Message {
-	mi := &file_telltale_v1_telltale_proto_msgTypes[23]
+	mi := &file_telltale_v1_telltale_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2015,7 +2400,7 @@ func (x *McpFrame) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use McpFrame.ProtoReflect.Descriptor instead.
 func (*McpFrame) Descriptor() ([]byte, []int) {
-	return file_telltale_v1_telltale_proto_rawDescGZIP(), []int{23}
+	return file_telltale_v1_telltale_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *McpFrame) GetJsonrpc() []byte {
@@ -2029,7 +2414,7 @@ var File_telltale_v1_telltale_proto protoreflect.FileDescriptor
 
 const file_telltale_v1_telltale_proto_rawDesc = "" +
 	"\n" +
-	"\x1atelltale/v1/telltale.proto\x12\vtelltale.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xfe\x02\n" +
+	"\x1atelltale/v1/telltale.proto\x12\vtelltale.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1cgoogle/protobuf/struct.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xb0\x03\n" +
 	"\fAgentMessage\x12*\n" +
 	"\x05hello\x18\x01 \x01(\v2\x12.telltale.v1.HelloH\x00R\x05hello\x125\n" +
 	"\x06report\x18\x02 \x01(\v2\x1b.telltale.v1.FindingsReportH\x00R\x06report\x126\n" +
@@ -2039,7 +2424,8 @@ const file_telltale_v1_telltale_proto_rawDesc = "" +
 	"compliance\x12$\n" +
 	"\x03ack\x18\x05 \x01(\v2\x10.telltale.v1.AckH\x00R\x03ack\x12'\n" +
 	"\x04nack\x18\x06 \x01(\v2\x11.telltale.v1.NackH\x00R\x04nack\x12<\n" +
-	"\tinventory\x18\a \x01(\v2\x1c.telltale.v1.InventoryReportH\x00R\tinventoryB\x05\n" +
+	"\tinventory\x18\a \x01(\v2\x1c.telltale.v1.InventoryReportH\x00R\tinventory\x120\n" +
+	"\x05reach\x18\b \x01(\v2\x18.telltale.v1.ReachReportH\x00R\x05reachB\x05\n" +
 	"\x03msg\"\xb7\x02\n" +
 	"\rServerMessage\x120\n" +
 	"\awelcome\x18\x01 \x01(\v2\x14.telltale.v1.WelcomeH\x00R\awelcome\x12$\n" +
@@ -2176,7 +2562,41 @@ const file_telltale_v1_telltale_proto_rawDesc = "" +
 	"\timage_tag\x18\x02 \x01(\tR\bimageTag\x12\x1c\n" +
 	"\tnamespace\x18\x03 \x01(\tR\tnamespace\x12\x1a\n" +
 	"\bworkload\x18\x04 \x01(\tR\bworkload\x12\x12\n" +
-	"\x04pods\x18\x05 \x01(\rR\x04pods\"$\n" +
+	"\x04pods\x18\x05 \x01(\rR\x04pods\"\xdb\x01\n" +
+	"\vReachReport\x12\x18\n" +
+	"\aversion\x18\x01 \x01(\tR\aversion\x12\x14\n" +
+	"\x05nonce\x18\x02 \x01(\tR\x05nonce\x129\n" +
+	"\n" +
+	"scanned_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tscannedAt\x128\n" +
+	"\tworkloads\x18\x04 \x03(\v2\x1a.telltale.v1.WorkloadReachR\tworkloads\x12'\n" +
+	"\x0fworkloads_total\x18\x05 \x01(\rR\x0eworkloadsTotal\"\x8f\x04\n" +
+	"\rWorkloadReach\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x12\n" +
+	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +
+	"\x04name\x18\x03 \x01(\tR\x04name\x12\x12\n" +
+	"\x04pods\x18\x04 \x01(\rR\x04pods\x12'\n" +
+	"\x0fservice_account\x18\x05 \x01(\tR\x0eserviceAccount\x12\x17\n" +
+	"\ain_mesh\x18\x06 \x01(\bR\x06inMesh\x12\x1d\n" +
+	"\n" +
+	"exposed_by\x18\a \x03(\tR\texposedBy\x12/\n" +
+	"\binternet\x18\b \x01(\v2\x13.telltale.v1.AccessR\binternet\x12/\n" +
+	"\bmetadata\x18\t \x01(\v2\x13.telltale.v1.AccessR\bmetadata\x12.\n" +
+	"\bkube_api\x18\n" +
+	" \x01(\v2\x13.telltale.v1.AccessR\akubeApi\x12\x1b\n" +
+	"\tapi_token\x18\v \x01(\bR\bapiToken\x12\x12\n" +
+	"\x04open\x18\f \x01(\rR\x04open\x12\x18\n" +
+	"\alimited\x18\r \x01(\rR\alimited\x12\x18\n" +
+	"\aunknown\x18\x0e \x01(\rR\aunknown\x12\x18\n" +
+	"\ablocked\x18\x0f \x01(\rR\ablocked\x122\n" +
+	"\atargets\x18\x10 \x03(\v2\x18.telltale.v1.ReachTargetR\atargets\"4\n" +
+	"\x06Access\x12\x18\n" +
+	"\averdict\x18\x01 \x01(\tR\averdict\x12\x10\n" +
+	"\x03why\x18\x02 \x01(\tR\x03why\"\x82\x01\n" +
+	"\vReachTarget\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x14\n" +
+	"\x05ports\x18\x03 \x01(\tR\x05ports\x12+\n" +
+	"\x06access\x18\x04 \x01(\v2\x13.telltale.v1.AccessR\x06access\"$\n" +
 	"\bMcpFrame\x12\x18\n" +
 	"\ajsonrpc\x18\x01 \x01(\fR\ajsonrpc*d\n" +
 	"\bSeverity\x12\x18\n" +
@@ -2208,7 +2628,7 @@ func file_telltale_v1_telltale_proto_rawDescGZIP() []byte {
 }
 
 var file_telltale_v1_telltale_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_telltale_v1_telltale_proto_msgTypes = make([]protoimpl.MessageInfo, 25)
+var file_telltale_v1_telltale_proto_msgTypes = make([]protoimpl.MessageInfo, 29)
 var file_telltale_v1_telltale_proto_goTypes = []any{
 	(Severity)(0),                 // 0: telltale.v1.Severity
 	(ComplianceStatus)(0),         // 1: telltale.v1.ComplianceStatus
@@ -2236,11 +2656,15 @@ var file_telltale_v1_telltale_proto_goTypes = []any{
 	(*PolicyResult)(nil),          // 23: telltale.v1.PolicyResult
 	(*InventoryReport)(nil),       // 24: telltale.v1.InventoryReport
 	(*MeshComponent)(nil),         // 25: telltale.v1.MeshComponent
-	(*McpFrame)(nil),              // 26: telltale.v1.McpFrame
-	nil,                           // 27: telltale.v1.NamespaceSelector.MatchLabelsEntry
-	(*durationpb.Duration)(nil),   // 28: google.protobuf.Duration
-	(*timestamppb.Timestamp)(nil), // 29: google.protobuf.Timestamp
-	(*structpb.Struct)(nil),       // 30: google.protobuf.Struct
+	(*ReachReport)(nil),           // 26: telltale.v1.ReachReport
+	(*WorkloadReach)(nil),         // 27: telltale.v1.WorkloadReach
+	(*Access)(nil),                // 28: telltale.v1.Access
+	(*ReachTarget)(nil),           // 29: telltale.v1.ReachTarget
+	(*McpFrame)(nil),              // 30: telltale.v1.McpFrame
+	nil,                           // 31: telltale.v1.NamespaceSelector.MatchLabelsEntry
+	(*durationpb.Duration)(nil),   // 32: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil), // 33: google.protobuf.Timestamp
+	(*structpb.Struct)(nil),       // 34: google.protobuf.Struct
 }
 var file_telltale_v1_telltale_proto_depIdxs = []int32{
 	5,  // 0: telltale.v1.AgentMessage.hello:type_name -> telltale.v1.Hello
@@ -2250,55 +2674,63 @@ var file_telltale_v1_telltale_proto_depIdxs = []int32{
 	11, // 4: telltale.v1.AgentMessage.ack:type_name -> telltale.v1.Ack
 	12, // 5: telltale.v1.AgentMessage.nack:type_name -> telltale.v1.Nack
 	24, // 6: telltale.v1.AgentMessage.inventory:type_name -> telltale.v1.InventoryReport
-	6,  // 7: telltale.v1.ServerMessage.welcome:type_name -> telltale.v1.Welcome
-	11, // 8: telltale.v1.ServerMessage.ack:type_name -> telltale.v1.Ack
-	12, // 9: telltale.v1.ServerMessage.nack:type_name -> telltale.v1.Nack
-	13, // 10: telltale.v1.ServerMessage.heartbeat:type_name -> telltale.v1.Heartbeat
-	14, // 11: telltale.v1.ServerMessage.goodbye:type_name -> telltale.v1.Goodbye
-	15, // 12: telltale.v1.ServerMessage.policies:type_name -> telltale.v1.PolicySet
-	28, // 13: telltale.v1.Welcome.keepalive_report_interval:type_name -> google.protobuf.Duration
-	28, // 14: telltale.v1.Welcome.ack_timeout:type_name -> google.protobuf.Duration
-	29, // 15: telltale.v1.FindingsReport.scanned_at:type_name -> google.protobuf.Timestamp
-	10, // 16: telltale.v1.FindingsReport.findings:type_name -> telltale.v1.Finding
-	8,  // 17: telltale.v1.FindingsReport.analyzers:type_name -> telltale.v1.AnalyzerStatus
-	2,  // 18: telltale.v1.AnalyzerStatus.state:type_name -> telltale.v1.AnalyzerStatus.State
-	0,  // 19: telltale.v1.Finding.severity:type_name -> telltale.v1.Severity
-	9,  // 20: telltale.v1.Finding.resource:type_name -> telltale.v1.ResourceRef
-	9,  // 21: telltale.v1.Finding.related_refs:type_name -> telltale.v1.ResourceRef
-	30, // 22: telltale.v1.Finding.raw_evidence:type_name -> google.protobuf.Struct
-	29, // 23: telltale.v1.Finding.detected_at:type_name -> google.protobuf.Timestamp
-	29, // 24: telltale.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
-	28, // 25: telltale.v1.Goodbye.reconnect_after:type_name -> google.protobuf.Duration
-	16, // 26: telltale.v1.PolicySet.policies:type_name -> telltale.v1.Policy
-	0,  // 27: telltale.v1.Policy.severity:type_name -> telltale.v1.Severity
-	17, // 28: telltale.v1.Policy.check:type_name -> telltale.v1.CheckRef
-	18, // 29: telltale.v1.Policy.namespaces:type_name -> telltale.v1.NamespaceSelector
-	20, // 30: telltale.v1.Policy.exemptions:type_name -> telltale.v1.Exemption
-	30, // 31: telltale.v1.CheckRef.params:type_name -> google.protobuf.Struct
-	27, // 32: telltale.v1.NamespaceSelector.match_labels:type_name -> telltale.v1.NamespaceSelector.MatchLabelsEntry
-	19, // 33: telltale.v1.NamespaceSelector.exclude:type_name -> telltale.v1.StringList
-	29, // 34: telltale.v1.Exemption.expires:type_name -> google.protobuf.Timestamp
-	29, // 35: telltale.v1.ComplianceReport.evaluated_at:type_name -> google.protobuf.Timestamp
-	22, // 36: telltale.v1.ComplianceReport.summaries:type_name -> telltale.v1.PolicySummary
-	23, // 37: telltale.v1.ComplianceReport.results:type_name -> telltale.v1.PolicyResult
-	1,  // 38: telltale.v1.PolicySummary.status:type_name -> telltale.v1.ComplianceStatus
-	0,  // 39: telltale.v1.PolicySummary.severity:type_name -> telltale.v1.Severity
-	1,  // 40: telltale.v1.PolicyResult.status:type_name -> telltale.v1.ComplianceStatus
-	0,  // 41: telltale.v1.PolicyResult.severity:type_name -> telltale.v1.Severity
-	9,  // 42: telltale.v1.PolicyResult.target:type_name -> telltale.v1.ResourceRef
-	30, // 43: telltale.v1.PolicyResult.evidence:type_name -> google.protobuf.Struct
-	20, // 44: telltale.v1.PolicyResult.exemption:type_name -> telltale.v1.Exemption
-	29, // 45: telltale.v1.InventoryReport.scanned_at:type_name -> google.protobuf.Timestamp
-	25, // 46: telltale.v1.InventoryReport.components:type_name -> telltale.v1.MeshComponent
-	3,  // 47: telltale.v1.Telltale.Report:input_type -> telltale.v1.AgentMessage
-	26, // 48: telltale.v1.Telltale.Tools:input_type -> telltale.v1.McpFrame
-	4,  // 49: telltale.v1.Telltale.Report:output_type -> telltale.v1.ServerMessage
-	26, // 50: telltale.v1.Telltale.Tools:output_type -> telltale.v1.McpFrame
-	49, // [49:51] is the sub-list for method output_type
-	47, // [47:49] is the sub-list for method input_type
-	47, // [47:47] is the sub-list for extension type_name
-	47, // [47:47] is the sub-list for extension extendee
-	0,  // [0:47] is the sub-list for field type_name
+	26, // 7: telltale.v1.AgentMessage.reach:type_name -> telltale.v1.ReachReport
+	6,  // 8: telltale.v1.ServerMessage.welcome:type_name -> telltale.v1.Welcome
+	11, // 9: telltale.v1.ServerMessage.ack:type_name -> telltale.v1.Ack
+	12, // 10: telltale.v1.ServerMessage.nack:type_name -> telltale.v1.Nack
+	13, // 11: telltale.v1.ServerMessage.heartbeat:type_name -> telltale.v1.Heartbeat
+	14, // 12: telltale.v1.ServerMessage.goodbye:type_name -> telltale.v1.Goodbye
+	15, // 13: telltale.v1.ServerMessage.policies:type_name -> telltale.v1.PolicySet
+	32, // 14: telltale.v1.Welcome.keepalive_report_interval:type_name -> google.protobuf.Duration
+	32, // 15: telltale.v1.Welcome.ack_timeout:type_name -> google.protobuf.Duration
+	33, // 16: telltale.v1.FindingsReport.scanned_at:type_name -> google.protobuf.Timestamp
+	10, // 17: telltale.v1.FindingsReport.findings:type_name -> telltale.v1.Finding
+	8,  // 18: telltale.v1.FindingsReport.analyzers:type_name -> telltale.v1.AnalyzerStatus
+	2,  // 19: telltale.v1.AnalyzerStatus.state:type_name -> telltale.v1.AnalyzerStatus.State
+	0,  // 20: telltale.v1.Finding.severity:type_name -> telltale.v1.Severity
+	9,  // 21: telltale.v1.Finding.resource:type_name -> telltale.v1.ResourceRef
+	9,  // 22: telltale.v1.Finding.related_refs:type_name -> telltale.v1.ResourceRef
+	34, // 23: telltale.v1.Finding.raw_evidence:type_name -> google.protobuf.Struct
+	33, // 24: telltale.v1.Finding.detected_at:type_name -> google.protobuf.Timestamp
+	33, // 25: telltale.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
+	32, // 26: telltale.v1.Goodbye.reconnect_after:type_name -> google.protobuf.Duration
+	16, // 27: telltale.v1.PolicySet.policies:type_name -> telltale.v1.Policy
+	0,  // 28: telltale.v1.Policy.severity:type_name -> telltale.v1.Severity
+	17, // 29: telltale.v1.Policy.check:type_name -> telltale.v1.CheckRef
+	18, // 30: telltale.v1.Policy.namespaces:type_name -> telltale.v1.NamespaceSelector
+	20, // 31: telltale.v1.Policy.exemptions:type_name -> telltale.v1.Exemption
+	34, // 32: telltale.v1.CheckRef.params:type_name -> google.protobuf.Struct
+	31, // 33: telltale.v1.NamespaceSelector.match_labels:type_name -> telltale.v1.NamespaceSelector.MatchLabelsEntry
+	19, // 34: telltale.v1.NamespaceSelector.exclude:type_name -> telltale.v1.StringList
+	33, // 35: telltale.v1.Exemption.expires:type_name -> google.protobuf.Timestamp
+	33, // 36: telltale.v1.ComplianceReport.evaluated_at:type_name -> google.protobuf.Timestamp
+	22, // 37: telltale.v1.ComplianceReport.summaries:type_name -> telltale.v1.PolicySummary
+	23, // 38: telltale.v1.ComplianceReport.results:type_name -> telltale.v1.PolicyResult
+	1,  // 39: telltale.v1.PolicySummary.status:type_name -> telltale.v1.ComplianceStatus
+	0,  // 40: telltale.v1.PolicySummary.severity:type_name -> telltale.v1.Severity
+	1,  // 41: telltale.v1.PolicyResult.status:type_name -> telltale.v1.ComplianceStatus
+	0,  // 42: telltale.v1.PolicyResult.severity:type_name -> telltale.v1.Severity
+	9,  // 43: telltale.v1.PolicyResult.target:type_name -> telltale.v1.ResourceRef
+	34, // 44: telltale.v1.PolicyResult.evidence:type_name -> google.protobuf.Struct
+	20, // 45: telltale.v1.PolicyResult.exemption:type_name -> telltale.v1.Exemption
+	33, // 46: telltale.v1.InventoryReport.scanned_at:type_name -> google.protobuf.Timestamp
+	25, // 47: telltale.v1.InventoryReport.components:type_name -> telltale.v1.MeshComponent
+	33, // 48: telltale.v1.ReachReport.scanned_at:type_name -> google.protobuf.Timestamp
+	27, // 49: telltale.v1.ReachReport.workloads:type_name -> telltale.v1.WorkloadReach
+	28, // 50: telltale.v1.WorkloadReach.internet:type_name -> telltale.v1.Access
+	28, // 51: telltale.v1.WorkloadReach.metadata:type_name -> telltale.v1.Access
+	28, // 52: telltale.v1.WorkloadReach.kube_api:type_name -> telltale.v1.Access
+	29, // 53: telltale.v1.WorkloadReach.targets:type_name -> telltale.v1.ReachTarget
+	28, // 54: telltale.v1.ReachTarget.access:type_name -> telltale.v1.Access
+	3,  // 55: telltale.v1.Telltale.Report:input_type -> telltale.v1.AgentMessage
+	30, // 56: telltale.v1.Telltale.Tools:input_type -> telltale.v1.McpFrame
+	4,  // 57: telltale.v1.Telltale.Report:output_type -> telltale.v1.ServerMessage
+	30, // 58: telltale.v1.Telltale.Tools:output_type -> telltale.v1.McpFrame
+	57, // [57:59] is the sub-list for method output_type
+	55, // [55:57] is the sub-list for method input_type
+	55, // [55:55] is the sub-list for extension type_name
+	55, // [55:55] is the sub-list for extension extendee
+	0,  // [0:55] is the sub-list for field type_name
 }
 
 func init() { file_telltale_v1_telltale_proto_init() }
@@ -2314,6 +2746,7 @@ func file_telltale_v1_telltale_proto_init() {
 		(*AgentMessage_Ack)(nil),
 		(*AgentMessage_Nack)(nil),
 		(*AgentMessage_Inventory)(nil),
+		(*AgentMessage_Reach)(nil),
 	}
 	file_telltale_v1_telltale_proto_msgTypes[1].OneofWrappers = []any{
 		(*ServerMessage_Welcome)(nil),
@@ -2329,7 +2762,7 @@ func file_telltale_v1_telltale_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_telltale_v1_telltale_proto_rawDesc), len(file_telltale_v1_telltale_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   25,
+			NumMessages:   29,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -73,22 +73,30 @@ func splitImage(image string) (base, tag string) {
 	return base, tag
 }
 
-// workloadName is the name of what created the pod: the Deployment rather
-// than its ReplicaSet. A pod nothing owns is its own workload.
+// workloadName is the name of what created the pod.
 func workloadName(u *unstructured.Unstructured) string {
+	_, name := workload(u)
+	return name
+}
+
+// workload is the kind and name of what created the pod: the Deployment
+// rather than its ReplicaSet. A pod nothing owns is its own workload.
+func workload(u *unstructured.Unstructured) (kind, name string) {
 	for _, o := range u.GetOwnerReferences() {
 		if o.Controller == nil || !*o.Controller {
 			continue
 		}
-		if len(o.Name) > maxName {
-			break // Kubernetes doesn't check it; no real object has this name
+		if len(o.Name) > maxName || len(o.Kind) > maxName {
+			break // Kubernetes doesn't check them; no real object has these
 		}
 		if hash := u.GetLabels()["pod-template-hash"]; o.Kind == "ReplicaSet" && hash != "" {
-			return strings.TrimSuffix(o.Name, "-"+hash)
+			if name, ok := strings.CutSuffix(o.Name, "-"+hash); ok {
+				return "Deployment", name
+			}
 		}
-		return o.Name
+		return o.Kind, o.Name
 	}
-	return u.GetName()
+	return "Pod", u.GetName()
 }
 
 // sortedComponents turns the counts into a stable list.

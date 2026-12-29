@@ -15,6 +15,7 @@
     <button data-tab="proposals">Proposals</button>
     <button data-tab="compliance">Compliance</button>
     <button data-tab="security">Security</button>
+    <button data-tab="reach">Blast radius</button>
   </nav>
   <div id="provider">—</div>
   <div id="user" hidden><span id="user-name"></span> <button id="sign-out">Sign out</button></div>
@@ -45,6 +46,9 @@
   <div id="view-security" class="view" hidden>
     <section class="wide"><h2>Mesh versions by cluster</h2><div id="security-sources"></div><div id="security-clusters"><div class="empty">Loading…</div></div></section>
     <section class="wide"><h2>Istio security bulletins</h2><div id="security-bulletins"><div class="empty">Loading…</div></div></section>
+  </div>
+  <div id="view-reach" class="view" hidden>
+    <section class="wide"><h2>If a workload is taken over, what can it reach?</h2><div id="reach"><div class="empty">Loading…</div></div></section>
   </div>
 </main>
 </body>

@@ -40,6 +40,7 @@ talam is in active development. Here's what's planned.
 - ✅ Seven analyzers for common production failures, and the scenario lab that checks each against a live cluster ([catalog](api/analyzer-catalog.md))
 - ✅ Metrics endpoint for incidents, proposals and connected clusters
 - ✅ Vulnerability watch: which clusters run an Istio version listed in Istio's security bulletins ([ADR-0013](decisions/0013-vulnerability-watch.md))
+- ✅ Blast radius: what each workload could reach if it were taken over, and four policy checks to limit it ([ADR-0014](decisions/0014-blast-radius.md))
 
 **Known limitations:**
 - Istio only
@@ -73,6 +74,8 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 
 ### Security watch ([ADR-0013](decisions/0013-vulnerability-watch.md))
 - [x] Which clusters run an Istio version with a published vulnerability, from Istio's bulletins and CISA's exploited list
+- [x] Blast radius: what each workload could reach if it were taken over ([ADR-0014](decisions/0014-blast-radius.md))
+- [ ] Blast radius for AuthorizationPolicies in ambient mode, Gateway API routes, and the mesh's own trust domain and root namespace
 - [ ] Telemetry from the mesh, with detection that records and never blocks
 - [ ] Other images, and more sources
 
@@ -80,7 +83,8 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 - [x] `TalamPolicy` CRD, declared once on the server for the whole fleet
 - [x] Built-in checks: `istio.mtls.strict`, `istio.workload.in-mesh`, `istio.authz.default-deny`
 - [x] Per-cluster compliance reports, attributed and time-boxed exemptions, optional incidents for violations
-- [ ] More checks: egress `REGISTRY_ONLY`, minimum proxy version, gateway TLS, no allow-all AuthorizationPolicy
+- [x] Checks for containment: outbound traffic, the metadata address, annotations that skip the proxy, allow-all rules
+- [ ] More checks: egress `REGISTRY_ONLY`, minimum proxy version, gateway TLS
 - [ ] Compliance history and export
 - [ ] Label-based cluster selection (needs the server-side cluster registry from [ADR-0010](decisions/0010-telltale-agent-server-protocol.md))
 - [ ] Admin-written CEL checks (own ADR)

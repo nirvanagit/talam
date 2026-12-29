@@ -52,6 +52,7 @@ func (s *Server) Routes() http.Handler {
 	read("GET /v1/policies", s.handleListPolicies)
 	read("GET /v1/compliance", s.handleListCompliance)
 	read("GET /v1/security", s.handleSecurity)
+	read("GET /v1/blast-radius", s.handleReach)
 	read("GET /v1/clusters", s.handleListClusters)
 	read("GET /v1/whoami", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, principal(r)) })
 	mux.Handle("POST /v1/proposals/{id}/decision", auth.require(apiauth.RoleApprover, s.handleDecide))
