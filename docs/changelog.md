@@ -12,6 +12,11 @@ All notable changes to talam are documented here. This project follows [semantic
 - **A lab that checks the report against real traffic**: `deploy/blast-radius/lab.yaml` and `scripts/blast-radius-lab.py`.
 - **Upgrade notes.** The agent now also reads `networkpolicies`. Apply the operator's new `ClusterRole` before its new image; until the agent has the permission, the page shows "unknown" and the two `network.*` checks report `Error`. Server and agents can be upgraded in either order.
 
+### Fixed
+
+- **The LLM is told which resources it may patch.** It sometimes proposed a fix for a resource that talam only mentions, such as a DestinationRule that isn't exported. talam refused those patches.
+- **`missing-subset` says whether the subset is defined anywhere (`subsetDefinedElsewhere`), and which route takes over if the broken one is removed (`fallbackRoute`).** The LLM is told to propose removing the broken route only if no DestinationRule for the host defines the subset and such a route exists.
+
 ## [v0.2.0] — 2026-12-29
 
 **Secure connections, and more to find.** The REST API, the console and agent connections are encrypted and need a token. Incidents live on the server, a second server can stand by, and the server can look at any cluster through its agent. Seven new analyzers cover common production failures, and the console shows which clusters run an Istio version with a published vulnerability.

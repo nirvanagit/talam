@@ -40,7 +40,6 @@ talam is in active development. Here's what's planned.
 - ✅ Seven analyzers for common production failures, and the scenario lab that checks each against a live cluster ([catalog](api/analyzer-catalog.md))
 - ✅ Metrics endpoint for incidents, proposals and connected clusters
 - ✅ Vulnerability watch: which clusters run an Istio version listed in Istio's security bulletins ([ADR-0013](decisions/0013-vulnerability-watch.md))
-- ✅ Blast radius: what each workload could reach if it were taken over, and four policy checks to limit it ([ADR-0014](decisions/0014-blast-radius.md))
 
 **Known limitations:**
 - Istio only
