@@ -330,7 +330,57 @@ function renderSecurity(sec) {
   ] : empty('No bulletins read yet.'));
 }
 
-// --- Refresh loop -----------------------------------------------------------
+// --- Unusual traffic (ADR-0015) --------------------------------------------
+
+const eventText = {
+  'new-caller': 'New caller', 'new-outside': 'New outside address', 'plaintext': 'Unencrypted calls',
+  'denied': 'Many refused calls', 'not-found': 'Many calls to missing pages',
+};
+const eventHelp = {
+  'new-caller': 'called something in the cluster it never called before',
+  'new-outside': 'called an address outside the mesh it never called before',
+  'plaintext': 'sent calls without mutual TLS, which it did not do before',
+  'denied': 'got many 401 or 403 answers',
+  'not-found': 'got many 404 answers, as when someone looks for pages that might exist',
+};
+
+function trafficEvent(e) {
+  const name = e.sourceWorkload ? `${e.sourceNamespace}/${e.sourceWorkload}`
+    : e.sourcePrincipal ? 'Caller that hid its name' : 'Unknown caller';
+  return h('tr', null,
+    h('td', { class: 'nowrap' }, badge(e.kind === 'new-caller' && !e.wide ? 'Info' : 'Warning', eventText[e.kind] || e.kind)),
+    h('td', null, h('strong', null, name), ' ' + (eventHelp[e.kind] || ''),
+      e.wide && h('div', null, 'It reached many new destinations, as when something is looking around.'),
+      h('div', { class: 'muted' }, e.sourcePrincipal ? 'Certificate it showed, as reported by the called proxy: ' + e.sourcePrincipal
+        : e.sourceWorkload ? 'The name is not proven by a certificate.' : 'It sent no certificate, or came from outside the cluster.')),
+    h('td', { class: 'res' }, e.targets.slice(0, 5).map((t) => h('div', null, t)),
+      e.targets.length > 5 && h('details', null, h('summary', null, `${e.targets.length - 5} more`), e.targets.slice(5).map((t) => h('div', null, t)))),
+    h('td', null, e.count || ''),
+    h('td', { class: 'nowrap' }, fmtTime(e.firstSeen), e.lastSeen !== e.firstSeen && h('div', { class: 'muted' }, 'last ' + fmtTime(e.lastSeen))));
+}
+
+function renderTraffic(list) {
+  fill('#security-events', [
+    h('div', { class: 'muted' }, 'Recorded from the request counts of Envoy proxies. talam blocks nothing: decide yourself whether a call is expected.'),
+    ...list.map((c) => h('div', { class: 'row mt-s' },
+      h('div', { class: 'top' },
+        h('strong', null, c.cluster),
+        c.learningUntil && badge('Info', 'learning until ' + fmtTime(c.learningUntil)),
+        c.outOfDateSince && badge('stale', 'no new counts since ' + fmtTime(c.outOfDateSince)),
+        c.unreachable > 0 && badge('stale', `${c.unreachable} of ${c.proxies} proxies can't be read`),
+        c.truncated && badge('stale', 'incomplete: too many different calls'),
+        h('span', { class: 'spacer' }),
+        c.reported && h('span', { class: 'muted' }, `${c.knownCalls} known calls`)),
+      !c.reported && h('div', { class: 'muted' }, 'Off. Set spec.telemetry.enabled in the TalamAgent to turn it on.'),
+      (c.reported || c.events.length > 0) && [
+          c.reported && c.knownCalls === 0 && h('div', { class: 'muted' }, 'No calls seen yet. Learning starts with the first one.'),
+          c.learningUntil && h('div', { class: 'muted' }, 'Learning which calls are normal. New calls are recorded as unusual after that; bursts of refused or missing-page calls already are.'),
+          c.events.length
+            ? h('table', null, h('tr', null, ['What', 'Who', 'Called', 'Calls', 'When'].map((t) => h('th', null, t))), c.events.map(trafficEvent))
+            : h('div', { class: 'muted' }, 'Nothing unusual recorded.'),
+        ])),
+  ]);
+}
 
 // --- Blast radius (ADR-0014) ------------------------------------------------
 
@@ -378,6 +428,8 @@ function renderReach(clusters) {
   ]);
 }
 
+// --- Refresh loop -----------------------------------------------------------
+
 // Changes at every sign-in and sign-out. An answer that was asked for by the
 // previous user must not be shown to the next one.
 let signedInSince = 0;
@@ -386,9 +438,10 @@ async function refresh() {
   if (!me) return;
   const at = signedInSince;
   try {
-    const [stats, incidents, proposals, compliance, policies, security, reach] = await Promise.all([
+    const [stats, incidents, proposals, compliance, policies, security, reach, traffic] = await Promise.all([
       j('/v1/stats'), j('/v1/incidents'), j('/v1/proposals'), j('/v1/compliance'), j('/v1/policies'), j('/v1/security'),
       activeTab === 'reach' ? j('/v1/blast-radius') : null, // can be large
+      j('/v1/security/events'),
     ]);
     if (at !== signedInSince) return;
     $('#provider').textContent = 'LLM: ' + (stats.llmProvider || 'unresolved');
@@ -408,6 +461,7 @@ async function refresh() {
     if (changed('policies', policies)) renderPolicies(policies);
     if (changed('security', security)) renderSecurity(security);
     if (reach && changed('reach', reach)) renderReach(reach);
+    if (changed('traffic', traffic)) renderTraffic(traffic);
     await renderIncidentDetail();
   } catch (e) {
     if (at !== signedInSince) return;
@@ -430,7 +484,7 @@ function showLogin() {
   for (const k of Object.keys(rendered)) delete rendered[k];
   // Leave no cluster data on a signed-out page.
   ['#stats', '#incidents', '#incident-detail', '#proposals', '#compliance', '#policies',
-    '#security-sources', '#security-clusters', '#security-bulletins', '#reach'].forEach((s) => fill(s, []));
+    '#security-sources', '#security-clusters', '#security-events', '#security-bulletins', '#reach'].forEach((s) => fill(s, []));
   $('#app').hidden = true;
   $('#user').hidden = true;
   $('#login').hidden = false;

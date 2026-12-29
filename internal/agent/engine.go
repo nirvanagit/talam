@@ -44,7 +44,10 @@ type Engine struct {
 	Inventory InventorySink
 	// Reach takes what each workload could reach if it were taken over
 	// (ADR-0014); nil doesn't work it out.
-	Reach    ReachSink
+	Reach ReachSink
+	// Proxies takes the proxies to read traffic counts from (ADR-0015); nil
+	// reads none.
+	Proxies  func([]mesh.Proxy)
 	Interval time.Duration
 	Log      *slog.Logger
 }
@@ -114,6 +117,9 @@ func (e *Engine) scanOnce(ctx context.Context) {
 		} else {
 			e.Reach.SubmitReach(telltale.NewReachReport(snap.CollectedAt, m.Report()))
 		}
+	}
+	if e.Proxies != nil {
+		e.Proxies(snap.Proxies)
 	}
 	if e.Compliance != nil {
 		e.Compliance.Evaluate(ctx, snap)

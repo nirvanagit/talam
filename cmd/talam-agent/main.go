@@ -20,6 +20,7 @@ import (
 	pb "github.com/nirvanagit/talam/api/telltale/v1"
 	"github.com/nirvanagit/talam/internal/agent"
 	"github.com/nirvanagit/talam/internal/agent/tools"
+	"github.com/nirvanagit/talam/internal/agent/traffic"
 	analyzeristio "github.com/nirvanagit/talam/internal/analyzers/istio"
 	collectistio "github.com/nirvanagit/talam/internal/collect/istio"
 	ipolicy "github.com/nirvanagit/talam/internal/policy"
@@ -40,6 +41,8 @@ func main() {
 	toolsNamespaces := flag.String("tools-namespaces", "", "comma-separated namespaces the tools may look in (default: every namespace this cluster's findings are about)")
 	toolsFollowUps := flag.Bool("tools-llm-follow-ups", false, "allow a few tool calls per incident chosen by the server's LLM")
 	toolsBudget := flag.Int("tools-calls-per-minute", 60, "tool calls answered in any 60 seconds")
+	telemetry := flag.Bool("telemetry", false, "read request counts from the mesh's Envoy proxies and report who calls whom (ADR-0015)")
+	telemetryInterval := flag.Duration("telemetry-interval", time.Minute, "how often to read them")
 	mcpNamespace := flag.String("mcp-namespace", "", "namespace whose MCPServer objects list more tools to expose; empty disables them")
 	mcpCreds := flag.String("mcp-credentials", "/etc/talam/mcp", "directory with <mcpserver>/token for each MCPServer that has a Secret")
 	flag.Parse()
@@ -98,11 +101,24 @@ func main() {
 		Interval:   *scanInterval,
 		Log:        log,
 	}
+	var reader *traffic.Reader
+	if *telemetry {
+		if *telemetryInterval < 10*time.Second {
+			log.Error("-telemetry-interval must be at least 10s", "got", *telemetryInterval)
+			os.Exit(2)
+		}
+		reader = &traffic.Reader{Sink: client, Interval: *telemetryInterval, Log: log}
+		client.Traffic = true
+		engine.Proxies = reader.SetProxies
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	log.Info("talam-agent starting", "version", version.Version, "cluster", *cluster, "telltale", *telltaleAddr, "scanInterval", *scanInterval)
 	go client.Run(ctx)
+	if reader != nil {
+		go reader.Run(ctx)
+	}
 	if toolService != nil && *mcpNamespace != "" {
 		proxy := &tools.Proxy{Service: toolService, Dynamic: dyn, Namespace: *mcpNamespace, CredentialsDir: *mcpCreds, Log: log}
 		go proxy.Run(ctx, 30*time.Second)

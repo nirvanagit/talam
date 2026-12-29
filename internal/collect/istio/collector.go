@@ -77,10 +77,14 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 
 	components := map[mesh.MeshComponent]int{}
 	if err := c.each(ctx, gvrPods, func(u *unstructured.Unstructured) {
-		for _, comp := range meshComponents(u) {
+		comps := meshComponents(u)
+		for _, comp := range comps {
 			components[comp]++
 		}
 		ownerKind, ownerName := workload(u)
+		if p, ok := proxy(u, comps); ok {
+			snap.Proxies = append(snap.Proxies, p)
+		}
 		snap.Core.Pods = append(snap.Core.Pods, mesh.Pod{
 			CaptureAnnotations: captureAnnotations(u),
 			ServiceAccount:     nestedString(u, "spec", "serviceAccountName"),

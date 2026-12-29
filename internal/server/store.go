@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nirvanagit/talam/internal/server/advisories"
+	"github.com/nirvanagit/talam/internal/server/traffic"
 	"github.com/nirvanagit/talam/pkg/api"
 	"github.com/nirvanagit/talam/pkg/mesh"
 	"github.com/nirvanagit/talam/pkg/policy"
@@ -61,6 +62,10 @@ type Store struct {
 	Advisory    advisories.State           `json:"advisories"`
 	// Reaches is what each cluster's workloads could reach (ADR-0014).
 	Reaches map[string]*ReachEntry `json:"reaches"`
+	// Traffic is each cluster's known calls and unusual ones (ADR-0015).
+	Traffic map[string]*traffic.State `json:"traffic"`
+	// trafficSaved is when each cluster's counts were last written.
+	trafficSaved map[string]time.Time
 	// Clusters is what the server knows about each cluster's agent and its
 	// Telltale stream (ADR-0010), by authenticated cluster identity.
 	Clusters map[string]*ClusterRecord `json:"clusters"`
@@ -139,6 +144,12 @@ func (s *Store) initMaps() {
 	}
 	if s.Traces == nil {
 		s.Traces = map[string][]api.TraceEvent{}
+	}
+	if s.Traffic == nil {
+		s.Traffic = map[string]*traffic.State{}
+	}
+	if s.trafficSaved == nil {
+		s.trafficSaved = map[string]time.Time{}
 	}
 	if s.Inventories == nil {
 		s.Inventories = map[string]*InventoryEntry{}

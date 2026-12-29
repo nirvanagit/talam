@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
 	"github.com/nirvanagit/talam/pkg/mesh"
 )
 
@@ -80,6 +83,18 @@ func TestWorkloadName(t *testing.T) {
 	if got := workloadName(pod); got != "web-5f6-xyz" {
 		t.Errorf("impossible owner name: %q", got)
 	}
+	for kind, c := range map[string]struct{ owner, label, want string }{
+		"ReplicaSet": {"web-6b8c9d", "rollouts-pod-template-hash", "web"}, // Argo Rollouts
+		"Job":        {"backup-29401200", "x", "backup"},
+	} {
+		pod := obj("v1", "Pod", "shop", "p", nil)
+		pod.SetLabels(map[string]string{c.label: "6b8c9d"})
+		yes := true
+		pod.SetOwnerReferences([]metav1.OwnerReference{{Kind: kind, Name: c.owner, Controller: &yes}})
+		if got := workloadName(pod); got != c.want {
+			t.Errorf("%s pod: %q, want %q", kind, got, c.want)
+		}
+	}
 	if got := workloadName(obj("v1", "Pod", "shop", "alone", nil)); got != "alone" {
 		t.Errorf("bare pod: %q", got)
 	}
@@ -93,5 +108,30 @@ func TestSortedComponents(t *testing.T) {
 	a.Pods, b.Pods = 2, 1
 	if !reflect.DeepEqual(got, []mesh.MeshComponent{a, b}) {
 		t.Errorf("got %+v", got)
+	}
+}
+
+func TestProxy(t *testing.T) {
+	podWith := func(phase, ip string, host bool, main []any) *unstructured.Unstructured {
+		return obj("v1", "Pod", "shop", "web", map[string]any{
+			"spec":   map[string]any{"containers": main, "hostNetwork": host},
+			"status": map[string]any{"phase": phase, "podIP": ip, "startTime": "2027-01-01T00:00:00Z"},
+		})
+	}
+	withSidecar := containers("web", "web:1", "istio-proxy", "proxyv2:1.30.3")
+	pod := podWith("Running", "10.0.0.1", false, withSidecar)
+	p, ok := proxy(pod, meshComponents(pod))
+	if !ok || p.IP != "10.0.0.1" || p.Workload != "web" || p.Gateway || p.StartedAt.Year() != 2027 {
+		t.Errorf("got %+v, %t", p, ok)
+	}
+	for name, pod := range map[string]*unstructured.Unstructured{
+		"pending":      podWith("Pending", "10.0.0.1", false, withSidecar),
+		"no address":   podWith("Running", "", false, withSidecar),
+		"host network": podWith("Running", "10.0.0.1", true, withSidecar),
+		"no proxy":     podWith("Running", "10.0.0.1", false, containers("web", "web:1")),
+	} {
+		if p, ok := proxy(pod, meshComponents(pod)); ok {
+			t.Errorf("%s: %+v", name, p)
+		}
 	}
 }

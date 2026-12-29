@@ -2,8 +2,10 @@ package istio
 
 import (
 	"cmp"
+	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -73,6 +75,8 @@ func splitImage(image string) (base, tag string) {
 	return base, tag
 }
 
+var cronJobRun = regexp.MustCompile(`-\d{8,10}$`)
+
 // workloadName is the name of what created the pod.
 func workloadName(u *unstructured.Unstructured) string {
 	_, name := workload(u)
@@ -89,9 +93,18 @@ func workload(u *unstructured.Unstructured) (kind, name string) {
 		if len(o.Name) > maxName || len(o.Kind) > maxName {
 			break // Kubernetes doesn't check them; no real object has these
 		}
-		if hash := u.GetLabels()["pod-template-hash"]; o.Kind == "ReplicaSet" && hash != "" {
-			if name, ok := strings.CutSuffix(o.Name, "-"+hash); ok {
-				return "Deployment", name
+		switch o.Kind {
+		case "ReplicaSet": // of a Deployment, or of an Argo Rollout
+			for label, kind := range map[string]string{"pod-template-hash": "Deployment", "rollouts-pod-template-hash": "Rollout"} {
+				if hash := u.GetLabels()[label]; hash != "" {
+					if name, ok := strings.CutSuffix(o.Name, "-"+hash); ok {
+						return kind, name
+					}
+				}
+			}
+		case "Job": // of a CronJob, which adds the time of the run
+			if name := cronJobRun.ReplaceAllString(o.Name, ""); name != o.Name {
+				return "CronJob", name
 			}
 		}
 		return o.Kind, o.Name
@@ -111,4 +124,23 @@ func sortedComponents(counts map[mesh.MeshComponent]int) []mesh.MeshComponent {
 			cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Workload, b.Workload))
 	})
 	return out
+}
+
+// proxy returns the pod's Envoy if traffic counts can be read from it. A
+// pod on the host's network has the node's address, so what answers there
+// may not be its proxy.
+func proxy(u *unstructured.Unstructured, comps []mesh.MeshComponent) (mesh.Proxy, bool) {
+	ip := nestedString(u, "status", "podIP")
+	if podPhase(u) != "Running" || ip == "" || hostNetwork(u) {
+		return mesh.Proxy{}, false
+	}
+	for _, c := range comps {
+		if c.Component != mesh.ComponentSidecar && c.Component != mesh.ComponentGateway {
+			continue
+		}
+		started, _ := time.Parse(time.RFC3339, nestedString(u, "status", "startTime"))
+		return mesh.Proxy{Namespace: u.GetNamespace(), Pod: u.GetName(), UID: string(u.GetUID()), Workload: c.Workload,
+			IP: ip, Gateway: c.Component == mesh.ComponentGateway, StartedAt: started}, true
+	}
+	return mesh.Proxy{}, false
 }

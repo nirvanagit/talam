@@ -58,6 +58,12 @@ What the lists say is untrusted: talam keeps only the fields it parses, limits t
 
 The agent reports the image tags of mesh components for this, to talam-server only.
 
+## Traffic counts
+
+If the cluster's owner sets `TalamAgent.spec.telemetry.enabled`, the agent reads request counters from the mesh's proxies and sends talam-server who called whom, with counts ([ADR-0015](../decisions/0015-traffic-watch.md)). It never sends paths, headers, bodies or client addresses, but the map itself, and the names of outside hosts, are sensitive: anyone with the `viewer` role for the cluster can read the events made from it.
+
+The agent opens these connections itself, over plain HTTP, to pod addresses that Kubernetes reports. It follows no redirect, limits time and size, and believes a proxy only about its own pod. The events are evidence for a person, not proof: an intruder who knows the rules can stay under them.
+
 ## The blast-radius report
 
 The agent reports what each workload could reach if it were taken over ([ADR-0014](../decisions/0014-blast-radius.md)): workload and ServiceAccount names, how they are exposed, and the names of the policies that decide. It reads NetworkPolicies for this, and whether a Kubernetes API token is mounted, never the token. IP addresses of pods stay in the cluster.

@@ -73,9 +73,9 @@ func (s *Store) SetAdvisories(st advisories.State) {
 	s.persistLocked()
 }
 
-// inventoryMaxAge is how old the newest scan may be before it is shown as out
+// reportMaxAge is how old the newest reading may be before it is shown as out
 // of date. Agents scan every 30 seconds and resend within 5 minutes.
-const inventoryMaxAge = 15 * time.Minute
+const reportMaxAge = 15 * time.Minute
 
 // recentBulletins is how many of the newest bulletins are listed even if no
 // cluster is affected, so a reader can see that the watch is up to date.
@@ -104,7 +104,7 @@ func securityStatus(st advisories.State, watching bool, now time.Time, clusters 
 		cs := api.ClusterSecurity{Cluster: c.Cluster, Connected: c.Connected, Versions: []api.MeshVersion{}}
 		inv, ok := inventories[c.Cluster]
 		cs.Reported = ok
-		if ok && (!c.Connected || now.Sub(inv.ScannedAt) > inventoryMaxAge) {
+		if ok && (!c.Connected || now.Sub(inv.ScannedAt) > reportMaxAge) {
 			cs.OutOfDateSince = &inv.ScannedAt
 		}
 		at := map[[2]string]int{} // component and tag to index in cs.Versions

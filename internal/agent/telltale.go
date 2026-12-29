@@ -53,6 +53,8 @@ type TelltaleClient struct {
 	Checks []string
 	// OnPolicySet installs a set the server pushed. An error NACKs it.
 	OnPolicySet func(policy.PolicySet) error
+	// Traffic says this agent reports who calls whom (ADR-0015).
+	Traffic bool
 	// Tools, if set, answers the server's tool calls on a Tools stream.
 	Tools ToolServer
 	// LLMFollowUps tells the server its LLM may choose calls. The tool
@@ -76,6 +78,7 @@ type TelltaleClient struct {
 	compliance slot
 	inventory  slot
 	reach      slot
+	traffic    slot
 	// accepted is what the server on the current stream takes. One that
 	// predates a kind of report ends the stream when it gets one.
 	accepted []string
@@ -104,7 +107,7 @@ type ClientState struct {
 // about it. At most one report per kind is in flight; a newer report
 // replaces a waiting one rather than queueing behind it.
 type slot struct {
-	latest   proto.Message // *pb.FindingsReport, *pb.ComplianceReport, *pb.InventoryReport or *pb.ReachReport
+	latest   proto.Message // *pb.FindingsReport, *pb.ComplianceReport, *pb.InventoryReport, *pb.ReachReport or *pb.TrafficReport
 	version  string
 	acked    string // last version the server ACKed (on any stream)
 	nacked   string // last version the server NACKed: not resent on this stream
@@ -164,11 +167,17 @@ func (c *TelltaleClient) SubmitReach(r *pb.ReachReport) {
 	c.submit(&c.reach, r, r.GetVersion())
 }
 
+// SubmitTraffic makes r the latest traffic report. Never blocks.
+func (c *TelltaleClient) SubmitTraffic(r *pb.TrafficReport) {
+	c.submit(&c.traffic, r, r.GetVersion())
+}
+
 // slots are the reports the client sends, in sending order.
 func (c *TelltaleClient) slots() []namedSlot {
 	return []namedSlot{
 		{"findings", "", &c.findings}, {"compliance", "", &c.compliance},
 		{"inventory", telltale.CapInventory, &c.inventory}, {"reach", telltale.CapReach, &c.reach},
+		{"traffic", telltale.CapTraffic, &c.traffic},
 	}
 }
 
@@ -364,6 +373,9 @@ func (c *TelltaleClient) session(ctx context.Context) (o outcome) {
 		return o
 	}
 	caps := []string{telltale.CapReport, telltale.CapPolicy, telltale.CapInventory, telltale.CapReach}
+	if c.Traffic {
+		caps = append(caps, telltale.CapTraffic)
+	}
 	if c.Tools != nil {
 		caps = append(caps, telltale.CapTools)
 		if c.LLMFollowUps {
@@ -657,6 +669,12 @@ func (s *clientSession) next(sl namedSlot) (*pb.AgentMessage, error) {
 			c.Log.Warn("telltale: blast-radius report over the size limit; some targets or workloads are left out")
 		}
 		msg = &pb.AgentMessage{Msg: &pb.AgentMessage_Reach{Reach: r}}
+	case *pb.TrafficReport:
+		r.Nonce = nonce
+		if telltale.TrimTrafficReport(r, s.maxBytes-1024) {
+			c.Log.Warn("telltale: traffic report over the size limit; the least used connections are missing")
+		}
+		msg = &pb.AgentMessage{Msg: &pb.AgentMessage_Traffic{Traffic: r}}
 	}
 	sl.inflight = &inflight{nonce: nonce, version: sl.version, at: time.Now()}
 	sl.resend = false

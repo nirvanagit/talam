@@ -36,6 +36,8 @@ const (
 	// CapReach: the agent reports what each workload could reach if it were
 	// taken over (ADR-0014), once the server has accepted it.
 	CapReach = "reach.v1"
+	// CapTraffic: the agent reports who calls whom (ADR-0015).
+	CapTraffic = "traffic.v1"
 	// CapCheckPrefix advertises one policy check the agent can evaluate,
 	// e.g. "check:istio.mtls.strict".
 	CapCheckPrefix = "check:"

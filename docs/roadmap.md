@@ -76,7 +76,9 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 - [x] Which clusters run an Istio version with a published vulnerability, from Istio's bulletins and CISA's exploited list
 - [x] Blast radius: what each workload could reach if it were taken over ([ADR-0014](decisions/0014-blast-radius.md))
 - [ ] Blast radius for AuthorizationPolicies in ambient mode, Gateway API routes, and the mesh's own trust domain and root namespace
-- [ ] Telemetry from the mesh, with detection that records and never blocks
+- [x] Unusual traffic from Envoy's own counters, recorded and never blocked ([ADR-0015](decisions/0015-traffic-watch.md))
+- [ ] Traffic counts in ambient mode (ztunnel and waypoints)
+- [ ] Mark an event as expected
 - [ ] Other images, and more sources
 
 ### Policies and Compliance ([ADR-0011](decisions/0011-mesh-policies-and-compliance.md))

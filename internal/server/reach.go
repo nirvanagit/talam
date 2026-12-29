@@ -65,7 +65,7 @@ func blastRadius(now time.Time, clusters []api.ClusterStatus, reaches map[string
 		cr := api.ClusterReach{Cluster: c.Cluster, Connected: c.Connected, Workloads: []mesh.WorkloadReach{}}
 		if e, ok := reaches[c.Cluster]; ok {
 			cr.Reported, cr.Total = true, e.Total
-			if !c.Connected || now.Sub(e.ScannedAt) > inventoryMaxAge {
+			if !c.Connected || now.Sub(e.ScannedAt) > reportMaxAge {
 				cr.OutOfDateSince = &e.ScannedAt
 			}
 			cr.Workloads = append(cr.Workloads, e.Workloads...)

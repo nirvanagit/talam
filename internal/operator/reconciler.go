@@ -116,7 +116,7 @@ func (r *Reconciler) reconcileOne(ctx context.Context, ta *unstructured.Unstruct
 	if err != nil {
 		return fmt.Errorf("listing MCPServers: %w", err)
 	}
-	dep, err := r.ensureDeployment(ctx, name, clusterName, agentImage, tt, toolArgs(ta), credentials, owner)
+	dep, err := r.ensureDeployment(ctx, name, clusterName, agentImage, tt, append(toolArgs(ta), telemetryArgs(ta)...), credentials, owner)
 	if err != nil {
 		return fmt.Errorf("deployment: %w", err)
 	}
@@ -250,6 +250,15 @@ func toolArgs(ta *unstructured.Unstructured) []string {
 		args = append(args, fmt.Sprintf("-tools-calls-per-minute=%d", n))
 	}
 	return args
+}
+
+// telemetryArgs turns TalamAgent.spec.telemetry into agent flags. Off unless
+// the cluster's owner turns it on.
+func telemetryArgs(ta *unstructured.Unstructured) []string {
+	if on, _, _ := unstructured.NestedBool(ta.Object, "spec", "telemetry", "enabled"); on {
+		return []string{"-telemetry"}
+	}
+	return nil
 }
 
 var secretKey = regexp.MustCompile(`^[-._a-zA-Z0-9]+$`)
