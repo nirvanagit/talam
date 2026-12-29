@@ -68,7 +68,7 @@ var proxyPorts = []string{"15020", "15021", "15090"}
 
 // labels that differ between pods of one workload, and mean nothing to
 // policies unless one selects by them.
-var perPodLabels = []string{"pod-template-hash", "controller-revision-hash", "statefulset.kubernetes.io/pod-name",
+var perPodLabels = []string{"pod-template-hash", "rollouts-pod-template-hash", "job-name", "batch.kubernetes.io/job-name", "controller-revision-hash", "statefulset.kubernetes.io/pod-name",
 	"apps.kubernetes.io/pod-index", "controller-uid", "batch.kubernetes.io/controller-uid", "batch.kubernetes.io/job-completion-index"}
 
 // Map is a cluster's workloads and the policies between them.
