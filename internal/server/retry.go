@@ -113,9 +113,10 @@ func (s *Store) LLMDone(incidentID string) {
 }
 
 // ResumeLLMRetries runs once at startup, before agents can report: it would
-// take an incident still waiting for its first explanation for a failed one. A restart may have brought a new API
-// key, so each incident talam had given up on gets one more attempt. So do
-// those that failed, or were cut short, before attempts were counted.
+// take an incident still waiting for its first explanation for a failed one.
+// A restart may have brought a new API key, so each incident talam had given
+// up on gets one more attempt. So do those that failed, or were cut short,
+// before attempts were counted.
 func (s *Store) ResumeLLMRetries(now time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

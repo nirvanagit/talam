@@ -50,6 +50,11 @@ func TestBindingResolverReportsChanges(t *testing.T) {
 	}
 	step("new key", 1, "anthropic:m")
 	step("unchanged again", 1, "anthropic:m")
+	secret.Data["apiKey"] = []byte("good\n")
+	if _, err := core.CoreV1().Secrets("ns").Update(ctx, secret, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	step("same key with a newline", 1, "anthropic:m")
 	if err := dyn.Resource(gvrModelBinding).Namespace("ns").Delete(ctx, "default", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
 	}

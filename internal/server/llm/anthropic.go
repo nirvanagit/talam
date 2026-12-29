@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -32,7 +33,7 @@ func NewAnthropic() *Anthropic {
 		model = "claude-sonnet-5"
 	}
 	return &Anthropic{
-		APIKey: os.Getenv("ANTHROPIC_API_KEY"),
+		APIKey: strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")),
 		Model:  model,
 		Client: &http.Client{Timeout: 120 * time.Second},
 	}

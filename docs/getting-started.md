@@ -22,8 +22,10 @@ make up
 
 The demo mesh trips two analyzers: `istio.destinationrule.orphaned-subset` (a `DestinationRule` subset that matches no pods) and `istio.virtualservice.dangling-host` (a `VirtualService` routing to a host that doesn't exist). See the [analyzer catalog](api/analyzer-catalog.md). You'll also see an incident from the baseline policy `mtls-strict` for each namespace that accepts plaintext.
 
+Forward the port and leave it running:
+
 ```bash
-make port-forward          # leave it running
+make port-forward
 ```
 
 Open https://localhost:8443 and sign in with the token in `.telltale/api-admin.token`. Your browser warns about the certificate, because `make up` created its own CA. The console shows each incident with its explanation and how talam reached it.

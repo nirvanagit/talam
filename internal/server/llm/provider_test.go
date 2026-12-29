@@ -263,7 +263,9 @@ func (n noNetwork) RoundTrip(*http.Request) (*http.Response, error) {
 }
 
 func TestNothingIsSentWithoutAKey(t *testing.T) {
-	a := &Anthropic{Model: "m", Client: &http.Client{Transport: noNetwork{t}}}
+	t.Setenv("ANTHROPIC_API_KEY", " \n")
+	a := NewAnthropic()
+	a.Client = &http.Client{Transport: noNetwork{t}}
 	if _, err := a.Complete(context.Background(), "system", "evidence"); !errors.Is(err, errNoAPIKey) {
 		t.Errorf("err = %v", err)
 	}
