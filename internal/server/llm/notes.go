@@ -31,7 +31,8 @@ every namespace, so exporting it changes nothing.
 If a rule that applies to these clients hides the one with the subset, the subset
 can be added to it. If its workloadSelector leaves them out, that doesn't help:
 delete that rule, or add a rule without a selector, with the subset, in the client's
-namespace.
+namespace. In the root namespace, that rule's "exportTo" must name the namespace; in
+no case may it be only ".", because Istio then merges it into the other rule.
 If a rule with "definesSubset" and "namespaceIsLookedUp" true is listed, the subset
 exists and the fault is usually in a DestinationRule. Then a patch to the
 VirtualService would only hide the problem.
@@ -69,11 +70,13 @@ HTTP ports of the same workload behave as the rule intends.`,
 DestinationRule makes send anything else has its connection reset; an HTTP client
 sees 503 "upstream connect error or disconnect/reset before headers". Only clients
 that use this DestinationRule are affected.
-Mode ISTIO_MUTUAL in "setting" fixes it. For a wildcard host, that would also force
-mTLS on matching Services without a sidecar and break them. Removing the setting is
-right there, and usually works elsewhere, because Istio then picks mTLS by itself.
-Remove the whole "tls" object, not only its mode: an empty one still means
-DISABLE. Without a subset's own setting, the rule's applies. A
+The fix for one named host is mode ISTIO_MUTUAL in "setting". For a wildcard host,
+that would also force mTLS on matching Services without a sidecar and break them.
+There, the setting has to go, because Istio then picks mTLS by itself: the whole
+"tls" object, as an empty one still means DISABLE. If "tls" is the only field of its
+"trafficPolicy", the whole "trafficPolicy" has to go, because Istio refuses an empty
+one. The evidence doesn't show whether it is, so propose no patch for a wildcard host.
+Without a subset's own setting, the rule's applies. A
 "portLevelSettings" entry never inherits: without "tls", Istio picks mTLS by itself
 for that port.`,
 

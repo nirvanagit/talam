@@ -93,6 +93,7 @@ func main() {
 		Analyzers:  analyzeristio.All(),
 		Reporter:   reports,
 		Compliance: compliance,
+		Inventory:  client,
 		Interval:   *scanInterval,
 		Log:        log,
 	}

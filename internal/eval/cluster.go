@@ -242,6 +242,13 @@ func (cl *Cluster) Apply(p *api.RemediationProposal) error {
 // valid checks the parts of Istio's validation that a patch which removes
 // something can break.
 func valid(o *unstructured.Unstructured) error {
+	if o.GetKind() == "DestinationRule" {
+		if p, found, _ := unstructured.NestedFieldNoCopy(o.Object, "spec", "trafficPolicy"); found {
+			if m, _ := p.(map[string]any); len(m) == 0 {
+				return errors.New("invalid: traffic policy must have at least one field")
+			}
+		}
+	}
 	if o.GetKind() != "VirtualService" {
 		return nil
 	}

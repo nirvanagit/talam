@@ -203,6 +203,9 @@ func otherRules(st *istiostate.State, idx drIndexes, inEffect []istiostate.Desti
 		for _, s := range dr.Subsets {
 			defines = defines || s.Name == subset
 		}
+		if !defines && !lookedUp[dr.Namespace] {
+			continue // it can neither serve these clients nor get in the way
+		}
 		rule := map[string]any{
 			"destinationRule": dr.Namespace + "/" + dr.Name, "host": dr.Host,
 			"definesSubset": defines, "namespaceIsLookedUp": lookedUp[dr.Namespace],
@@ -303,8 +306,10 @@ func whyNotUsedBy(idx drIndexes, dr istiostate.DestinationRule, c client, servic
 	}
 	mine := step(dr.Namespace, private)
 	exported := len(dr.WorkloadSelector) > 0 && dr.Namespace == c.namespace || len(dr.WorkloadSelector) == 0 && len(dr.ExportTo) == 0
+	named := len(dr.ExportTo) == 0 // exported to the client other than by "."
 	if len(dr.WorkloadSelector) == 0 {
 		for _, to := range dr.ExportTo {
+			named = named || to == "*" || to == c.namespace
 			exported = exported || to == "*" || to == c.namespace || to == "." && dr.Namespace == c.namespace
 		}
 	}
@@ -314,6 +319,8 @@ func whyNotUsedBy(idx drIndexes, dr istiostate.DestinationRule, c client, servic
 		return "Istio never looks in its namespace for this client and host"
 	case !exported && len(dr.WorkloadSelector) > 0:
 		why = "a rule with a workloadSelector only applies in its own namespace"
+	case dr.Namespace == root && c.namespace == root && !private && !named && slices.Contains(dr.ExportTo, "."):
+		why = "its exportTo has \".\" next to other namespaces, which doesn't make it visible to clients in " + root + "; it must name " + root
 	case !exported:
 		why = "not exported to the client's namespace " + c.namespace
 	default:

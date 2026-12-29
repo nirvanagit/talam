@@ -39,6 +39,7 @@ talam is in active development. Here's what's planned.
 - ✅ Mesh tools served by the agent over the same connection, and capped LLM follow-up questions
 - ✅ Seven analyzers for common production failures, and the scenario lab that checks each against a live cluster ([catalog](api/analyzer-catalog.md))
 - ✅ Metrics endpoint for incidents, proposals and connected clusters
+- ✅ Vulnerability watch: which clusters run an Istio version listed in Istio's security bulletins ([ADR-0013](decisions/0013-vulnerability-watch.md))
 
 **Known limitations:**
 - Istio only
@@ -69,6 +70,11 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 - [ ] Multi-cluster federation: correlate incidents across clusters
 - [ ] Proposal consistency: same incident type gets same fix everywhere
 - [ ] Cross-cluster dependency detection (e.g., "service A calls service B")
+
+### Security watch ([ADR-0013](decisions/0013-vulnerability-watch.md))
+- [x] Which clusters run an Istio version with a published vulnerability, from Istio's bulletins and CISA's exploited list
+- [ ] Telemetry from the mesh, with detection that records and never blocks
+- [ ] Other images, and more sources
 
 ### Policies and Compliance ([ADR-0011](decisions/0011-mesh-policies-and-compliance.md))
 - [x] `TalamPolicy` CRD, declared once on the server for the whole fleet

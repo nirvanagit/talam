@@ -36,6 +36,7 @@ message AgentMessage {
     ComplianceReport compliance = 4; // ADR-0011
     Ack ack = 5;                     // for a PolicySet
     Nack nack = 6;                   // for a PolicySet the agent can't decode
+    InventoryReport inventory = 7;   // ADR-0013; only if "inventory.v1" was accepted
   }
 }
 
@@ -235,6 +236,34 @@ message PolicyResult {
   string message = 5;
   google.protobuf.Struct evidence = 6;
   Exemption exemption = 7;
+}
+
+// --- Inventory (ADR-0013) ----------------------------------------------------
+
+// InventoryReport is state of the world: which mesh software the cluster
+// runs, by version. It replaces the cluster's previous one. Image names,
+// registries and the images of other containers are never sent.
+message InventoryReport {
+  string version = 1; // hash of everything below except scanned_at
+  string nonce = 2;
+  google.protobuf.Timestamp scanned_at = 3;
+  repeated MeshComponent components = 4;
+}
+
+// MeshComponent is one workload's pods that run one version of one piece of
+// mesh software.
+message MeshComponent {
+  // "control-plane", "sidecar", "gateway" (a proxy with no application next
+  // to it: gateways and waypoints) or "ztunnel".
+  string component = 1;
+  // The image's tag, verbatim, e.g. "1.30.3-distroless". Empty if the pod
+  // names its image by digest only.
+  string image_tag = 2;
+  string namespace = 3;
+  // The workload's name. Empty with namespace if the report was too large
+  // and its workloads were added up.
+  string workload = 4;
+  uint32 pods = 5;
 }
 
 // --- Tools ------------------------------------------------------------------

@@ -123,8 +123,9 @@ type Pod struct {
 	// Phase is status.phase: Pending, Running, Succeeded, Failed or Unknown.
 	Phase string `json:"phase,omitempty"`
 	// Containers lists the names of the pod's containers and init containers
-	// (including native sidecars), never their images, env or args. Mesh
-	// enrollment checks look for a proxy container by name.
+	// (including native sidecars), never their images, env or args
+	// (mesh image tags are in MeshSnapshot.Components). Mesh enrollment
+	// checks look for a proxy container by name.
 	Containers []string `json:"containers,omitempty"`
 	// InjectAnnotation is the pod's sidecar.istio.io/inject annotation, the
 	// only annotation collected ("" when absent).
@@ -145,6 +146,27 @@ type Pod struct {
 	Terminating bool `json:"terminating,omitempty"`
 }
 
+// Kinds of mesh software a cluster runs.
+const (
+	ComponentControlPlane = "control-plane"
+	ComponentSidecar      = "sidecar"
+	ComponentGateway      = "gateway" // a proxy with no application next to it
+	ComponentZtunnel      = "ztunnel"
+)
+
+// MeshComponent is one workload's pods running one version of one piece of
+// mesh software. Pods of one workload can run different versions: a pod keeps
+// the proxy it was created with until it is replaced.
+type MeshComponent struct {
+	Component string `json:"component"`
+	// ImageTag is the image's tag, never its registry or name. Empty when
+	// the pod names the image by digest only.
+	ImageTag  string `json:"imageTag"`
+	Namespace string `json:"namespace"`
+	Workload  string `json:"workload"`
+	Pods      int    `json:"pods"`
+}
+
 // MeshSnapshot is a point-in-time view of collected mesh state, built once per
 // scan tick and handed to every registered analyzer for its backend.
 // BackendState holds the backend-specific portion (e.g. *istio.State); the
@@ -155,6 +177,9 @@ type MeshSnapshot struct {
 	CollectedAt  time.Time   `json:"collectedAt"`
 	Core         CoreState   `json:"core"`
 	BackendState any         `json:"-"`
+	// Components is which mesh software the cluster runs, by workload and
+	// version (ADR-0013).
+	Components []MeshComponent `json:"components,omitempty"`
 	// Unavailable lists resources (by plural name, e.g. "namespaces") the
 	// collector couldn't list this tick, with the error. Only resources the
 	// analyzers don't depend on may be missing; whatever reads them must

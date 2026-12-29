@@ -602,6 +602,7 @@ func TestMissingSubsetListsOtherRules(t *testing.T) {
 		{Namespace: "web", Name: "in-effect", Host: host},
 		{Namespace: "demo", Name: "hidden", Host: "httpbin", Subsets: v9},
 		{Namespace: "third", Name: "never", Host: host, Subsets: v9},
+		{Namespace: "third", Name: "irrelevant", Host: host},
 		{Namespace: "demo", Name: "wildcard", Host: "*.demo.svc.cluster.local", Subsets: v9},
 		{Namespace: "demo", Name: "unrelated", Host: "other", Subsets: v9},
 	}
@@ -697,6 +698,7 @@ func TestWhyNotUsed(t *testing.T) {
 		{"never looked up", sidecar, []rule{mk("third", "n", host, nil)}, "Istio never looks in its namespace for this client and host"},
 		{"public root rule, gateway client", gateway, []rule{mk("istio-system", "pub", host, nil), full}, "hidden by demo/full, which Istio finds first"},
 		{"service rule behind a private root rule", gateway, []rule{full, mk("istio-system", "priv", host, nil, ".")}, "hidden by istio-system/priv, which Istio finds first"},
+		{"root rule with a dot and others", gateway, []rule{mk("istio-system", "d", host, nil, ".", "web")}, "its exportTo has \".\" next to other namespaces"},
 		{"root rule for others only", gateway, []rule{mk("istio-system", "w", host, nil, "web"), full}, "not exported to the client's namespace istio-system; also hidden by demo/full, which Istio finds first"},
 	} {
 		st := &istiostate.State{DestinationRules: c.rules}
