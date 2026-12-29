@@ -41,7 +41,7 @@ header{position:sticky;top:0;z-index:5;background:var(--deep);color:#fff;padding
 header .in{display:flex;align-items:center;gap:28px;min-height:64px}
 .logo{display:flex;align-items:center;gap:10px;font-size:20px;font-weight:700;color:#fff;text-decoration:none;min-height:44px}
 nav{display:flex;gap:4px;margin-left:auto}
-nav a{color:#e0f2ef;text-decoration:none;font-size:15px;font-weight:500;padding:10px 12px;border-radius:6px}
+nav a{white-space:nowrap;color:#e0f2ef;text-decoration:none;font-size:15px;font-weight:500;padding:10px 12px;border-radius:6px}
 nav a:hover{background:#ffffff1a}
 
 .hero{padding-top:clamp(24px,3vw,44px);padding-bottom:clamp(36px,4vw,60px)}
@@ -117,7 +117,7 @@ footer h3{font-size:15px}
   .sym{grid-template-columns:minmax(0,1fr)}
   .trio,.parts{grid-template-columns:minmax(0,1fr)}
 }
-@media(max-width:860px){nav a:not(.keep){display:none}}
+@media(max-width:920px){nav a:not(.keep){display:none}}
 @media(max-width:560px){
   .four,.sym ul,.rules,footer .in{grid-template-columns:minmax(0,1fr)}
   .four li,.four li+li{padding:18px 0 12px;border-left:0}.four li+li{border-top:1px solid var(--line)}
