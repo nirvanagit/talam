@@ -223,11 +223,11 @@ func allowsAll(ap *istiostate.AuthorizationPolicy) string {
 		return "every caller"
 	}
 	for _, r := range ap.Rules {
-		if len(r.HTTPOnly) > 0 || len(r.To) > 0 || len(r.WhenTCP) > 0 || len(r.WhenPort.Ports)+len(r.WhenPort.NotPorts) > 0 {
+		if len(r.WhenHTTPOnly) > 0 || len(r.To) > 0 || len(r.WhenTCP) > 0 || len(r.WhenPort.Ports)+len(r.WhenPort.NotPorts) > 0 {
 			continue
 		}
 		for _, s := range r.From {
-			if len(s.Other)+len(s.NotPrincipals)+len(s.NotNamespaces)+len(s.ServiceAccounts)+len(s.NotServiceAccounts) > 0 {
+			if len(s.HTTPOnly)+len(s.Other)+len(s.NotPrincipals)+len(s.NotNamespaces)+len(s.ServiceAccounts)+len(s.NotServiceAccounts) > 0 {
 				continue
 			}
 			everyone := func(l []string) bool { return len(l) == 0 || slices.Contains(l, "*") }

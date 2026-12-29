@@ -354,7 +354,8 @@ func (r rule) internet() (Internet, string) {
 				broad = nat64.Bits() + broadIPv4
 			}
 		}
-		if p.block.cidr.Bits() < broad {
+		all4 := p.block.cidr.Bits() <= nat64.Bits() && p.block.cidr.Overlaps(nat64) && anyOutside(nat64, p.block.except)
+		if p.block.cidr.Bits() < broad || all4 {
 			level, what = InternetOpen, p.block.cidr.String()
 		} else if level == InternetBlocked {
 			level, what = InternetLimited, "only narrow ranges such as "+p.block.cidr.String()

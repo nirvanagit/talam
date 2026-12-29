@@ -114,25 +114,28 @@ func NewIn(snap *mesh.MeshSnapshot, include func(namespace string) bool) (*Map, 
 	return m, nil
 }
 
-// meaningless are the perPodLabels that nothing selects by.
-func (m *Map) meaningless() []string {
+// meaningless are the perPodLabels that nothing selects pods of ns by.
+func (m *Map) meaningless(ns string) []string {
 	used := map[string]bool{}
-	add := func(selector map[string]string) {
+	add := func(from string, selector map[string]string) {
+		if from != ns && from != istiostate.DefaultRootNamespace {
+			return
+		}
 		for k := range selector {
 			used[k] = true
 		}
 	}
 	for _, s := range m.snap.Core.Services {
-		add(s.Selector)
+		add(s.Namespace, s.Selector)
 	}
 	for _, p := range m.st.AuthorizationPolicies {
-		add(p.Selector)
+		add(p.Namespace, p.Selector)
 	}
 	for _, p := range m.st.PeerAuthentications {
-		add(p.Selector)
+		add(p.Namespace, p.Selector)
 	}
 	for _, g := range m.st.Gateways {
-		add(g.Selector)
+		add(ns, g.Selector) // from any namespace
 	}
 	return slices.DeleteFunc(slices.Clone(perPodLabels), func(k string) bool {
 		return used[k] || m.net != nil && m.net.UsesLabel(k)
@@ -145,7 +148,7 @@ func (m *Map) isGateway(labels map[string]string) bool {
 }
 
 func (m *Map) group(include func(string) bool) {
-	ignore := m.meaningless()
+	ignores := map[string][]string{}
 	nsLabels := map[string]map[string]string{}
 	for _, ns := range m.snap.Core.Namespaces {
 		nsLabels[ns.Name] = ns.Labels
@@ -187,6 +190,11 @@ func (m *Map) group(include func(string) bool) {
 			m.Workloads = append(m.Workloads, w)
 		}
 		w.Pods++
+		ignore, ok := ignores[p.Namespace]
+		if !ok {
+			ignore = m.meaningless(p.Namespace)
+			ignores[p.Namespace] = ignore
+		}
 		blocks := ""
 		if m.net != nil {
 			blocks = m.net.Blocks(p.IPs)
@@ -232,14 +240,17 @@ func (m *Map) addPorts(v *pod, s *mesh.Service, applied []*istiostate.Authorizat
 		if !ok || err != nil {
 			continue
 		}
+		// A gateway's port name says nothing about where TLS ends, so rules on
+		// HTTP attributes may apply there.
+		overTCP := analyzers.ServedOverTCP(sp) && !v.gateway
 		// If Services disagree on a port's protocol, assume the one that lets
 		// more through: rules on HTTP attributes then count as Limited.
 		if i := slices.IndexFunc(v.ports, func(t targetPort) bool { return t.number == int32(n) }); i >= 0 {
-			v.ports[i].overTCP = v.ports[i].overTCP && analyzers.ServedOverTCP(sp)
+			v.ports[i].overTCP = v.ports[i].overTCP && overTCP
 			continue
 		}
 		mode, _ := m.st.EffectiveMTLS(istiostate.DefaultRootNamespace, v.Namespace, v.Labels, port)
-		v.ports = append(v.ports, targetPort{number: int32(n), name: port, overTCP: analyzers.ServedOverTCP(sp),
+		v.ports = append(v.ports, targetPort{number: int32(n), name: port, overTCP: overTCP,
 			captured: inboundCaptured(v.CaptureAnnotations, port), policies: applied,
 			strict: mode == "STRICT" && !v.gateway, noMTLS: mode == "DISABLE" && !v.gateway})
 	}
@@ -374,6 +385,9 @@ func (m *Map) call(src, dst *pod, t *targetPort) mesh.Access {
 	if m.net != nil && !m.net.Allows(src.net, dst.net, t.number) && !(dst.ambient && m.net.Allows(src.net, dst.net, hbonePort)) {
 		if src.HostNetwork || dst.HostNetwork {
 			return mesh.Access{Verdict: mesh.AccessUnknown, Why: "one of them uses the node's network, and whether NetworkPolicies apply there depends on the network plugin"}
+		}
+		if dst.sidecar && m.net.Allows(src.net, dst.net, hbonePort) {
+			return mesh.Access{Verdict: mesh.AccessUnknown, Why: "NetworkPolicy allows only port 15008, where a sidecar may also accept mesh traffic"}
 		}
 		return mesh.Access{Verdict: mesh.AccessBlocked, Why: "NetworkPolicy doesn't allow it"}
 	}

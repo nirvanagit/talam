@@ -87,16 +87,20 @@ func TestAuthzNoAllowAll(t *testing.T) {
 		{Namespace: "shop", Name: "any-workload", Rules: rule(istiostate.AuthzSource{Principals: []string{"*"}})},
 		{Namespace: "shop", Name: "any-of-one-namespace", Rules: rule(istiostate.AuthzSource{Principals: []string{"*"}, Namespaces: []string{"shop"}})},
 		{Namespace: "shop", Name: "any-but", Rules: rule(istiostate.AuthzSource{Principals: []string{"*"}, NotNamespaces: []string{"x"}})},
+		{Namespace: "shop", Name: "token-only", Rules: rule(istiostate.AuthzSource{HTTPOnly: []string{"from.source.requestPrincipals"}})},
 		{Namespace: "shop", Name: "health", Rules: []istiostate.AuthzRule{{HTTPOnly: []string{"to.operation.paths"}, To: []istiostate.PortCondition{{}}}}},
 		{Namespace: "data", Name: "nothing"},
+		{Namespace: "mixed", Name: "token-or-any", Rules: []istiostate.AuthzRule{{HTTPOnly: []string{"from.source.requestPrincipals"},
+			From: []istiostate.AuthzSource{{HTTPOnly: []string{"from.source.requestPrincipals"}}, {Principals: []string{"*"}}}}}},
 	}}
-	results, err := AuthzNoAllowAll{}.Evaluate(context.Background(), snapshot(st, nil, nil), scopeOf("shop", "data"), nil)
-	if err != nil || len(results) != 3 {
+	results, err := AuthzNoAllowAll{}.Evaluate(context.Background(), snapshot(st, nil, nil), scopeOf("shop", "data", "mixed"), nil)
+	if err != nil || len(results) != 4 {
 		t.Fatal(err, results)
 	}
 	got := byTarget(t, results)
 	expect(t, got, "AuthorizationPolicy/everyone", policy.StatusNonCompliant)
 	expect(t, got, "AuthorizationPolicy/any-workload", policy.StatusNonCompliant)
+	expect(t, got, "AuthorizationPolicy/token-or-any", policy.StatusNonCompliant)
 	expect(t, got, "Namespace/data", policy.StatusCompliant)
 }
 

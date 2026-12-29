@@ -46,6 +46,8 @@ func TestInternet(t *testing.T) {
 		"all but private and public": {[]string{egress("[{to: [{ipBlock: {cidr: 0.0.0.0/0, except: [0.0.0.0/1, 128.0.0.0/1]}}]}]")}, p, InternetBlocked},
 		"split in halves":            {[]string{egress("[{to: [{ipBlock: {cidr: 0.0.0.0/1}}]}]")}, p, InternetOpen},
 		"every IPv4 by NAT64":        {[]string{egress("[{to: [{ipBlock: {cidr: '64:ff9b::/96'}}]}]")}, p, InternetOpen},
+		"wider than NAT64":           {[]string{egress("[{to: [{ipBlock: {cidr: '64:ff9b::/64'}}]}]")}, p, InternetOpen},
+		"wider, without NAT64":       {[]string{egress("[{to: [{ipBlock: {cidr: '64:ff9b::/64', except: ['64:ff9b::/96']}}]}]")}, p, InternetBlocked},
 		"one partner by NAT64":       {[]string{egress("[{to: [{ipBlock: {cidr: '64:ff9b::cb00:7100/120'}}]}]")}, p, InternetLimited},
 		"one partner":                {[]string{egress("[{to: [{ipBlock: {cidr: 203.0.113.0/24}}]}]")}, p, InternetLimited},
 		"one partner and everything": {[]string{egress("[{to: [{ipBlock: {cidr: 203.0.113.0/24}}, {ipBlock: {cidr: 0.0.0.0/0}}]}]")}, p, InternetOpen},
