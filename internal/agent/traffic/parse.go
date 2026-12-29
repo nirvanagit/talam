@@ -21,13 +21,25 @@ const (
 	maxName           = 253
 )
 
-// parse adds up the counters in a proxy's Prometheus output by pair.
-// proxied says whether a workload has a proxy of its own.
+// key is a pair and which of its two proxies counted it.
+type key struct {
+	mesh.TrafficPair
+	bySource bool
+}
+
+// maxPerProxy bounds how many pairs one proxy can add, so that a pod with a
+// made-up proxy can't push out what the others say.
+const maxPerProxy = 500
+
+// parse adds up the counters in a proxy's Prometheus output by pair. A pair
+// that isn't in last is left out, and cut is true, once there are
+// maxPerProxy; any pair is once there are twice as many.
 //
 // What a proxy says about its own pod is taken from Kubernetes (p), not from
-// the output, so one pod can't report calls as if another had received them.
-func parse(r io.Reader, p mesh.Proxy, proxied func(namespace, workload string) bool) (map[mesh.TrafficPair]mesh.TrafficCounts, error) {
-	out := map[mesh.TrafficPair]mesh.TrafficCounts{}
+// the output, so a pod can't report calls to another workload. It can still
+// make up who called it.
+func parse(r io.Reader, p mesh.Proxy, last map[key]mesh.TrafficCounts) (out map[key]mesh.TrafficCounts, cut bool, err error) {
+	out = map[key]mesh.TrafficCounts{}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 4096), maxLine)
 	for sc.Scan() {
@@ -38,13 +50,17 @@ func parse(r io.Reader, p mesh.Proxy, proxied func(namespace, workload string) b
 		}
 		labels, n, err := parseSample(line)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		pair, ok := pairFrom(labels, p, proxied)
+		k, ok := keyFrom(labels, p)
 		if !ok {
 			continue
 		}
-		c := out[pair]
+		c, have := out[k]
+		if _, before := last[k]; !have && (len(out) >= 2*maxPerProxy || !before && len(out) >= maxPerProxy) {
+			cut = true
+			continue
+		}
 		if isRequests {
 			c.Requests += n
 			switch labels["response_code"] {
@@ -56,21 +72,20 @@ func parse(r io.Reader, p mesh.Proxy, proxied func(namespace, workload string) b
 		} else {
 			c.Connections += n
 		}
-		out[pair] = c
+		out[k] = c
 	}
-	return out, sc.Err()
+	return out, cut, sc.Err()
 }
 
-// pairFrom says which pair a sample counts, or ok false if another proxy
-// counts the same calls.
+// keyFrom says which pair a sample counts. Most calls are counted twice:
 //
 //	        caller's proxy          destination's proxy
 //	web ──▶ reporter="source" ────▶ reporter="destination" ──▶ api
 //
 // The destination's proxy knows more: whether the call was encrypted, and
-// the caller's certificate. The caller's is used only for destinations that
-// have no proxy.
-func pairFrom(l map[string]string, p mesh.Proxy, proxied func(namespace, workload string) bool) (mesh.TrafficPair, bool) {
+// the caller's certificate. Reader uses the caller's count only for
+// destinations that have no proxy.
+func keyFrom(l map[string]string, p mesh.Proxy) (key, bool) {
 	switch l["reporter"] {
 	case "destination":
 		pair := mesh.TrafficPair{
@@ -88,31 +103,35 @@ func pairFrom(l map[string]string, p mesh.Proxy, proxied func(namespace, workloa
 		case "none":
 			pair.Encryption = mesh.EncryptionNone
 		}
-		return pair, true
+		return key{TrafficPair: pair}, true
 	case "source":
 		pair := mesh.TrafficPair{SourceNamespace: p.Namespace, SourceWorkload: p.Workload, Encryption: mesh.EncryptionUnknown}
-		ns, wl := known(l["destination_workload_namespace"]), known(l["destination_workload"])
-		if wl != "" {
-			if proxied(ns, wl) {
-				return pair, false
-			}
-			pair.DestinationNamespace, pair.DestinationWorkload = ns, wl
-			return pair, true
+		if wl := known(l["destination_workload"]); wl != "" {
+			pair.DestinationNamespace, pair.DestinationWorkload = known(l["destination_workload_namespace"]), wl
+			return key{pair, true}, true
 		}
-		// The service is the host the caller asked for. Its name is a
-		// catch-all cluster when Istio doesn't know the host.
-		host, name := known(l["destination_service"]), known(l["destination_service_name"])
-		if name == "" && p.Gateway {
-			// A gateway that sent the call nowhere: it refused it, or has no
+		host, name, ns := known(l["destination_service"]), known(l["destination_service_name"]), known(l["destination_service_namespace"])
+		inCluster := ns != "" && strings.HasPrefix(host, name+"."+ns+".svc")
+		switch code := l["response_code"]; {
+		case p.Gateway && (name == "" || inCluster && (code == "401" || code == "403" || code == "404")):
+			// The gateway answered by itself: it refused the call, or has no
 			// route for it. The caller is outside the mesh.
-			return mesh.TrafficPair{DestinationNamespace: p.Namespace, DestinationWorkload: p.Workload, Encryption: mesh.EncryptionUnknown}, true
+			return key{TrafficPair: mesh.TrafficPair{DestinationNamespace: p.Namespace, DestinationWorkload: p.Workload, Encryption: mesh.EncryptionUnknown}}, true
+		case inCluster && (l["response_flags"] != "-" || code == "503"):
+			return key{}, false // the service had no pod to take the call
+		case inCluster:
+			// A Service whose pods Istio knows nothing about.
+			pair.DestinationNamespace, pair.DestinationWorkload = ns, name
+			return key{pair, true}, true
 		}
+		// The host the caller asked for: a ServiceEntry's, or anything else
+		// if the mesh lets unknown hosts through.
 		if pair.Outside = host; host == "" {
 			pair.Outside = "unknown"
 		}
-		return pair, true
+		return key{pair, true}, true
 	}
-	return mesh.TrafficPair{}, false // waypoints: not supported yet
+	return key{}, false // waypoints: not supported yet
 }
 
 // known maps Istio's "unknown" to "", and cuts what can't be a real name.

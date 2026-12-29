@@ -33,6 +33,16 @@ func (s *Store) ApplyTraffic(cluster string, r telltale.Traffic, learning time.D
 	return st.Seq - before
 }
 
+// TrafficOff records that a cluster's agent doesn't report traffic now.
+func (s *Store) TrafficOff(cluster string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st := s.Traffic[cluster]; st != nil && !st.Off {
+		st.Off = true
+		s.persistLocked()
+	}
+}
+
 // TrafficStatuses returns what is known about the given clusters' traffic,
 // events newest first.
 func (s *Store) TrafficStatuses(clusters []api.ClusterStatus, learning time.Duration, now time.Time) []api.TrafficStatus {
@@ -42,15 +52,17 @@ func (s *Store) TrafficStatuses(clusters []api.ClusterStatus, learning time.Dura
 	for _, c := range clusters {
 		ts := api.TrafficStatus{Cluster: c.Cluster, Events: []api.TrafficEvent{}}
 		if st := s.Traffic[c.Cluster]; st != nil {
-			ts.Reported = true
-			if until := st.Since.Add(learning); now.Before(until) {
+			ts.Reported = !st.Off
+			if until := st.Since.Add(learning); ts.Reported && !st.Since.IsZero() && now.Before(until) {
 				ts.LearningUntil = &until
 			}
-			if !c.Connected || now.Sub(st.ObservedAt) > reportMaxAge {
+			if ts.Reported && (!c.Connected || now.Sub(st.ObservedAt) > reportMaxAge) {
 				at := st.ObservedAt
 				ts.OutOfDateSince = &at
 			}
-			ts.KnownCalls, ts.Proxies, ts.Unreachable, ts.Truncated = len(st.Edges), st.Proxies, st.Unreachable, st.Truncated
+			if ts.Reported {
+				ts.KnownCalls, ts.Proxies, ts.Unreachable, ts.Truncated = len(st.Edges), st.Proxies, st.Unreachable, st.Truncated
+			}
 			for _, e := range slices.Backward(st.Events) {
 				ts.Events = append(ts.Events, api.TrafficEvent{
 					ID: e.ID, Kind: string(e.Kind), FirstSeen: e.FirstSeen, LastSeen: e.LastSeen,

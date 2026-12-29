@@ -309,6 +309,11 @@ message TrafficEdge {
   uint64 denied = 9;     // of those, answered 401 or 403
   uint64 not_found = 10; // of those, answered 404
   uint64 connections = 11; // TCP
+  // How many of denied and not_found came in bursts: at 20 or more a minute
+  // for denied, 50 for not_found. The agent works this out because only it
+  // knows how long each proxy had been counting.
+  uint64 denied_in_bursts = 12;
+  uint64 not_found_in_bursts = 13;
 }
 
 enum Encryption {

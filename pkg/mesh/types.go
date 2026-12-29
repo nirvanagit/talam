@@ -206,23 +206,38 @@ type TrafficPair struct {
 	Encryption Encryption `json:"encryption"`
 }
 
+// Reporter is the workload whose proxy counted the pair, as namespace/name:
+// the destination's if it has one, else the caller's. What a pair says is
+// only as good as that proxy.
+func (p TrafficPair) Reporter() string {
+	if p.Outside != "" || (p.Encryption == EncryptionUnknown && p.SourceWorkload != "") {
+		return p.SourceNamespace + "/" + p.SourceWorkload
+	}
+	return p.DestinationNamespace + "/" + p.DestinationWorkload
+}
+
 // TrafficCounts only grow while the agent runs.
 type TrafficCounts struct {
 	Requests    uint64 `json:"requests"`    // HTTP and gRPC
 	Denied      uint64 `json:"denied"`      // answered 401 or 403
 	NotFound    uint64 `json:"notFound"`    // answered 404
 	Connections uint64 `json:"connections"` // TCP
+	// How many of Denied and NotFound came in bursts.
+	DeniedInBursts   uint64 `json:"deniedInBursts,omitempty"`
+	NotFoundInBursts uint64 `json:"notFoundInBursts,omitempty"`
 }
 
 // Since returns what was counted after last. Counts that went down started
 // again from zero, so all of them are new.
 func (c TrafficCounts) Since(last TrafficCounts) TrafficCounts {
-	if c.Requests < last.Requests || c.Denied < last.Denied || c.NotFound < last.NotFound || c.Connections < last.Connections {
+	if c.Requests < last.Requests || c.Denied < last.Denied || c.NotFound < last.NotFound || c.Connections < last.Connections ||
+		c.DeniedInBursts < last.DeniedInBursts || c.NotFoundInBursts < last.NotFoundInBursts {
 		return c
 	}
 	return TrafficCounts{
 		Requests: c.Requests - last.Requests, Denied: c.Denied - last.Denied,
 		NotFound: c.NotFound - last.NotFound, Connections: c.Connections - last.Connections,
+		DeniedInBursts: c.DeniedInBursts - last.DeniedInBursts, NotFoundInBursts: c.NotFoundInBursts - last.NotFoundInBursts,
 	}
 }
 

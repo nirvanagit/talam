@@ -367,6 +367,9 @@ func (t *Telltale) Report(stream pb.Telltale_ReportServer) error {
 	if !slices.Contains(accepted, telltale.CapInventory) {
 		t.Store.ForgetInventory(id.cluster)
 	}
+	if !slices.Contains(accepted, telltale.CapTraffic) {
+		t.Store.TrafficOff(id.cluster)
+	}
 	log.Info("telltale: agent connected", "agentVersion", hello.GetAgentVersion(), "capabilities", accepted)
 
 	sess := &session{t: t, ctx: ctx, stream: stream, rs: rs, log: log, policies: slices.Contains(accepted, telltale.CapPolicy)}

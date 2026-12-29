@@ -345,12 +345,13 @@ const eventHelp = {
 };
 
 function trafficEvent(e) {
-  const name = e.sourceWorkload ? `${e.sourceNamespace}/${e.sourceWorkload}` : 'Unknown caller';
+  const name = e.sourceWorkload ? `${e.sourceNamespace}/${e.sourceWorkload}`
+    : e.sourcePrincipal ? 'Caller that hid its name' : 'Unknown caller';
   return h('tr', null,
     h('td', { class: 'nowrap' }, badge(e.kind === 'new-caller' && !e.wide ? 'Info' : 'Warning', eventText[e.kind] || e.kind)),
     h('td', null, h('strong', null, name), ' ' + (eventHelp[e.kind] || ''),
       e.wide && h('div', null, 'It reached many new destinations, as when something is looking around.'),
-      h('div', { class: 'muted' }, e.sourcePrincipal ? 'Identity proven by its certificate: ' + e.sourcePrincipal
+      h('div', { class: 'muted' }, e.sourcePrincipal ? 'Certificate it showed, as reported by the called proxy: ' + e.sourcePrincipal
         : e.sourceWorkload ? 'The name is not proven by a certificate.' : 'It sent no certificate, or came from outside the cluster.')),
     h('td', { class: 'res' }, e.targets.slice(0, 5).map((t) => h('div', null, t)),
       e.targets.length > 5 && h('details', null, h('summary', null, `${e.targets.length - 5} more`), e.targets.slice(5).map((t) => h('div', null, t)))),
@@ -370,9 +371,9 @@ function renderTraffic(list) {
         c.truncated && badge('stale', 'incomplete: too many different calls'),
         h('span', { class: 'spacer' }),
         c.reported && h('span', { class: 'muted' }, `${c.knownCalls} known calls`)),
-      !c.reported
-        ? h('div', { class: 'muted' }, 'Off. Set spec.telemetry.enabled in the TalamAgent to turn it on.')
-        : [
+      !c.reported && h('div', { class: 'muted' }, 'Off. Set spec.telemetry.enabled in the TalamAgent to turn it on.'),
+      (c.reported || c.events.length > 0) && [
+          c.reported && c.knownCalls === 0 && h('div', { class: 'muted' }, 'No calls seen yet. Learning starts with the first one.'),
           c.learningUntil && h('div', { class: 'muted' }, 'Learning which calls are normal. New calls are recorded as unusual after that; bursts of refused or missing-page calls already are.'),
           c.events.length
             ? h('table', null, h('tr', null, ['What', 'Who', 'Called', 'Calls', 'When'].map((t) => h('th', null, t))), c.events.map(trafficEvent))

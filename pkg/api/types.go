@@ -323,9 +323,11 @@ type TrafficStatus struct {
 	Cluster string `json:"cluster"`
 	// Reported is false when the agent sends no traffic counts: telemetry
 	// is off in its TalamAgent, or the agent is older than this feature.
+	// Events recorded before that are still listed.
 	Reported bool `json:"reported"`
 	// LearningUntil is set while the cluster's normal calls are being
-	// learned. Until then new calls aren't events.
+	// learned. Until then new calls aren't events. Learning starts with the
+	// first call seen, so with KnownCalls 0 it hasn't started.
 	LearningUntil *time.Time `json:"learningUntil,omitempty"`
 	// OutOfDateSince is set when the newest reading is old.
 	OutOfDateSince *time.Time `json:"outOfDateSince,omitempty"`
@@ -348,8 +350,9 @@ type TrafficEvent struct {
 	LastSeen        time.Time `json:"lastSeen"`
 	SourceNamespace string    `json:"sourceNamespace,omitempty"`
 	SourceWorkload  string    `json:"sourceWorkload,omitempty"`
-	// SourcePrincipal is proven by the caller's certificate. Without it the
-	// caller's name is only what it claimed.
+	// SourcePrincipal is the certificate the caller showed, as the called
+	// workload's proxy reports it. Without it the caller's name is only what
+	// it claimed.
 	SourcePrincipal string   `json:"sourcePrincipal,omitempty"`
 	Targets         []string `json:"targets"`
 	Count           uint64   `json:"count,omitempty"`

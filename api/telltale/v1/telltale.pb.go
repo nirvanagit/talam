@@ -2169,14 +2169,19 @@ type TrafficEdge struct {
 	DestinationWorkload  string `protobuf:"bytes,5,opt,name=destination_workload,json=destinationWorkload,proto3" json:"destination_workload,omitempty"`
 	// Set instead of a destination workload for calls that leave the mesh's
 	// known workloads: a host name, an address, or "unknown".
-	Outside       string     `protobuf:"bytes,6,opt,name=outside,proto3" json:"outside,omitempty"`
-	Encryption    Encryption `protobuf:"varint,7,opt,name=encryption,proto3,enum=telltale.v1.Encryption" json:"encryption,omitempty"`
-	Requests      uint64     `protobuf:"varint,8,opt,name=requests,proto3" json:"requests,omitempty"`                  // HTTP and gRPC
-	Denied        uint64     `protobuf:"varint,9,opt,name=denied,proto3" json:"denied,omitempty"`                      // of those, answered 401 or 403
-	NotFound      uint64     `protobuf:"varint,10,opt,name=not_found,json=notFound,proto3" json:"not_found,omitempty"` // of those, answered 404
-	Connections   uint64     `protobuf:"varint,11,opt,name=connections,proto3" json:"connections,omitempty"`           // TCP
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Outside     string     `protobuf:"bytes,6,opt,name=outside,proto3" json:"outside,omitempty"`
+	Encryption  Encryption `protobuf:"varint,7,opt,name=encryption,proto3,enum=telltale.v1.Encryption" json:"encryption,omitempty"`
+	Requests    uint64     `protobuf:"varint,8,opt,name=requests,proto3" json:"requests,omitempty"`                  // HTTP and gRPC
+	Denied      uint64     `protobuf:"varint,9,opt,name=denied,proto3" json:"denied,omitempty"`                      // of those, answered 401 or 403
+	NotFound    uint64     `protobuf:"varint,10,opt,name=not_found,json=notFound,proto3" json:"not_found,omitempty"` // of those, answered 404
+	Connections uint64     `protobuf:"varint,11,opt,name=connections,proto3" json:"connections,omitempty"`           // TCP
+	// How many of denied and not_found came in bursts: at 20 or more a minute
+	// for denied, 50 for not_found. The agent works this out because only it
+	// knows how long each proxy had been counting.
+	DeniedInBursts   uint64 `protobuf:"varint,12,opt,name=denied_in_bursts,json=deniedInBursts,proto3" json:"denied_in_bursts,omitempty"`
+	NotFoundInBursts uint64 `protobuf:"varint,13,opt,name=not_found_in_bursts,json=notFoundInBursts,proto3" json:"not_found_in_bursts,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *TrafficEdge) Reset() {
@@ -2282,6 +2287,20 @@ func (x *TrafficEdge) GetNotFound() uint64 {
 func (x *TrafficEdge) GetConnections() uint64 {
 	if x != nil {
 		return x.Connections
+	}
+	return 0
+}
+
+func (x *TrafficEdge) GetDeniedInBursts() uint64 {
+	if x != nil {
+		return x.DeniedInBursts
+	}
+	return 0
+}
+
+func (x *TrafficEdge) GetNotFoundInBursts() uint64 {
+	if x != nil {
+		return x.NotFoundInBursts
 	}
 	return 0
 }
@@ -2494,7 +2513,7 @@ const file_telltale_v1_telltale_proto_rawDesc = "" +
 	"\x05edges\x18\x05 \x03(\v2\x18.telltale.v1.TrafficEdgeR\x05edges\x12\x18\n" +
 	"\aproxies\x18\x06 \x01(\rR\aproxies\x12 \n" +
 	"\vunreachable\x18\a \x01(\rR\vunreachable\x12\x1c\n" +
-	"\ttruncated\x18\b \x01(\bR\ttruncated\"\xba\x03\n" +
+	"\ttruncated\x18\b \x01(\bR\ttruncated\"\x93\x04\n" +
 	"\vTrafficEdge\x12)\n" +
 	"\x10source_namespace\x18\x01 \x01(\tR\x0fsourceNamespace\x12'\n" +
 	"\x0fsource_workload\x18\x02 \x01(\tR\x0esourceWorkload\x12)\n" +
@@ -2509,7 +2528,9 @@ const file_telltale_v1_telltale_proto_rawDesc = "" +
 	"\x06denied\x18\t \x01(\x04R\x06denied\x12\x1b\n" +
 	"\tnot_found\x18\n" +
 	" \x01(\x04R\bnotFound\x12 \n" +
-	"\vconnections\x18\v \x01(\x04R\vconnections\"$\n" +
+	"\vconnections\x18\v \x01(\x04R\vconnections\x12(\n" +
+	"\x10denied_in_bursts\x18\f \x01(\x04R\x0edeniedInBursts\x12-\n" +
+	"\x13not_found_in_bursts\x18\r \x01(\x04R\x10notFoundInBursts\"$\n" +
 	"\bMcpFrame\x12\x18\n" +
 	"\ajsonrpc\x18\x01 \x01(\fR\ajsonrpc*d\n" +
 	"\bSeverity\x12\x18\n" +

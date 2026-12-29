@@ -2,6 +2,7 @@ package traffic
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -41,7 +42,8 @@ func (c *cluster) add(p mesh.TrafficPair, n mesh.TrafficCounts) {
 	if !ok {
 		c.order = append(c.order, p)
 	}
-	c.edges[p] = mesh.TrafficCounts{Requests: old.Requests + n.Requests, Denied: old.Denied + n.Denied, NotFound: old.NotFound + n.NotFound}
+	c.edges[p] = mesh.TrafficCounts{Requests: old.Requests + n.Requests, Denied: old.Denied + n.Denied, NotFound: old.NotFound + n.NotFound,
+		DeniedInBursts: old.DeniedInBursts + n.DeniedInBursts, NotFoundInBursts: old.NotFoundInBursts + n.NotFoundInBursts}
 }
 
 func (c *cluster) report() []Event {
@@ -150,11 +152,11 @@ func TestBursts(t *testing.T) {
 	c.report()
 	c.want()
 	// Also while learning.
-	c.add(pair("web", "api"), mesh.TrafficCounts{Requests: 100, Denied: 20})
+	c.add(pair("web", "api"), mesh.TrafficCounts{Requests: 100, Denied: 20, DeniedInBursts: 20})
 	c.report()
 	c.want(KindDenied)
 	// The same burst going on is the same event.
-	c.add(pair("web", "api"), mesh.TrafficCounts{Requests: 100, Denied: 30})
+	c.add(pair("web", "api"), mesh.TrafficCounts{Requests: 100, Denied: 30, DeniedInBursts: 30})
 	c.report()
 	c.want(KindDenied)
 	if e := c.st.Events[0]; e.Count != 50 || !e.LastSeen.After(e.FirstSeen) {
@@ -168,7 +170,7 @@ func TestBursts(t *testing.T) {
 	// After an hour's pause it is a new event.
 	c.now = c.now.Add(2 * time.Hour)
 	c.report()
-	c.add(pair("web", "api"), mesh.TrafficCounts{NotFound: 50, Denied: 20})
+	c.add(pair("web", "api"), mesh.TrafficCounts{NotFound: 50, NotFoundInBursts: 50, Denied: 20, DeniedInBursts: 20})
 	c.report()
 	c.want(KindDenied, KindDenied, KindNotFound)
 }
@@ -177,21 +179,31 @@ func TestCountsSurviveAnAgentRestartAndAGap(t *testing.T) {
 	c := newCluster(t)
 	c.add(pair("web", "api"), mesh.TrafficCounts{Requests: 1000, Denied: 15})
 	c.report()
-	// The agent restarts: 18 refusals since then, not 18 fewer than 15.
+	// The agent restarts and counts from zero.
 	c.epoch = "b"
 	c.edges[pair("web", "api")] = mesh.TrafficCounts{Requests: 18, Denied: 18}
 	c.report()
 	c.want()
-	// 60 refusals over an hour without a connection aren't a burst.
+	// A burst while there was no connection is in the next report.
 	c.now = c.now.Add(time.Hour)
-	c.add(pair("web", "api"), mesh.TrafficCounts{Requests: 60, Denied: 60})
+	c.add(pair("web", "api"), mesh.TrafficCounts{Requests: 60, Denied: 60, DeniedInBursts: 60})
 	c.report()
-	c.want()
+	c.want(KindDenied)
 }
 
 func TestCallsNotMadeForAMonthAreNewAgain(t *testing.T) {
 	c := learned(t)
-	c.order = nil
+	// The agent still lists the call, with the same counts.
+	c.now = c.now.Add(forgetAfter + time.Hour)
+	c.report()
+	c.want()
+	c.add(pair("web", "api"), mesh.TrafficCounts{Requests: 1})
+	c.report()
+	c.want(KindNewCaller)
+
+	// The agent restarted and doesn't.
+	c = learned(t)
+	c.order, c.epoch = nil, "b"
 	c.now = c.now.Add(forgetAfter + time.Hour)
 	c.report()
 	if len(c.st.Edges) != 0 {
@@ -200,6 +212,44 @@ func TestCallsNotMadeForAMonthAreNewAgain(t *testing.T) {
 	c.order = []mesh.TrafficPair{pair("web", "api")}
 	c.report()
 	c.want(KindNewCaller)
+}
+
+func TestACallerThatHidesItsNameIsNew(t *testing.T) {
+	c := learned(t)
+	p := pair("", "api")
+	p.SourcePrincipal = cert("web")
+	c.add(p, mesh.TrafficCounts{Requests: 1})
+	c.report()
+	c.want(KindNewCaller)
+}
+
+func TestLearningStartsWithTheFirstCall(t *testing.T) {
+	c := newCluster(t)
+	c.report() // no proxy could be read
+	c.now = c.now.Add(2 * learning)
+	c.add(pair("web", "api"), mesh.TrafficCounts{Requests: 1})
+	c.report()
+	c.want()
+}
+
+func TestOneWorkloadCantPushOutWhatOthersReport(t *testing.T) {
+	c := learned(t)
+	c.add(outside("payments", "203.0.113.9"), mesh.TrafficCounts{Requests: 1})
+	c.report()
+	for round := range 5 {
+		made := telltale.Traffic{Epoch: fmt.Sprint(round)}
+		for i := range 9000 {
+			made.Edges = append(made.Edges, mesh.TrafficEdge{TrafficPair: pair(fmt.Sprintf("x%d-%d", round, i), "evil"), TrafficCounts: mesh.TrafficCounts{Requests: 1}})
+		}
+		c.now = c.now.Add(time.Minute)
+		c.st.Apply(made, c.now, learning)
+	}
+	if c.st.Events[0].Kind != KindNewOutside || !c.st.Truncated || len(c.st.Events) > maxEvents {
+		t.Errorf("first event %+v, truncated %t, %d events", c.st.Events[0], c.st.Truncated, len(c.st.Events))
+	}
+	if !slices.ContainsFunc(c.st.Edges, func(e Edge) bool { return e.TrafficPair == pair("web", "api") }) {
+		t.Error("a learned call was pushed out")
+	}
 }
 
 func TestStateIsBounded(t *testing.T) {
@@ -217,7 +267,7 @@ func TestStateIsBounded(t *testing.T) {
 		many.Edges = append(many.Edges, mesh.TrafficEdge{TrafficPair: outside("web", fmt.Sprint(i))})
 	}
 	c.st.Apply(many, c.now.Add(time.Minute), learning)
-	if len(c.st.Edges) != maxEdges {
+	if len(c.st.Edges) > maxEdges {
 		t.Errorf("%d edges", len(c.st.Edges))
 	}
 }

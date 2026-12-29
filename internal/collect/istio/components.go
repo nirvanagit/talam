@@ -2,6 +2,7 @@ package istio
 
 import (
 	"cmp"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -74,8 +75,11 @@ func splitImage(image string) (base, tag string) {
 	return base, tag
 }
 
-// workloadName is the name of what created the pod: the Deployment rather
-// than its ReplicaSet. A pod nothing owns is its own workload.
+var cronJobRun = regexp.MustCompile(`-\d{8,10}$`)
+
+// workloadName is the name of what created the pod, the same from one
+// release or run to the next, as Istio names it: the Deployment rather than
+// its ReplicaSet, the CronJob rather than its Job. A pod nothing owns is its own workload.
 func workloadName(u *unstructured.Unstructured) string {
 	for _, o := range u.GetOwnerReferences() {
 		if o.Controller == nil || !*o.Controller {
@@ -84,8 +88,15 @@ func workloadName(u *unstructured.Unstructured) string {
 		if len(o.Name) > maxName {
 			break // Kubernetes doesn't check it; no real object has this name
 		}
-		if hash := u.GetLabels()["pod-template-hash"]; o.Kind == "ReplicaSet" && hash != "" {
-			return strings.TrimSuffix(o.Name, "-"+hash)
+		switch o.Kind {
+		case "ReplicaSet": // of a Deployment, or of an Argo Rollout
+			for _, label := range []string{"pod-template-hash", "rollouts-pod-template-hash"} {
+				if hash := u.GetLabels()[label]; hash != "" {
+					return strings.TrimSuffix(o.Name, "-"+hash)
+				}
+			}
+		case "Job": // of a CronJob, which adds the time of the run
+			return cronJobRun.ReplaceAllString(o.Name, "")
 		}
 		return o.Name
 	}

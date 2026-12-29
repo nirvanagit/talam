@@ -24,10 +24,11 @@ const (
 	// KindPlaintext: calls without mutual TLS reached a workload from a
 	// caller that sent none before.
 	KindPlaintext Kind = "plaintext"
-	// KindDenied: many calls were answered 401 or 403.
+	// KindDenied: calls were answered 401 or 403 in a burst, 20 or more a
+	// minute.
 	KindDenied Kind = "denied"
-	// KindNotFound: many calls were answered 404, as when someone looks for
-	// pages that might exist.
+	// KindNotFound: calls were answered 404 in a burst, 50 or more a minute,
+	// as when someone looks for pages that might exist.
 	KindNotFound Kind = "not-found"
 )
 
@@ -41,8 +42,8 @@ type Event struct {
 	// The caller; empty if the proxy didn't know it.
 	SourceNamespace string `json:"sourceNamespace,omitempty"`
 	SourceWorkload  string `json:"sourceWorkload,omitempty"`
-	// SourcePrincipal is proven by the caller's certificate; without it the
-	// name is only a claim.
+	// SourcePrincipal is the certificate the caller showed, as the called
+	// workload's proxy reports it. Without it the name is only a claim.
 	SourcePrincipal string `json:"sourcePrincipal,omitempty"`
 	// Targets are what was called, at most maxTargets.
 	Targets []string `json:"targets"`
@@ -62,28 +63,31 @@ type Edge struct {
 
 // State is what is known about one cluster's traffic.
 type State struct {
-	Since      time.Time `json:"since"`      // the first report
+	Since      time.Time `json:"since"`      // the first report with a call in it
 	ObservedAt time.Time `json:"observedAt"` // the agent's newest reading
 	AppliedAt  time.Time `json:"appliedAt"`
 	Epoch      string    `json:"epoch"`
 	Proxies    int       `json:"proxies"`
 	// Unreachable proxies couldn't be read; what they saw is missing.
-	Unreachable int     `json:"unreachable"`
-	Truncated   bool    `json:"truncated,omitempty"`
-	Edges       []Edge  `json:"edges"`
-	Events      []Event `json:"events"`
-	Seq         int     `json:"seq"`
+	Unreachable int  `json:"unreachable"`
+	Truncated   bool `json:"truncated,omitempty"`
+	// DroppedAt is when calls or events were last dropped to stay in bounds.
+	DroppedAt time.Time `json:"droppedAt,omitzero"`
+	// Off is set while the cluster's agent reports no traffic. What was
+	// learned and recorded is kept.
+	Off    bool    `json:"off,omitempty"`
+	Edges  []Edge  `json:"edges"`
+	Events []Event `json:"events"`
+	Seq    int     `json:"seq"`
 }
 
 const (
-	groupWithin  = time.Hour
-	wideTargets  = 5
-	maxTargets   = 50
-	maxEvents    = 500
-	maxEdges     = 20000
-	forgetAfter  = 30 * 24 * time.Hour
-	deniedPerMin = 20
-	notFoundRate = 50
+	groupWithin = time.Hour
+	wideTargets = 5
+	maxTargets  = 50
+	maxEvents   = 500
+	maxEdges    = 20000
+	forgetAfter = 30 * 24 * time.Hour
 )
 
 // Apply merges a report into the state and reports whether anything worth
@@ -91,14 +95,11 @@ const (
 // period new calls are only learned, but refused and not-found bursts are
 // recorded from the start, since they need no history.
 func (st *State) Apply(t telltale.Traffic, now time.Time, learning time.Duration) bool {
-	if st.Since.IsZero() {
+	st.Off = false
+	if st.Since.IsZero() && len(t.Edges) > 0 {
 		st.Since = now
 	}
-	learned := now.Sub(st.Since) >= learning
-	minutes := uint64(1)
-	if m := now.Sub(st.AppliedAt).Minutes(); !st.AppliedAt.IsZero() && m > 1 {
-		minutes = uint64(m)
-	}
+	learned := !st.Since.IsZero() && now.Sub(st.Since) >= learning
 	sameEpoch := st.Epoch == t.Epoch
 
 	index := make(map[mesh.TrafficPair]int, len(st.Edges))
@@ -118,7 +119,9 @@ func (st *State) Apply(t telltale.Traffic, now time.Time, learning time.Duration
 	}
 	for i, e := range st.Edges {
 		index[e.TrafficPair] = i
-		learn(e.TrafficPair)
+		if now.Sub(e.LastSeen) <= forgetAfter {
+			learn(e.TrafficPair)
+		}
 	}
 
 	changed := false
@@ -135,6 +138,11 @@ func (st *State) Apply(t telltale.Traffic, now time.Time, learning time.Duration
 			}
 			known.TrafficCounts = e.TrafficCounts
 			if delta != (mesh.TrafficCounts{}) {
+				if now.Sub(known.LastSeen) > forgetAfter {
+					known.FirstSeen = now
+					fresh = append(fresh, e.TrafficPair)
+					changed = true
+				}
 				known.LastSeen = now
 			}
 		} else {
@@ -142,12 +150,12 @@ func (st *State) Apply(t telltale.Traffic, now time.Time, learning time.Duration
 			fresh = append(fresh, e.TrafficPair)
 			changed = true
 		}
-		if delta.Denied >= deniedPerMin*minutes {
-			st.record(KindDenied, e.TrafficPair, delta.Denied, now)
+		if delta.DeniedInBursts > 0 {
+			st.record(KindDenied, e.TrafficPair, delta.DeniedInBursts, now)
 			changed = true
 		}
-		if delta.NotFound >= notFoundRate*minutes {
-			st.record(KindNotFound, e.TrafficPair, delta.NotFound, now)
+		if delta.NotFoundInBursts > 0 {
+			st.record(KindNotFound, e.TrafficPair, delta.NotFoundInBursts, now)
 			changed = true
 		}
 	}
@@ -163,7 +171,7 @@ func (st *State) Apply(t telltale.Traffic, now time.Time, learning time.Duration
 				if !calls[c] {
 					st.record(KindNewOutside, p, 0, now)
 				}
-			case p.SourceWorkload == "":
+			case p.SourceWorkload == "" && p.SourcePrincipal == "":
 				// Calls that reach a gateway from outside: expected.
 			case !calls[c], proven[c] && p.SourcePrincipal != "" && !identities[ident{c, p.SourcePrincipal}]:
 				st.record(KindNewCaller, p, 0, now)
@@ -173,7 +181,7 @@ func (st *State) Apply(t telltale.Traffic, now time.Time, learning time.Duration
 
 	st.forget(reported, now)
 	st.ObservedAt, st.AppliedAt, st.Epoch = t.ObservedAt, now, t.Epoch
-	st.Proxies, st.Unreachable, st.Truncated = t.Proxies, t.Unreachable, t.Truncated
+	st.Proxies, st.Unreachable, st.Truncated = t.Proxies, t.Unreachable, t.Truncated || now.Sub(st.DroppedAt) < 24*time.Hour
 	return changed || !sameEpoch
 }
 
@@ -201,7 +209,7 @@ func (st *State) record(kind Kind, p mesh.TrafficPair, count uint64, now time.Ti
 		ev := &st.Events[i]
 		if ev.Kind != kind || now.Sub(ev.LastSeen) > groupWithin ||
 			ev.SourceNamespace != p.SourceNamespace || ev.SourceWorkload != p.SourceWorkload || ev.SourcePrincipal != p.SourcePrincipal ||
-			(p.SourceWorkload == "" && !slices.Contains(ev.Targets, target)) {
+			(p.SourceWorkload == "" && p.SourcePrincipal == "" && !slices.Contains(ev.Targets, target)) {
 			continue
 		}
 		ev.LastSeen = now
@@ -219,19 +227,59 @@ func (st *State) record(kind Kind, p mesh.TrafficPair, count uint64, now time.Ti
 		SourceNamespace: p.SourceNamespace, SourceWorkload: p.SourceWorkload, SourcePrincipal: p.SourcePrincipal,
 		Targets: []string{target}, Count: count,
 	})
-	if len(st.Events) > maxEvents {
-		st.Events = slices.Clone(st.Events[len(st.Events)-maxEvents:])
+	for len(st.Events) > maxEvents {
+		most := heaviest(st.Events, Event.reporter)
+		i := slices.IndexFunc(st.Events, func(e Event) bool { return e.reporter() == most })
+		st.Events = slices.Delete(st.Events, i, i+1)
+		st.DroppedAt = now
 	}
 }
 
 // forget drops calls not made for a month, so that if one comes back it is
-// news again, and the longest-idle ones over the limit.
+// news again, and over the limit, the longest-idle ones of the workload that
+// reported the most.
 func (st *State) forget(reported map[mesh.TrafficPair]bool, now time.Time) {
 	st.Edges = slices.DeleteFunc(st.Edges, func(e Edge) bool {
 		return now.Sub(e.LastSeen) > forgetAfter && !reported[e.TrafficPair]
 	})
-	if over := len(st.Edges) - maxEdges; over > 0 {
-		slices.SortStableFunc(st.Edges, func(a, b Edge) int { return a.LastSeen.Compare(b.LastSeen) })
-		st.Edges = slices.Delete(st.Edges, 0, over)
+	for len(st.Edges) > maxEdges {
+		reporter := func(e Edge) string { return e.Reporter() }
+		most := heaviest(st.Edges, reporter)
+		var of []Edge
+		for _, e := range st.Edges {
+			if reporter(e) == most {
+				of = append(of, e)
+			}
+		}
+		slices.SortStableFunc(of, func(a, b Edge) int { return a.LastSeen.Compare(b.LastSeen) })
+		drop := map[mesh.TrafficPair]bool{}
+		for _, e := range of[:len(of)/10+1] {
+			drop[e.TrafficPair] = true
+		}
+		st.Edges = slices.DeleteFunc(st.Edges, func(e Edge) bool { return drop[e.TrafficPair] })
+		st.DroppedAt = now
 	}
+}
+
+// reporter is the workload whose proxy the event came from, or the first of
+// them.
+func (e Event) reporter() string {
+	if e.Kind == KindNewOutside {
+		return e.SourceNamespace + "/" + e.SourceWorkload
+	}
+	return e.Targets[0]
+}
+
+// heaviest returns the reporter with the most items. Dropping from that one
+// keeps a workload that makes things up from pushing out what others report.
+func heaviest[T any](items []T, reporter func(T) string) string {
+	n := map[string]int{}
+	var most string
+	for _, it := range items {
+		r := reporter(it)
+		if n[r]++; n[r] > n[most] {
+			most = r
+		}
+	}
+	return most
 }

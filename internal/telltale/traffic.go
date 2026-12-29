@@ -42,6 +42,7 @@ func NewTrafficReport(t Traffic) *pb.TrafficReport {
 			DestinationNamespace: e.DestinationNamespace, DestinationWorkload: e.DestinationWorkload, Outside: e.Outside,
 			Encryption: encryptions[e.Encryption],
 			Requests:   e.Requests, Denied: e.Denied, NotFound: e.NotFound, Connections: e.Connections,
+			DeniedInBursts: e.DeniedInBursts, NotFoundInBursts: e.NotFoundInBursts,
 		})
 	}
 	r.Version = contentVersion(r)
@@ -88,6 +89,7 @@ func TrafficFromProto(r *pb.TrafficReport) (Traffic, error) {
 		seen[p] = true
 		t.Edges = append(t.Edges, mesh.TrafficEdge{TrafficPair: p, TrafficCounts: mesh.TrafficCounts{
 			Requests: e.GetRequests(), Denied: e.GetDenied(), NotFound: e.GetNotFound(), Connections: e.GetConnections(),
+			DeniedInBursts: e.GetDeniedInBursts(), NotFoundInBursts: e.GetNotFoundInBursts(),
 		}})
 	}
 	return t, nil

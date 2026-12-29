@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,8 +21,6 @@ var (
 	edgy = mesh.Proxy{Namespace: "istio-system", Pod: "gw-1", UID: "u-gw", Workload: "gw", Gateway: true}
 )
 
-func onlyShop(ns, name string) bool { return ns == "shop" && (name == "web" || name == "api") }
-
 // line is a sample as Istio 1.30 writes it, with the labels that matter.
 func line(n int, labels string) string {
 	return fmt.Sprintf("istio_requests_total{%s,destination_cluster=\"Kubernetes\"} %d\n", labels, n)
@@ -34,7 +33,7 @@ const (
 
 func one(t *testing.T, text string, p mesh.Proxy) (mesh.TrafficPair, mesh.TrafficCounts, bool) {
 	t.Helper()
-	got, err := parse(strings.NewReader(text), p, onlyShop)
+	got, _, err := parse(strings.NewReader(text), p, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +41,7 @@ func one(t *testing.T, text string, p mesh.Proxy) (mesh.TrafficPair, mesh.Traffi
 		t.Fatalf("got %v", got)
 	}
 	for k, v := range got {
-		return k, v, true
+		return k.TrafficPair, v, true
 	}
 	return mesh.TrafficPair{}, mesh.TrafficCounts{}, false
 }
@@ -77,9 +76,6 @@ func TestParse(t *testing.T) {
 	src := func(ns, wl, service, name string) string {
 		return fmt.Sprintf(`reporter="source",destination_workload_namespace=%q,destination_workload=%q,destination_service=%q,destination_service_name=%q,response_code="404"`, ns, wl, service, name)
 	}
-	if pair, _, found := one(t, line(1, src("shop", "api", "api.shop.svc.cluster.local", "api")), web); found {
-		t.Errorf("counted twice: %+v", pair)
-	}
 	if pair, _, _ := one(t, line(1, src("legacy", "old", "old.legacy.svc.cluster.local", "old")), web); pair.DestinationWorkload != "old" || pair.SourceWorkload != "web" {
 		t.Errorf("destination without a proxy: %+v", pair)
 	}
@@ -88,6 +84,15 @@ func TestParse(t *testing.T) {
 	}
 	if pair, _, _ := one(t, line(1, src("unknown", "unknown", "unknown", "unknown")), edgy); pair.DestinationWorkload != "gw" || pair.SourceWorkload != "" {
 		t.Errorf("no route at a gateway: %+v", pair)
+	}
+	// The service had no pod to answer: not a call, and nothing outside.
+	down := strings.ReplaceAll(src("unknown", "unknown", "api.shop.svc.cluster.local", "api"), `"404"`, `"503"`) + `,destination_service_namespace="shop",response_flags="UH"`
+	if pair, _, found := one(t, line(1, down), web); found {
+		t.Errorf("a service without pods: %+v", pair)
+	}
+	entry := src("unknown", "unknown", "pay.example.com", "pay.example.com") + `,destination_service_namespace="shop",response_flags="-"`
+	if pair, _, _ := one(t, line(1, entry), web); pair.Outside != "pay.example.com" {
+		t.Errorf("a ServiceEntry: %+v", pair)
 	}
 	tcp := `istio_tcp_connections_opened_total{reporter="source",destination_workload="unknown",destination_service="unknown",destination_service_name="PassthroughCluster"} 4` + "\n"
 	if pair, n, _ := one(t, tcp, web); pair.Outside != "unknown" || n.Connections != 4 {
@@ -100,7 +105,7 @@ func TestParseRefusesGarbage(t *testing.T) {
 		`istio_requests_total{a="b} 1`, `istio_requests_total{a="b"} x`, `istio_requests_total{a="b"} -1`, `istio_requests_total{a="b"}`,
 		`istio_requests_total{a="b"} NaN`, `istio_requests_total{`, `istio_requests_total{x="` + strings.Repeat("y", maxLine) + `"} 1`,
 	} {
-		if got, err := parse(strings.NewReader(s), api, onlyShop); err == nil {
+		if got, _, err := parse(strings.NewReader(s), api, nil); err == nil {
 			t.Errorf("%.40q: accepted as %v", s, got)
 		}
 	}
@@ -177,17 +182,103 @@ func TestReaderCountsOnlyWhatHappensWhileItRuns(t *testing.T) {
 	}
 }
 
-func TestReaderIsBounded(t *testing.T) {
+func TestReaderUsesTheCallersCountOnlyWithoutADestinationProxy(t *testing.T) {
 	out := map[string]string{}
 	r, s := newReader(out)
-	var b strings.Builder
-	for i := range maxEdges + 10 {
-		b.WriteString(line(1, fmt.Sprintf(`reporter="source",destination_workload="unknown",destination_service="host-%d",destination_service_name="PassthroughCluster",response_code="200"`, i)))
+	ctx := context.Background()
+	bySource := func(n int) string {
+		return line(n, `reporter="source",destination_workload_namespace="shop",destination_workload="api",destination_service="api.shop.svc.cluster.local",destination_service_name="api",response_code="404"`)
 	}
-	out[web.UID] = b.String()
-	r.SetProxies([]mesh.Proxy{web})
-	r.round(context.Background())
+	caller, dest := web, api
+	caller.StartedAt, dest.StartedAt = r.started.Add(time.Second), r.started.Add(time.Second)
+	out[caller.UID], out[dest.UID] = bySource(5000), line(5000, fromWeb+`,response_code="404"`)
+	r.SetProxies([]mesh.Proxy{caller, dest})
+	r.round(ctx)
+	if len(s.last.Edges) != 1 || s.last.Edges[0].Requests != 5000 {
+		t.Fatalf("counted twice: %v", s.last.Edges)
+	}
+	// The destination's only pod goes away. The caller's count takes over
+	// from here, without what was counted before.
+	r.SetProxies([]mesh.Proxy{caller})
+	out[caller.UID] = bySource(5003)
+	r.round(ctx)
+	var total uint64
+	for _, e := range s.last.Edges {
+		total += e.Requests
+	}
+	if total != 5003 {
+		t.Errorf("total = %d, want 5003: %v", total, s.last.Edges)
+	}
+}
+
+func TestBurstsAreRatesSinceTheProxyWasRead(t *testing.T) {
+	out := map[string]string{}
+	r, s := newReader(out)
+	ctx := context.Background()
+	p := api
+	p.StartedAt = r.started.Add(time.Second)
+	r.SetProxies([]mesh.Proxy{p})
+	read := func(total int) uint64 {
+		out[p.UID] = line(total, fromWeb+`,response_code="403"`)
+		r.round(ctx)
+		return s.last.Edges[0].DeniedInBursts
+	}
+	if got := read(deniedPerMinute - 1); got != 0 {
+		t.Errorf("below the limit: %d", got)
+	}
+	if got := read(2*deniedPerMinute - 1); got != deniedPerMinute {
+		t.Errorf("a burst: %d", got)
+	}
+	// 60 refusals in an hour without a reading are one a minute.
+	r.pods[p.UID].readAt = time.Now().Add(-time.Hour)
+	if got := read(2*deniedPerMinute + 59); got != deniedPerMinute {
+		t.Errorf("spread over an hour: %d", got)
+	}
+}
+
+func TestTheFirstReadingDoesntWait(t *testing.T) {
+	r, _ := newReader(map[string]string{})
+	reported := make(chan struct{}, 1)
+	r.Sink, r.Interval = sinkFunc(func(*pb.TrafficReport) { reported <- struct{}{} }), time.Hour
+	go r.Run(t.Context())
+	r.SetProxies(nil)
+	r.SetProxies(nil)
+	select {
+	case <-reported:
+	case <-time.After(5 * time.Second):
+		t.Error("no report")
+	}
+}
+
+type sinkFunc func(*pb.TrafficReport)
+
+func (f sinkFunc) SubmitTraffic(r *pb.TrafficReport) { f(r) }
+
+func hosts(prefix string, n int) string {
+	var b strings.Builder
+	for i := range n {
+		b.WriteString(line(1, fmt.Sprintf(`reporter="source",destination_workload="unknown",destination_service="%s-%d",destination_service_name="PassthroughCluster",response_code="200"`, prefix, i)))
+	}
+	return b.String()
+}
+
+func TestOneProxyCantCrowdOutTheOthers(t *testing.T) {
+	out := map[string]string{}
+	r, s := newReader(out)
+	good, bad := api, web
+	out[good.UID] = line(1, fromWeb+`,response_code="200"`)
+	r.SetProxies([]mesh.Proxy{good, bad})
+	for round := range 30 { // new names every time, and the old ones again
+		out[bad.UID] = hosts(fmt.Sprint("r", round), 5000) + hosts(fmt.Sprint("r", round-1), 5000)
+		r.round(context.Background())
+		if n := len(r.pods[bad.UID].last); n > 2*maxPerProxy {
+			t.Fatalf("round %d: %d pairs kept for one proxy", round, n)
+		}
+	}
 	if len(s.last.Edges) > maxEdges || !s.last.Truncated {
 		t.Errorf("%d edges, truncated %t", len(s.last.Edges), s.last.Truncated)
+	}
+	if !slices.ContainsFunc(s.last.Edges, func(e *pb.TrafficEdge) bool { return e.DestinationWorkload == "api" }) {
+		t.Error("the other workload's edge is gone")
 	}
 }
