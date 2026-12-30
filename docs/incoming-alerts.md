@@ -102,7 +102,7 @@ An alerting rule that sums over everything loses these labels. This one keeps th
 | Possible causes | There are problems in the same namespace, or in `istio-system`, which can affect every workload |
 | Nothing found | A scan since the alert shows no problem that fits. Look elsewhere, such as at the application |
 | Checking | No problem found so far, but the agent hasn't confirmed a scan from after the alert. This takes up to 6 minutes, or until the next scan if the cluster has a [schedule](cost-and-schedules.md#scan-less-often) |
-| Could not check | The cluster's agent isn't connected, or the alert ended or wasn't repeated before talam knew |
+| Could not check | The cluster's agent isn't connected or can't scan, or the alert ended or wasn't repeated before talam knew |
 
 - **talam keeps looking** while the alert fires, for up to 24 hours after it was last sent. A problem that shows up later is added. One that is fixed stays listed, as resolved.
 - **"Nothing found" isn't "all is well".** It covers [what talam's analyzers check](api/analyzer-catalog.md), and nothing else. Some checks wait before they report: a Service without ready pods counts as a problem only after a grace period, so it can show up some minutes after the alert.

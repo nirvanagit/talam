@@ -244,6 +244,12 @@ func TestNothingFoundSaysWhatWasLookedAt(t *testing.T) {
 	l.scan = &old
 	id := l.send("firing", "web")
 	l.after(time.Hour)
+	l.want(id, api.DiagnosisUnknown, "", 0)
+	recent := l.now.Add(-2 * time.Hour)
+	l.scan = &recent
+	id = l.send("firing", "web2")
+	recent = l.now.Add(-time.Second)
+	l.after(5 * time.Minute)
 	l.want(id, api.DiagnosisChecking, "", 0)
 	l.scan, l.failed = nil, []string{"istio.x"}
 	l.after(time.Second)
@@ -260,7 +266,7 @@ func TestNothingFoundSaysWhatWasLookedAt(t *testing.T) {
 // A sender that gives no time, or a wrong one, repeats an alert. That isn't a
 // new firing each time.
 func TestRepeatsWithoutAUsableTimeAreOneFiring(t *testing.T) {
-	for name, at := range map[string]time.Time{"none": {}, "future": time.Now().AddDate(1, 0, 0)} {
+	for name, at := range map[string]time.Time{"none": {}, "future": time.Now().AddDate(1, 0, 0), "soon": time.Now().Add(20 * time.Minute)} {
 		l := newAlertLab(t)
 		l.fail = errors.New("boom")
 		ingest(l.s, "a", []mesh.Finding{finding("a", "x", "web", l.now)})

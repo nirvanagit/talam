@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -138,17 +139,30 @@ type Target struct {
 // Empty reports whether the labels say nothing about where the trouble is.
 func (t Target) Empty() bool { return len(t.Namespaces) == 0 && len(t.Names) == 0 }
 
-// TargetOf reads the labels that Kubernetes and Istio metrics carry.
-func TargetOf(labels map[string]string) Target { return targetOf(labels, true) }
+// perPod are labels that differ between the pods of one workload. On an alert
+// that names no pod they can be what it is about, such as a node.
+var perPod = []string{"instance", "node", "nodename", "pod_ip", "host_ip", "uid", "id", "container_id"}
 
-// Subject identifies what an alert is about without the names of single pods.
-// Ten pods of one Deployment that raise the same alert have the same subject.
+// Subject identifies an alert by its labels, with each pod's owner in place of
+// the pod. Ten pods of one Deployment that raise the same alert have the same
+// subject; alerts that differ in anything else, such as the response code,
+// don't.
 func Subject(labels map[string]string) string {
-	b, _ := json.Marshal([]any{labels["alertname"], targetOf(labels, false)})
+	out := maps.Clone(labels)
+	for _, l := range podLabels {
+		if owner := podOwner(labels[l]); owner != "" {
+			out[l] = owner
+			for _, x := range perPod {
+				delete(out, x)
+			}
+		}
+	}
+	b, _ := json.Marshal(out) // sorts the keys
 	return string(b)
 }
 
-func targetOf(labels map[string]string, pods bool) Target {
+// TargetOf reads the labels that Kubernetes and Istio metrics carry.
+func TargetOf(labels map[string]string) Target {
 	var t Target
 	value := func(l string) string {
 		if labels[l] == "unknown" { // as Istio's metrics say
@@ -194,12 +208,8 @@ func targetOf(labels map[string]string, pods bool) Target {
 		}
 	}
 	for _, l := range podLabels {
-		pod := value(l)
-		owner := podOwner(pod)
-		if pods || owner == "" {
-			add(pod, namespaces[0])
-		}
-		add(owner, namespaces[0])
+		add(value(l), namespaces[0])
+		add(podOwner(value(l)), namespaces[0])
 	}
 	return t
 }

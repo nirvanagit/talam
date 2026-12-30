@@ -104,4 +104,18 @@ func TestPodsOfOneWorkloadAreOneSubject(t *testing.T) {
 	if of("A", "web-7d9f8b6c5d-x2x9p") == of("B", "web-7d9f8b6c5d-x2x9p") || of("A", "web-7d9f8b6c5d-x2x9p") == of("A", "api-7d9f8b6c5d-x2x9p") {
 		t.Error("another alert or workload is the same subject")
 	}
+	with := func(k, v string) string {
+		return Subject(map[string]string{"alertname": "A", "namespace": "shop", "service": "web", k: v})
+	}
+	for _, l := range []string{"response_code", "rulename", "container", "node", "instance"} {
+		if with(l, "a") == with(l, "b") {
+			t.Errorf("alerts with another %s are the same subject", l)
+		}
+	}
+	scraped := func(pod, ip string) string {
+		return Subject(map[string]string{"alertname": "A", "pod": pod, "instance": ip, "node": ip})
+	}
+	if scraped("web-7d9f8b6c5d-x2x9p", "10.0.0.1") != scraped("web-7d9f8b6c5d-b4b4b", "10.0.0.2") {
+		t.Error("the address of a pod makes it another subject")
+	}
 }
