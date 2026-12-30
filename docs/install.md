@@ -221,6 +221,8 @@ It can also work the other way round: your monitoring calls talam when an alert 
 
 Apply the newer release's `talam-crds.yaml` and `talam-install.yaml` the same way. Read its [changelog](changelog.md) entry first: some releases need RBAC applied before the new images roll out. talam-server's state is on its PersistentVolumeClaim and survives the upgrade.
 
+`talam-install.yaml` puts back talam's own settings. If you changed talam-server's `args` or `replicas`, or added a Secret's name to its Role, make those changes again right after. On a cluster that only runs an agent, delete the `talam-server` Deployment again. Upgrade `talamctl` too.
+
 ### Upgrade from v0.1.0
 
 This version changes how everything connects to talam-server, and renames `MeshDiagnostics` to `TalamAgent`. Incidents, proposals and history are kept.
