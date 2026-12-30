@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +24,8 @@ import (
 var gvrModelBinding = schema.GroupVersionResource{
 	Group: v1alpha1.GroupName, Version: "v1alpha1", Resource: "modelbindings",
 }
+
+var regionName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // BindingResolver watches a ModelBinding custom resource and builds the
 // Provider it describes — the Kubernetes-native way to pick which LLM
@@ -149,13 +153,25 @@ func (r *BindingResolver) markStarted() {
 	r.started = true
 }
 
+// settingsOf is what makes two providers the same: everything the ModelBinding
+// and its Secret say, but not a client that a provider made for itself.
+func settingsOf(p Provider) any {
+	if s, ok := p.(interface{ settings() any }); ok {
+		return s.settings()
+	}
+	return p
+}
+
 // set reports whether p differs from the current provider, in anything
-// including its key.
+// including its key. If it doesn't, the current one stays, with its client.
 func (r *BindingResolver) set(p Provider) bool {
 	r.mu.Lock()
-	changed := !reflect.DeepEqual(r.current, p)
+	changed := !reflect.DeepEqual(settingsOf(r.current), settingsOf(p))
 	first := !r.started
-	r.current, r.started = p, true
+	if changed {
+		r.current = p
+	}
+	r.started = true
 	r.mu.Unlock()
 	if changed && !first && r.OnChange != nil {
 		r.OnChange()
@@ -167,6 +183,16 @@ func (r *BindingResolver) build(ctx context.Context, u *unstructured.Unstructure
 	provider, _, _ := unstructured.NestedString(u.Object, "spec", "provider")
 	model, _, _ := unstructured.NestedString(u.Object, "spec", "model")
 	baseURL, _, _ := unstructured.NestedString(u.Object, "spec", "baseURL")
+	region, _, _ := unstructured.NestedString(u.Object, "spec", "region")
+	project, _, _ := unstructured.NestedString(u.Object, "spec", "project")
+	secretName, _, _ := unstructured.NestedString(u.Object, "spec", "apiKeySecretRef", "name")
+	invalid := func(format string, args ...any) error {
+		return fmt.Errorf("ModelBinding %q: provider %s "+format, append([]any{u.GetName(), provider}, args...)...)
+	}
+	// It becomes part of the host that credentials are sent to.
+	if region != "" && !regionName.MatchString(region) {
+		return nil, invalid("has an invalid region %q", region)
+	}
 
 	switch provider {
 	case "", "anthropic":
@@ -175,11 +201,18 @@ func (r *BindingResolver) build(ctx context.Context, u *unstructured.Unstructure
 			return nil, err
 		}
 		p := NewAnthropic()
+		if baseURL != "" {
+			// The server's own ANTHROPIC_API_KEY is for Anthropic only.
+			p.BaseURL, p.APIKey = baseURL, ""
+		}
 		if key != "" {
 			p.APIKey = key
 		}
 		if model != "" {
 			p.Model = model
+		}
+		if p.APIKey == "" && baseURL != "" {
+			return nil, invalid("needs an apiKeySecretRef that holds a key for its baseURL")
 		}
 		if p.APIKey == "" {
 			return nil, fmt.Errorf("ModelBinding %q: provider anthropic needs apiKeySecretRef or ANTHROPIC_API_KEY", u.GetName())
@@ -194,6 +227,40 @@ func (r *BindingResolver) build(ctx context.Context, u *unstructured.Unstructure
 			return nil, fmt.Errorf("ModelBinding %q: provider openai-compatible requires baseURL", u.GetName())
 		}
 		return &OpenAICompatible{BaseURL: baseURL, APIKey: key, Model: model}, nil
+	case "amazon-bedrock":
+		key, err := r.secretKey(ctx, u)
+		if err != nil {
+			return nil, err
+		}
+		// Not to be mistaken for "use the role".
+		if secretName != "" && key == "" {
+			return nil, invalid("finds nothing under apiKeySecretRef's key in Secret %q", secretName)
+		}
+		if model == "" {
+			return nil, invalid("requires model, such as global.anthropic.claude-sonnet-5")
+		}
+		if region == "" { // EKS sets it for a service account with a role
+			region = os.Getenv("AWS_REGION")
+		}
+		if region == "" {
+			return nil, invalid("requires region")
+		}
+		return &Bedrock{BedrockSettings: BedrockSettings{Region: region, Model: model, APIKey: key, BaseURL: baseURL}}, nil
+	case "google-vertex":
+		key, err := r.secretKey(ctx, u)
+		if err != nil {
+			return nil, err
+		}
+		if secretName != "" && key == "" {
+			return nil, invalid("finds nothing under apiKeySecretRef's key in Secret %q", secretName)
+		}
+		if model == "" || project == "" {
+			return nil, invalid("requires model and project")
+		}
+		if region == "" {
+			region = "global"
+		}
+		return &Vertex{VertexSettings: VertexSettings{Project: project, Region: region, Model: model, Key: key, BaseURL: baseURL}}, nil
 	case "claude-cli":
 		return NewClaudeCLI(), nil
 	default:

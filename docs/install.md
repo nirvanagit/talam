@@ -124,6 +124,8 @@ spec:
 YAML
 ```
 
+To use Amazon Bedrock, Google Vertex AI, Azure, OpenAI or a model you host instead, see [Choose an LLM provider](llm-providers.md).
+
 talam-server can read only the Secret its Role names, `talam-llm-credentials`. If your `ModelBinding` uses another name, add it to `resourceNames` in the `talam-server` Role.
 
 talam-server picks up a `ModelBinding` within 30 seconds. Wait that long before the next step, so that the first incidents are explained right away. talam retries [explanations that failed](cost-and-schedules.md#when-an-llm-call-fails).

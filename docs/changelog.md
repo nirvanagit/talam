@@ -12,11 +12,13 @@ Apply the new `talam-crds.yaml`, then the new `talam-install.yaml`. Agents resta
 
 ### Added
 
+- **Use the LLM through your own cloud** ([guide](llm-providers.md), [ADR-0021](decisions/0021-managed-llm-services.md)). The `ModelBinding` has two new providers, `amazon-bedrock` and `google-vertex`. With an IAM role on EKS or Workload Identity on GKE, no key is stored at all; a Bedrock API key or a Google service account key works too. Claude in Microsoft Foundry works with `provider: anthropic` and a `baseURL`. One Secret can hold a key for each provider. To use it, apply the new `talam-crds.yaml`.
 - **talam looks for the cause of alerts from your monitoring.** Let Prometheus Alertmanager or Grafana call `POST /v1/diagnoses` when an alert fires. talam compares it with the problems it found in that cluster, asks the LLM whether one of them explains the alert, and shows the result on the new **Diagnoses** page. It is off until you create a token with the new role `alerter`, which can send alerts and nothing else. Alerts use at most half of the daily LLM limit ([guide](incoming-alerts.md), [ADR-0020](decisions/0020-diagnose-incoming-alerts.md)).
 - **The documentation is on the [website](https://nirvanagit.github.io/talam/docs/),** in the same design, with a menu and on small screens too. New there: a [REST API and metrics reference](api/rest-api.md). Links in the install files and in the operator's messages now lead to the website.
 
 ### Changed
 
+- **`baseURL` now has an effect with `provider: anthropic`.** It was ignored. If your `ModelBinding` has one, remove it, unless it is the address you want. With it, `apiKeySecretRef` is required, so that the server's `ANTHROPIC_API_KEY` isn't sent there.
 - **Agents run an exact build.** `talam-install.yaml` now gives the operator the agent's image with its digest, as it already did for the operator and the server. Until now the agent was started by its version tag. **If you change the operator's image yourself,** for a new version or your own registry, change `-agent-image` in its Deployment too, or agents stay on the old one. A `spec.agentImage` still wins.
 - **The agent no longer uses Kubernetes' deprecated `Endpoints` API.** It finds the API server's address, for the blast radius, in `EndpointSlice` objects. Its permission to read `endpoints` is replaced by one for `endpointslices`. An older agent kept with `spec.agentImage` shows "unknown" for access to the Kubernetes API until it is upgraded.
 
