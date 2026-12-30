@@ -236,7 +236,7 @@ func (o *Orchestrator) RunRetries(ctx context.Context) {
 // gets no reply: during an outage the other incidents would only fail too.
 func (o *Orchestrator) retryDue(ctx context.Context, now time.Time) {
 	l, known := o.limits()
-	if !known {
+	if !known || o.Store.Durable() != nil { // a call that can't be counted isn't made
 		return
 	}
 	due := o.Store.dueLLMRetries(l, now)

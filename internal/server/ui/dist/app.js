@@ -598,7 +598,7 @@ async function refresh() {
       ['Failing policies', nonCompliant],
       ['Vulnerable clusters', security.clusters.filter((c) => [...c.versions, ...c.kubernetes].some((v) => v.verdict === 'Affected')).length],
     ].map(([l, n]) => h('div', { class: 'stat' }, h('div', { class: 'n' }, n ?? 0), h('div', { class: 'l' }, l))));
-    if (changed('incidents', [incidents, selectedIncident])) renderIncidents(incidents);
+    if (changed('incidents', [incidents, selectedIncident, llm.held, llm.callsPerDay, llm.nextRun])) renderIncidents(incidents);
     if (changed('proposals', proposals)) renderProposals(proposals);
     if (changed('compliance', compliance)) renderCompliance(compliance);
     if (changed('policies', policies)) renderPolicies(policies);

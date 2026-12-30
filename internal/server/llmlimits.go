@@ -18,10 +18,12 @@ type LLMUsage struct {
 	Calls int    `json:"calls,omitempty"`
 }
 
-func (s *Store) callsLocked(day string) int {
-	// A day before the counted one means that the clock or the time zone
-	// moved back. That must not start a new count.
-	if day > s.LLMUsage.Day {
+func (s *Store) callsLocked(l llm.Limits, now time.Time) int {
+	// A day just before the counted one means that the clock or the time zone
+	// moved back, which must not start a new count. A counted day further
+	// ahead comes from a clock that was wrong, and would block every call
+	// until then.
+	if l.Day(now) > s.LLMUsage.Day || s.LLMUsage.Day > l.Day(now.AddDate(0, 0, 2)) {
 		return 0
 	}
 	return s.LLMUsage.Calls
@@ -31,7 +33,7 @@ func (s *Store) callsLocked(day string) int {
 func (s *Store) LLMCallsLeft(l llm.Limits, now time.Time) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return max(0, l.CallsPerDay-s.callsLocked(l.Day(now)))
+	return max(0, l.CallsPerDay-s.callsLocked(l, now))
 }
 
 // TakeLLMCall counts a call that is about to be made, or returns llm.ErrLimit
@@ -40,13 +42,17 @@ func (s *Store) LLMCallsLeft(l llm.Limits, now time.Time) int {
 func (s *Store) TakeLLMCall(l llm.Limits, leave int, now time.Time) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	day := l.Day(now)
-	calls := s.callsLocked(day)
+	calls := s.callsLocked(l, now)
 	if calls+1+leave > l.CallsPerDay {
 		return llm.ErrLimit
 	}
-	s.LLMUsage = LLMUsage{Day: max(day, s.LLMUsage.Day), Calls: calls + 1}
+	old, day := s.LLMUsage, l.Day(now)
+	if calls > 0 {
+		day = max(day, old.Day)
+	}
+	s.LLMUsage = LLMUsage{Day: day, Calls: calls + 1}
 	if s.persistLocked(); s.persistErr != nil {
+		s.LLMUsage = old // it won't be made
 		return fmt.Errorf("%w: a call that can't be counted isn't made: %w", llm.ErrLimit, s.persistErr)
 	}
 	return nil
@@ -92,14 +98,22 @@ func evidenceKey(findings []mesh.Finding) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// llmAnswered reports whether the LLM has already dealt with exactly what the
-// incident's newest scan found.
-func (s *Store) llmAnswered(inc api.Incident) bool {
+// keepLLMAnswer reports whether the LLM has already dealt with exactly what
+// the incident's newest scan found. If so, nothing is left to wait for.
+func (s *Store) keepLLMAnswer(inc api.Incident) bool {
 	key := evidenceKey(latestFindings(inc.Findings))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a, cur := s.LLMAnswers[inc.ID], s.Incidents[inc.ID]
-	return key != "" && a != nil && a.Done && a.Evidence == key && cur != nil && cur.Explanation != ""
+	if key == "" || a == nil || !a.Done || a.Evidence != key || cur == nil || cur.Explanation == "" {
+		return false
+	}
+	// The incident may have been back with other evidence in between, and
+	// gone again before its turn.
+	delete(s.LLMRetries, inc.ID)
+	cur.ExplanationPending = false
+	s.persistLocked()
+	return true
 }
 
 func (s *Store) setLLMAnswer(incidentID, evidence string) {
@@ -133,7 +147,7 @@ func (o *Orchestrator) LLMStatus(now time.Time, allowed func(cluster string) boo
 	left := o.Store.LLMCallsLeft(l, now)
 	st := api.LLMStatus{CallsPerDay: l.CallsPerDay, Held: !known}
 	o.Store.mu.Lock()
-	st.CallsToday = o.Store.callsLocked(l.Day(now))
+	st.CallsToday = o.Store.callsLocked(l, now)
 	for id, r := range o.Store.LLMRetries {
 		if inc := o.Store.Incidents[id]; !r.Queued.IsZero() && inc != nil && inc.State == api.IncidentOpen && allowed(incidentCluster(*inc)) {
 			st.Waiting++

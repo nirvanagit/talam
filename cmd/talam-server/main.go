@@ -89,7 +89,10 @@ func main() {
 		os.Exit(1)
 	}
 	// Before the leader election, so that a mistake shows on a standby too.
-	advisoryTimes := readTimes(log, "advisories", *advisoryInterval, *advisorySchedule, *timeZone, time.Minute)
+	var advisoryTimes schedule.Schedule
+	if *watchAdvisories {
+		advisoryTimes = readTimes(log, "advisories", *advisoryInterval, *advisorySchedule, *timeZone, time.Minute)
+	}
 	threatFoxTimes := readTimes(log, "threatfox", *threatFoxInterval, *threatFoxSchedule, *timeZone, 5*time.Minute)
 	if *testAlert != "" {
 		if err := alerts.Test(context.Background(), *alertsDir, *testAlert, *consoleURL); err != nil {

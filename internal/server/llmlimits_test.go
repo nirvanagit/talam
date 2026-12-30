@@ -114,8 +114,14 @@ func TestCallThatCannotBeCountedIsNotMade(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "store.json")
 	s, _, _ := retrySetup(t, path, &scriptedLLM{}, "a")
 	s.Close()
-	if s.TakeLLMCall(llm.Limits{CallsPerDay: 5}, 0, time.Now()) == nil {
-		t.Error("the call was allowed without a record on disk")
+	l := llm.Limits{CallsPerDay: 5}
+	for range 10 {
+		if s.TakeLLMCall(l, 0, time.Now()) == nil {
+			t.Error("the call was allowed without a record on disk")
+		}
+	}
+	if left := s.LLMCallsLeft(l, time.Now()); left != 5 {
+		t.Errorf("%d calls left: those that weren't made were counted", left)
 	}
 }
 
@@ -272,5 +278,50 @@ func TestSameEvidenceIsExplainedOnce(t *testing.T) {
 	o.Handle(ctx, back(map[string]any{"new": "evidence"}))
 	if p.explains != 4 {
 		t.Errorf("explains = %d, want 4", p.explains)
+	}
+}
+
+// A clock that was years ahead for a moment must not stop the LLM for years.
+func TestCountRecoversFromAWrongClock(t *testing.T) {
+	s, _, _ := retrySetup(t, "", &scriptedLLM{}, "a")
+	l, now := llm.Limits{CallsPerDay: 2}, time.Now()
+	_ = s.TakeLLMCall(l, 0, now.AddDate(3, 0, 0))
+	for i, want := range []bool{true, true, false} {
+		if ok := s.TakeLLMCall(l, 0, now) == nil; ok != want {
+			t.Errorf("call %d allowed = %t", i+1, ok)
+		}
+	}
+	if err := s.TakeLLMCall(l, 0, now.AddDate(0, 0, 1)); err != nil {
+		t.Errorf("the next day: %v", err)
+	}
+}
+
+// Explained for A, back with B while the schedule holds the LLM back, and then
+// back with A: the explanation is right again, and nothing is waited for.
+func TestBackToExplainedEvidenceStopsWaiting(t *testing.T) {
+	for _, dropped := range []bool{false, true} {
+		p := &scriptedLLM{}
+		s, o, news := retrySetup(t, "", p, "x")
+		ctx := context.Background()
+		o.Handle(ctx, news)
+		l := &llm.Limits{CallsPerDay: 100, Schedule: daily(t, "0 6 * * *")}
+		limit(o, l, time.Now)
+		f := news[0].Findings[0]
+		evidence := f.RawEvidence
+		for i, ev := range []map[string]any{{"b": 1}, evidence} {
+			ingest(s, "c1", nil)
+			if dropped {
+				o.retryDue(ctx, time.Now()) // forgets resolved incidents
+			}
+			f.DetectedAt, f.RawEvidence = time.Now().Add(time.Duration(i+1)*time.Minute), ev
+			o.Handle(ctx, ingest(s, "c1", []mesh.Finding{f}))
+			if inc, _ := s.GetIncident(news[0].ID); inc.ExplanationPending != (i == 0) {
+				t.Errorf("step %d: pending = %t", i, inc.ExplanationPending)
+			}
+		}
+		o.retryDue(ctx, later(50))
+		if p.explains != 1 {
+			t.Errorf("explains = %d", p.explains)
+		}
 	}
 }

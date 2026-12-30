@@ -49,7 +49,7 @@ func (o *Orchestrator) process(ctx context.Context, inc api.Incident) {
 	lock := o.lockFor(inc.ID)
 	lock.Lock()
 	defer lock.Unlock()
-	if o.Store.llmAnswered(inc) {
+	if o.Store.keepLLMAnswer(inc) {
 		o.Log.Info("the incident is back with the same evidence; keeping its explanation", "incident", inc.ID)
 		return
 	}

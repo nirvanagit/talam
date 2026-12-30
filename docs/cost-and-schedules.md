@@ -16,7 +16,7 @@ agent scans ──► server opens an incident ──► schedule reached? ─�
 |---|---|
 | An incident opens | 1 to explain it, 1 to propose a fix |
 | The same, in a cluster with [`llmFollowUps`](api/crds.md#talamagent) | Up to 3 more |
-| An incident comes back with the same evidence as before | None: talam keeps the explanation |
+| An incident comes back with the same evidence as before | None, if talam had finished with it: it keeps the explanation |
 | An incident comes back with other evidence | As if it were new, but no second proposal while there is one |
 | A call fails | [A few retries](components/server/README.md#when-an-llm-call-fails) |
 
@@ -87,4 +87,4 @@ A failed download is tried again after 15 minutes.
 
 Alerts are checked every 10 seconds, so that urgent ones aren't late. The email summary goes out at 08:00 UTC.
 
-When summer time begins, a run in the hour that is skipped doesn't happen that day.
+When summer time begins, a run in the hour that is skipped doesn't happen that day. When it ends, a run in the repeated hour happens twice.
