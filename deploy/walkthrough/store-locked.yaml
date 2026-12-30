@@ -1,4 +1,4 @@
-# Limits what each workload in store.yaml can reach. See docs/walkthroughs.md.
+# Limits what each workload in store.yaml can reach. See https://nirvanagit.github.io/talam/docs/walkthroughs/.
 # For a test cluster only: number 1 cuts off every client outside the mesh.
 #
 # 1. The whole mesh accepts mutual TLS only, so every caller proves who it is.

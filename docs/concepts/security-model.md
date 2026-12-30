@@ -1,5 +1,7 @@
 # Security model
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/concepts/security-model/)._
+
 **Related:** reads [`ADR-0001`](../decisions/0001-server-agent-operator-split.md), [`ADR-0007`](../decisions/0007-agent-never-applies-remediation.md), [`ADR-0011`](../decisions/0011-mesh-policies-and-compliance.md), [`ADR-0012`](../decisions/0012-fleet-console-and-investigation-trace.md), [`ADR-0013`](../decisions/0013-vulnerability-watch.md), [`ADR-0014`](../decisions/0014-blast-radius.md), [`ADR-0016`](../decisions/0016-alerts.md); read by [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`finding-and-incident.md`](finding-and-incident.md)
 
 The server/agent/operator split ([ADR-0001](../decisions/0001-server-agent-operator-split.md)) exists partly to keep trust boundaries small and legible. These mechanisms enforce it:

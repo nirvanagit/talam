@@ -1,5 +1,7 @@
 # Guides
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/guides/)._
+
 Step-by-step guides for common tasks with talam. New here? Start with the [user guide](user-guide.md). For every setting, see the [configuration reference](configuration.md).
 
 ## Quick Reference

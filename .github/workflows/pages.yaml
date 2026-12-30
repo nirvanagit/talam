@@ -1,11 +1,11 @@
 name: pages
 
-# Publishes site/ to https://nirvanagit.github.io/talam/. Needs Pages turned
-# on once: Settings > Pages > Source: GitHub Actions.
+# Publishes site/, and the user documentation from docs/, to
+# https://nirvanagit.github.io/talam/. Needs Pages turned on once: Settings > Pages > Source: GitHub Actions.
 on:
   push:
     branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yaml"]
+    paths: ["site/**", "docs/**", "tools/docsite/**", Makefile, ".github/workflows/pages.yaml"]
   workflow_dispatch:
 
 permissions: {}
@@ -16,23 +16,37 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: tools/docsite/go.mod
+          cache-dependency-path: tools/docsite/go.sum
+      - name: build the website
+        run: make website
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
+        with:
+          path: _site
+
+  # Separate, so that nothing built here can use the right to publish.
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
       pages: write
       id-token: write # deploy-pages proves which workflow is deploying
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
-        with:
-          path: site
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5

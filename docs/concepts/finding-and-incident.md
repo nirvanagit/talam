@@ -1,5 +1,7 @@
 # Finding and Incident
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/concepts/finding-and-incident/)._
+
 **Related:** reads [`analyzer-interface.md`](analyzer-interface.md), [`ADR-0010`](../decisions/0010-telltale-agent-server-protocol.md); read by [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`remediation-flow.md`](remediation-flow.md); see also [`../glossary/README.md`](../glossary/README.md), [`../api/crds.md`](../api/crds.md)
 
 ## Finding

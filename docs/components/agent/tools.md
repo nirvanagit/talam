@@ -1,5 +1,7 @@
 # The agent's tools
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/components/agent/tools/)._
+
 **Related:** reads [`ADR-0010`](../../decisions/0010-telltale-agent-server-protocol.md), [`ADR-0006`](../../decisions/0006-mcp-evidence-enrichment.md); links to [`README.md`](README.md), [`../server/README.md`](../server/README.md), [`../../api/crds.md`](../../api/crds.md#mcpserver), [`../../concepts/security-model.md`](../../concepts/security-model.md#tools-what-the-server-can-look-at)
 
 Before talam-server asks the LLM to explain an incident, it looks at the cluster again through read-only [MCP](https://modelcontextprotocol.io) tools that talam-agent serves. The calls travel over the connection the agent opened (the `Tools` RPC of [Telltale](../../decisions/0010-telltale-agent-server-protocol.md)), so they work in every cluster, and nothing needs to reach into one. In v0.1.0 this was a separate deployment, `talam-mesh-mcp`.

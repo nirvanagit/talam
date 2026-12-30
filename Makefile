@@ -14,6 +14,7 @@ KUBECTL := kubectl --context kind-$(KIND_CLUSTER)
 	kind-up kind-down istio-install \
 	deploy demo scenarios verify \
 	up down logs-server logs-agent \
+	website website-serve docs-diagrams \
 	clean
 
 ## --- Build & test (no cluster required) -----------------------------------
@@ -167,8 +168,19 @@ logs-agent:
 port-forward: ## Expose the console at https://localhost:8443 (sign in with the token in .telltale/api-admin.token)
 	$(KUBECTL) -n $(NAMESPACE) port-forward svc/talam-server 8443:8443
 
+## --- Website and its documentation -------------------------------------------
+
+website: ## Build the project website with the documentation into _site/; fails on a broken link
+	go -C tools/docsite run . -out $(CURDIR)/_site
+
+website-serve: website ## Build the website and show it at http://localhost:8000/talam/
+	go -C tools/docsite run . -serve $(CURDIR)/_site
+
+docs-diagrams: ## Draw the documentation's Mermaid diagrams for the website, after changing one
+	./tools/docsite/draw.sh
+
 clean:
-	rm -rf bin bin-host dist talam-server-store.json
+	rm -rf bin bin-host dist _site talam-server-store.json
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*## ' $(MAKEFILE_LIST) | sed 's/:.*## /|/' | sort | awk -F'|' '{printf "  %-16s %s\n", $$1, $$2}'

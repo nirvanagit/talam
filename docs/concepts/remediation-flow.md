@@ -1,5 +1,7 @@
 # Remediation flow
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/concepts/remediation-flow/)._
+
 **Related:** reads [`ADR-0003`](../decisions/0003-human-in-the-loop-remediation.md), [`ADR-0007`](../decisions/0007-agent-never-applies-remediation.md), [`ADR-0010`](../decisions/0010-telltale-agent-server-protocol.md), [`finding-and-incident.md`](finding-and-incident.md), [`security-model.md`](security-model.md); read by [`../components/server/README.md`](../components/server/README.md), [`../components/agent/README.md`](../components/agent/README.md), [`../api/crds.md`](../api/crds.md)
 
 talam never writes to a mesh resource, on its own initiative or anyone else's ([ADR-0007](../decisions/0007-agent-never-applies-remediation.md)). A human approves every proposed fix ([ADR-0003](../decisions/0003-human-in-the-loop-remediation.md)), and an **external system** applies it: a GitOps controller, a configuration pipeline, or a person running `kubectl`. talam's job ends at a reviewable patch pinned to the resource's version, and at recording what happened to it.

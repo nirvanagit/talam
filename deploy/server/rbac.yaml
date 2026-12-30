@@ -1,7 +1,7 @@
 # talam-server only needs to read its own configuration objects
 # (ModelBinding, TalamPolicy) and the Secrets they reference, in
 # its own namespace. It never touches mesh CRDs
-# (docs/concepts/security-model.md).
+# (https://nirvanagit.github.io/talam/docs/concepts/security-model/).
 #
 # Secrets are allowed by name only: the operator puts each co-located
 # agent's plaintext token in this namespace too (talam-agent-credentials),

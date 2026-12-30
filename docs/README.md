@@ -1,31 +1,17 @@
 # Documentation map
 
-talam's documentation lives entirely in markdown, organized in this folder. GitHub renders it natively — no build step, no external dependencies.
+**Using talam? Read the documentation on the [website](https://nirvanagit.github.io/talam/docs/).** This folder is its source, together with the notes for people who work on talam.
 
-## Quick Start
+- **On the website:** the pages listed in [`tools/docsite/pages.go`](../tools/docsite/pages.go), such as the user guide, the install guide and the reference pages. A merge to `main` publishes them.
+- **Only here:** the [architecture](architecture/overview.md), [components](components/), [decisions](decisions/README.md), [design system](design.md) and [how to contribute](contribute.md).
 
-New to talam? Start here:
+## Change a page of the website
 
-1. **[Getting Started](getting-started.md)** — Install, run your first scan, approve a remediation (5 min)
-   - **[Install a release](install.md)** — the published images on your own cluster
-   - **[User guide](user-guide.md)** — what talam does for you, page by page, with pictures
-   - **[Walkthroughs](walkthroughs.md)** — two complete stories to follow: a broken call, and a taken-over workload
-   - **[Configuration reference](configuration.md)** — every setting, policy check and analyzer
-2. **[Architecture Overview](architecture/overview.md)** — System design: operator, server, agent, incident/remediation flow
-3. **[Roadmap](roadmap.md)** — What's shipped, and what's next (multi-mesh, automatic approval, observability)
-4. **[Design System](design.md)** — Brand, colors, UI principles
+1. Edit the Markdown here. Write for a reader who has never seen the repository.
+2. `make website-serve` shows the result at http://localhost:8000/talam/. The build fails if a link, heading or picture doesn't exist, and so does CI.
+3. Changed a Mermaid diagram? Run `make docs-diagrams` and commit the picture it draws.
 
-## For Everyone Else
-
-- **[Guides](guides.md)** — kubectl recipes, common tasks, troubleshooting
-- **[Design System](design.md)** — Brand identity, colors, typography, visual principles
-- **[Roadmap](roadmap.md)** — What's coming: multi-mesh, automatic approval, observability, federation
-- **[Contribute](contribute.md)** — How to submit code, report bugs, add analyzers
-- **[Changelog](changelog.md)** — Release notes, breaking changes, security contact
-
-## Technical Deep Dives
-
-The documentation graph below organizes all technical details:
+For a new page, add it to `pages.go`, which is also the website's menu. "Related" blocks aren't shown on the website.
 
 ## Node types
 
@@ -81,4 +67,5 @@ The documentation graph below organizes all technical details:
 - [`api/crds.md`](api/crds.md)
 - [`api/analyzer-catalog.md`](api/analyzer-catalog.md)
 - [`api/policy-catalog.md`](api/policy-catalog.md) — built-in policy checks
+- [`api/rest-api.md`](api/rest-api.md) — endpoints, roles and metrics
 - [`glossary/README.md`](glossary/README.md)

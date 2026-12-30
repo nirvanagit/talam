@@ -1,5 +1,7 @@
 # Roadmap
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/roadmap/)._
+
 talam is in active development. Here's what's planned.
 
 ## v0.1 (v0.1.0, released 2026-12-28)

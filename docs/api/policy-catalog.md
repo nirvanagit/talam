@@ -1,5 +1,7 @@
 # Policy check catalog
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/api/policy-catalog/)._
+
 **Related:** reads [`../concepts/policy-and-compliance.md`](../concepts/policy-and-compliance.md), [ADR-0011](../decisions/0011-mesh-policies-and-compliance.md), [ADR-0014](../decisions/0014-blast-radius.md); read by [`crds.md`](crds.md#talampolicy), [`../components/agent/README.md`](../components/agent/README.md)
 
 Each row is one built-in implementation of `policy.Check` ([`internal/policy/istio`](../../internal/policy/istio/checks.go)), referenced from a `TalamPolicy` as `spec.check.id`. Adding a check means adding a row here plus an implementation registered in [`policyistio.All()`](../../internal/policy/istio/checks.go), with fixture tests.

@@ -1,5 +1,7 @@
 # Investigation trace
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/concepts/investigation-trace/)._
+
 **Related:** reads [ADR-0012](../decisions/0012-fleet-console-and-investigation-trace.md), [`finding-and-incident.md`](finding-and-incident.md), [`remediation-flow.md`](remediation-flow.md); read by [`../components/server/README.md`](../components/server/README.md), [`security-model.md`](security-model.md)
 
 Every incident carries a **trace**: the ordered record of how talam reached what it shows. It records what the agent reported, which MCP tools were called and what they returned, what the LLM was asked and answered, and who decided what. Open an incident in the console to see it as a timeline, or fetch it with:

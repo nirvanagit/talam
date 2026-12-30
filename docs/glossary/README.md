@@ -1,5 +1,7 @@
 # Glossary
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/glossary/)._
+
 **Related:** read by every node in this repo — link here on first use of a term rather than redefining it inline.
 
 **Agent** — the per-cluster component that collects mesh state and runs analyzers locally. See [`../components/agent/README.md`](../components/agent/README.md).

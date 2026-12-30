@@ -1,6 +1,6 @@
 # A baseline set of mesh policies. Apply on the cluster running talam-server,
 # in its namespace:  kubectl apply -f deploy/policies/baseline.yaml
-# See docs/api/policy-catalog.md for every check and its parameters.
+# See https://nirvanagit.github.io/talam/docs/api/policy-catalog/ for every check and its parameters.
 apiVersion: talam.dev/v1alpha1
 kind: TalamPolicy
 metadata:

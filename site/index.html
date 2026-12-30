@@ -129,7 +129,7 @@ footer h3{font-size:15px}
 <header><div class="in">
   <a class="logo" href="#top"><svg viewBox="0 0 48 48" width="32" height="32" aria-hidden="true"><path d="M12 14H36L24 36Z" stroke="#fff" stroke-width="2.5" fill="none"/><circle cx="12" cy="14" r="5.5" fill="#fff"/><circle cx="36" cy="14" r="5.5" fill="#67e8f9"/><circle cx="24" cy="36" r="5.5" fill="#5eead4"/></svg>talam</a>
   <nav aria-label="Main">
-    <a href="#how">How it works</a><a href="#finds">What it finds</a><a href="#vulnerabilities">Security</a><a href="#architecture">Architecture</a><a class="keep" href="#start">Get started</a><a class="keep" href="https://github.com/nirvanagit/talam">GitHub</a>
+    <a href="#how">How it works</a><a href="#finds">What it finds</a><a href="#vulnerabilities">Security</a><a href="#architecture">Architecture</a><a href="#start">Get started</a><a class="keep" href="docs/">Docs</a><a class="keep" href="https://github.com/nirvanagit/talam">GitHub</a>
   </nav>
 </div></header>
 
@@ -138,7 +138,7 @@ footer h3{font-size:15px}
   <div>
     <h1>Find out why your Istio mesh is failing</h1>
     <p class="lead">Every pod can be healthy while requests still fail, because the fault is in the mesh configuration. talam finds the broken setting, explains it in plain English, and drafts a fix for you to approve.</p>
-    <div class="go"><a class="btn main" href="#start">Try it locally</a><a class="btn" href="https://github.com/nirvanagit/talam">View on GitHub</a></div>
+    <div class="go"><a class="btn main" href="#start">Try it locally</a><a class="btn" href="docs/">Read the docs</a></div>
     <p class="fine">Say it like “tell ’em”: talam tells you what your mesh is doing.</p>
     <p class="fine" style="margin-top:6px">Open source under Apache 2.0. v0.3.0 is a public preview, for Istio.</p>
   </div>
@@ -241,7 +241,7 @@ spec:
     <li><b>Gateway selects nothing</b><p>The Gateway's selector matches no ingress workload.</p><code>gateway.unbound-selector</code></li>
     <li><b>Pods missed injection</b><p>The namespace is labeled for sidecars, but its pods started before the label.</p><code>sidecar.injection-skew</code></li>
   </ul></div>
-  <p class="fine">The <a href="https://github.com/nirvanagit/talam/blob/main/docs/api/analyzer-catalog.md">analyzer catalog</a> gives the exact logic and the known gaps of each one.</p>
+  <p class="fine">The <a href="docs/api/analyzer-catalog/">analyzer catalog</a> gives the exact logic and the known gaps of each one.</p>
 </div></section>
 
 <section class="band deep" id="safety"><div class="in">
@@ -371,7 +371,7 @@ spec:
       <li><b>To clean up,</b> run <code>make down</code>. It deletes the cluster.</li>
     </ul>
     <h3 style="margin-top:32px">Installing on a real cluster</h3>
-    <p style="margin-top:6px;font-size:15px;color:var(--soft)">The current release is <a href="https://github.com/nirvanagit/talam/releases/tag/v0.3.0">v0.3.0</a>, a public preview. Follow its <a href="https://github.com/nirvanagit/talam/blob/v0.3.0/docs/install.md">install guide</a>: you create the credentials, add an API key for the LLM, and deploy an agent to each cluster. Moving from v0.1.0 also needs new credentials, and the guide has the <a href="https://github.com/nirvanagit/talam/blob/v0.3.0/docs/install.md#upgrade-from-v010">upgrade steps</a>. If you run v0.2.0 or earlier without an API key, upgrade: those versions still send incident evidence to Anthropic.</p>
+    <p style="margin-top:6px;font-size:15px;color:var(--soft)">The current release is <a href="https://github.com/nirvanagit/talam/releases/tag/v0.3.0">v0.3.0</a>, a public preview. Follow its <a href="docs/install/">install guide</a>: you create the credentials, add an API key for the LLM, and deploy an agent to each cluster. Moving from v0.1.0 also needs new credentials, and the guide has the <a href="docs/install/#upgrade-from-v010">upgrade steps</a>. If you run v0.2.0 or earlier without an API key, upgrade: those versions still send incident evidence to Anthropic.</p>
   </div>
   <ol class="steps">
     <li><h3>Start everything</h3><div class="cmd"><pre><code>git clone https://github.com/nirvanagit/talam.git
@@ -392,13 +392,13 @@ make up</code></pre></div></li>
     <div><h3>Current limits</h3><ul class="plain"><li>Istio only, with partial support for ambient mode</li><li>No single sign-on or rate limiting, so keep it off the public internet</li><li>History is a file on one volume, with no backup</li><li>The LLM can be wrong, above all in the fixes it drafts, so check every patch</li></ul></div>
     <div><h3>Coming next</h3><ul class="plain"><li>Linkerd and other meshes</li><li>Approved fixes opened as pull requests</li><li>Traffic watch for ambient mode</li><li>A Helm chart</li></ul></div>
   </div>
-  <p class="fine" style="margin-top:24px">See the <a href="https://github.com/nirvanagit/talam/blob/main/docs/roadmap.md">roadmap</a> and the <a href="https://github.com/nirvanagit/talam/blob/main/docs/changelog.md">changelog</a>.</p>
+  <p class="fine" style="margin-top:24px">See the <a href="docs/roadmap/">roadmap</a> and the <a href="docs/changelog/">changelog</a>.</p>
 </div></section>
 </main>
 
 <footer class="band deep"><div class="in">
   <div><h2 style="font-size:28px">Take A Look At Mesh</h2><p>That is what the name stands for. It also sounds like “tell ’em”, which is the other half of the job: telling the people who run a mesh what it is doing.</p><p>If talam misses a failure you have seen in production, open an issue: the best analyzers start as someone's bad day.</p><p class="fine">Apache 2.0 license. talam is an independent project, not affiliated with Istio.</p></div>
-  <div><h3>Learn</h3><ul><li><a href="https://github.com/nirvanagit/talam/blob/main/docs/getting-started.md">Getting started</a></li><li><a href="https://github.com/nirvanagit/talam/blob/main/docs/README.md">Documentation</a></li><li><a href="https://github.com/nirvanagit/talam/blob/main/docs/concepts/security-model.md">Security model</a></li><li><a href="https://github.com/nirvanagit/talam/blob/main/docs/decisions/README.md">Design decisions</a></li></ul></div>
+  <div><h3>Learn</h3><ul><li><a href="docs/getting-started/">Getting started</a></li><li><a href="docs/">Documentation</a></li><li><a href="docs/concepts/security-model/">Security model</a></li><li><a href="https://github.com/nirvanagit/talam/blob/main/docs/decisions/README.md">Design decisions</a></li></ul></div>
   <div><h3>Take part</h3><ul><li><a href="https://github.com/nirvanagit/talam">Source code</a></li><li><a href="https://github.com/nirvanagit/talam/issues">Report an issue</a></li><li><a href="https://github.com/nirvanagit/talam/blob/main/docs/contribute.md">Contribute</a></li><li><a href="https://github.com/nirvanagit/talam/security/advisories/new">Report a vulnerability</a></li></ul></div>
 </div></footer>
 <script>{

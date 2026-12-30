@@ -1,5 +1,7 @@
 # Configuration
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/configuration/)._
+
 **Related:** reads [`api/crds.md`](api/crds.md), [`api/policy-catalog.md`](api/policy-catalog.md), [`api/analyzer-catalog.md`](api/analyzer-catalog.md), [`alerts.md`](alerts.md), [`cost-and-schedules.md`](cost-and-schedules.md), [`threatfox.md`](threatfox.md); read by [`user-guide.md`](user-guide.md), [`walkthroughs.md`](walkthroughs.md)
 
 Every setting talam has, on one page: what it does, its default, and where to change it. New to talam? Read the [user guide](user-guide.md) first.
@@ -372,7 +374,7 @@ You don't set the agent's flags: the operator does, from the `TalamAgent`, and o
 | `-tls-server-name` | `TALAM_TLS_SERVER_NAME` | the address's host |
 | `-claim-id` | | none. Tells apart workers that share a token |
 
-`talamctl -h` lists the commands. The [REST API](components/server/README.md#rest-api) does the same and more.
+`talamctl -h` lists the commands. The [REST API](api/rest-api.md) does the same and more.
 
 ## Network ports and addresses
 
@@ -382,7 +384,7 @@ You don't set the agent's flags: the operator does, from the `TalamAgent`, and o
 | Agent | Kubernetes API | Reads configuration |
 | Agent | Every mesh pod `15090` | Request counts, only with `telemetry.enabled` |
 | People, `talamctl`, your tools | talam-server `8443` | Console and REST API, over HTTPS |
-| Prometheus, kubelet | talam-server `8081` | [Metrics](components/server/README.md#subsystems) and health. Counts only |
+| Prometheus, kubelet | talam-server `8081` | [Metrics](api/rest-api.md#metrics) and health. Counts only |
 | talam-server | Kubernetes API | Reads policies and the `ModelBinding` |
 | talam-server | Your LLM provider | Explanations |
 | talam-server | `api.github.com`, `raw.githubusercontent.com`, `kubernetes.io`, `epss.empiricalsecurity.com` | Published vulnerabilities |

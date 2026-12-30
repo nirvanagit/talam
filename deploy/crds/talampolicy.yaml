@@ -51,7 +51,7 @@ spec:
                 check:
                   type: object
                   required: ["id"]
-                  description: The built-in check that evaluates this policy. See docs/api/policy-catalog.md.
+                  description: The built-in check that evaluates this policy. See https://nirvanagit.github.io/talam/docs/api/policy-catalog/.
                   properties:
                     id:
                       type: string

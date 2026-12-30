@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Creates the Telltale credentials (ADR-0010) for a local single-cluster
-# install, once. Called by `make deploy`; docs/install.md shows the same
+# install, once. Called by `make deploy`; https://nirvanagit.github.io/talam/docs/install/ shows the same
 # steps for a real cluster.
 #
 #   talam-server-tls         server certificate for talam-server (+ ca.crt)

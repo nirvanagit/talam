@@ -12,7 +12,7 @@
 #   namespace. Its mcpservers rules are a mirror too, of the agent's Role.
 #
 # It has no permissions on Secrets and never calls an LLM
-# (docs/concepts/security-model.md, ADR-0001).
+# (https://nirvanagit.github.io/talam/docs/concepts/security-model/, ADR-0001).
 apiVersion: v1
 kind: ServiceAccount
 metadata:

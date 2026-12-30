@@ -1,5 +1,7 @@
 # Object model
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/concepts/object-model/)._
+
 **Related:** reads [`ADR-0001`](../decisions/0001-server-agent-operator-split.md), [`ADR-0007`](../decisions/0007-agent-never-applies-remediation.md), [`ADR-0010`](../decisions/0010-telltale-agent-server-protocol.md), [`ADR-0011`](../decisions/0011-mesh-policies-and-compliance.md), [`finding-and-incident.md`](finding-and-incident.md), [`remediation-flow.md`](remediation-flow.md); read by [`../api/crds.md`](../api/crds.md), [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`../components/agent/tools.md`](../components/agent/tools.md)
 
 talam keeps two kinds of state, in two places:
@@ -22,7 +24,7 @@ In v0.1 incidents and proposals were also mirrored into each cluster as `MeshInc
 | `RemediationProposal` | Server's store | talam-server; people and external systems through the REST API | Console, `talamctl`, REST |
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph spoke["Each cluster"]
         TA[("TalamAgent")]
         Op(["talam-operator"])

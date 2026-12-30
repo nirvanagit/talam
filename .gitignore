@@ -4,3 +4,5 @@
 talam-server-store.json*
 /dist/
 /.telltale/
+/_site/
+/tools/docsite/docsite

@@ -1,7 +1,7 @@
 # Applying this is what causes talam-operator to deploy talam-agent — see
-# docs/api/crds.md#talamagent. The talam-agent-credentials Secret
+# https://nirvanagit.github.io/talam/docs/api/crds/#talamagent. The talam-agent-credentials Secret
 # (token, ca.crt) is created by `make deploy` (scripts/telltale-credentials.sh);
-# see docs/install.md for a real cluster.
+# see https://nirvanagit.github.io/talam/docs/install/ for a real cluster.
 apiVersion: talam.dev/v1alpha1
 kind: TalamAgent
 metadata:

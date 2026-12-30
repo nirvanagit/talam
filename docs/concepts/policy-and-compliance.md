@@ -1,11 +1,13 @@
 # Policies and compliance
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/concepts/policy-and-compliance/)._
+
 **Related:** reads [ADR-0011](../decisions/0011-mesh-policies-and-compliance.md), [`analyzer-interface.md`](analyzer-interface.md); read by [`../api/policy-catalog.md`](../api/policy-catalog.md), [`../api/crds.md`](../api/crds.md), [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md)
 
 An **analyzer** finds something broken. A **policy** states something an admin requires, such as "mTLS is STRICT everywhere", and talam reports whether each cluster's configuration actually enforces it. talam never enforces a policy itself; it audits and reports.
 
 ```mermaid
-flowchart LR
+flowchart TB
     Admin(["Mesh admin"])
     TP[("TalamPolicy<br/>server's cluster")]
     Server(["talam-server"])
@@ -21,17 +23,6 @@ flowchart LR
     Agent -- "compliance<br/>report" --> Server
     Server --> Console
     Server -. "violations" .-> Inc
-
-    classDef srv fill:#134e4a,color:#fff,stroke:#075985
-    classDef ag fill:#0f766e,color:#fff,stroke:#075985
-    classDef crd fill:#fff8dc,stroke:#f59e0b
-    classDef k8s fill:#f3f4f6,stroke:#0b1220
-    classDef ext fill:#7c3aed,color:#fff,stroke:#5b21b6
-    class Server srv
-    class Agent ag
-    class TP crd
-    class Snap,Console,Inc k8s
-    class Admin ext
 ```
 
 ## The pieces

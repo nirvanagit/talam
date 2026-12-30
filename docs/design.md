@@ -117,7 +117,7 @@ No "Apply" button exists anywhere in the UI — the strongest signal that talam 
 
 ## Project website
 
-The website is one HTML file, [`site/index.html`](../site/index.html), with no build step. Open it in a browser to preview it. A push to `main` that changes `site/` publishes it to GitHub Pages. Update it in the same PR when a change makes something it says untrue, such as an analyzer, a limit or the current release.
+The front page is one HTML file, [`site/index.html`](../site/index.html). The documentation pages are made from the Markdown in this folder by [`tools/docsite`](../tools/docsite), which takes the colours, header and footer from the front page, so change those there. `make website-serve` shows the whole website ([how to change a page](README.md#change-a-page-of-the-website)). A push to `main` that changes any of it publishes it to GitHub Pages. Update it in the same PR when a change makes something it says untrue, such as an analyzer, a limit or the current release.
 
 ## Contributing
 
