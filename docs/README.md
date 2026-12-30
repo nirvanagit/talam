@@ -8,6 +8,9 @@ New to talam? Start here:
 
 1. **[Getting Started](getting-started.md)** — Install, run your first scan, approve a remediation (5 min)
    - **[Install a release](install.md)** — the published images on your own cluster
+   - **[User guide](user-guide.md)** — what talam does for you, page by page, with pictures
+   - **[Walkthroughs](walkthroughs.md)** — two complete stories to follow: a broken call, and a taken-over workload
+   - **[Configuration reference](configuration.md)** — every setting, policy check and analyzer
 2. **[Architecture Overview](architecture/overview.md)** — System design: operator, server, agent, incident/remediation flow
 3. **[Roadmap](roadmap.md)** — What's shipped, and what's next (multi-mesh, automatic approval, observability)
 4. **[Design System](design.md)** — Brand, colors, UI principles
@@ -48,6 +51,9 @@ The documentation graph below organizes all technical details:
 ### Getting started
 - [`getting-started.md`](getting-started.md) — install, first scan, first remediation
 - [`install.md`](install.md) — install a published release on an existing cluster
+- [`user-guide.md`](user-guide.md) — how talam works, a tour of the console, your first week
+- [`walkthroughs.md`](walkthroughs.md) — two end-to-end scenarios with screenshots
+- [`configuration.md`](configuration.md) — everything you can configure, and what is supported
 - [`alerts.md`](alerts.md) — send urgent problems to Slack, PagerDuty, email or a webhook
 - [`cost-and-schedules.md`](cost-and-schedules.md) — limit LLM calls, and choose when talam scans, downloads and explains
 - [`guides.md`](guides.md) — kubectl recipes and quick reference
