@@ -21,6 +21,8 @@ curl -s --cacert "$TALAM_CA_FILE" -H @<(printf 'Authorization: Bearer %s' "$(cat
 | `mcp.call` | `mcp:<cluster>` | evidence enrichment | `tool`, `arguments`, `result`, `resultBytes`; `error` if it failed or the agent refused it |
 | `llm.plan` | `llm:<provider>` | LLM gateway | The LLM deciding what to look at next: `system`, `prompt`, `response` |
 | `llm.explain`, `llm.propose` | `llm:<provider>` | LLM gateway | `system` prompt, `prompt` (the evidence sent), `response` (raw model output); `error` if the call failed or talam rejected the answer |
+| `alert.matched` | who sent the alert | diagnosis | An [alert from your monitoring](../incoming-alerts.md) names what the incident is about: `diagnosisId`, `labels` |
+| `llm.diagnose` | `llm:<provider>` | LLM gateway | Whether incidents explain an alert: `system`, `prompt`, `response`. In the trace of the incident that fits best |
 | `proposal.created` | `talam-server` | store | proposal ID, target, patch |
 | `proposal.decided` | the person | store | proposal ID, reason |
 | `proposal.claimed` | the system that claimed it | store | proposal ID, when the lease ends |

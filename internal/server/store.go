@@ -82,6 +82,8 @@ type Store struct {
 	// incident's explanation is about, by incident ID (ADR-0019).
 	LLMUsage   LLMUsage              `json:"llmUsage"`
 	LLMAnswers map[string]*llmAnswer `json:"llmAnswers"`
+	// Diagnoses is what was found out about incoming alerts, by ID (ADR-0020).
+	Diagnoses map[string]*diagnosis `json:"diagnoses"`
 	// llmProvider counts the changes of LLM provider since the start.
 	llmProvider int
 	seq         int
@@ -176,6 +178,9 @@ func (s *Store) initMaps() {
 	}
 	if s.LLMRetries == nil {
 		s.LLMRetries = map[string]*LLMRetry{}
+	}
+	if s.Diagnoses == nil {
+		s.Diagnoses = map[string]*diagnosis{}
 	}
 	if s.LLMAnswers == nil {
 		s.LLMAnswers = map[string]*llmAnswer{}

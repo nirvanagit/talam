@@ -107,6 +107,8 @@ const traceLabels = {
   'llm.plan': 'LLM: look further?',
   'llm.explain': 'LLM: explain',
   'llm.propose': 'LLM: propose fix',
+  'alert.matched': 'An alert names this',
+  'llm.diagnose': 'LLM: does this explain an alert?',
   'proposal.created': 'Proposal created',
   'proposal.decided': 'Decision',
   'proposal.claimed': 'Claimed for applying',
@@ -130,6 +132,7 @@ function traceDetail(ev) {
     case 'llm.plan':
     case 'llm.explain':
     case 'llm.propose':
+    case 'llm.diagnose':
       return [
         h('details', null, h('summary', null, 'system prompt'), h('pre', null, d.system || '')),
         h('details', null, h('summary', null, 'evidence sent'), h('pre', null, d.prompt || '')),
@@ -172,6 +175,47 @@ async function renderIncidentDetail() {
         ev.error && h('div', { class: 'err' }, ev.error),
         traceDetail(ev)))) : empty('No trace recorded for this incident.'),
   ]);
+}
+
+// --- Diagnoses of incoming alerts (ADR-0020) ---------------------------------
+
+const diagnosisStates = {
+  Checking: ['Pending', 'checking'], Likely: ['Critical', 'likely cause found'], Possible: ['Warning', 'possible causes'],
+  NothingFound: ['Info', 'nothing found'], Unknown: ['Unknown', 'could not check'],
+};
+const matchedBy = {
+  'named': 'The alert names it', 'namespace': 'Same namespace', 'mesh-wide': 'Can affect the whole mesh',
+};
+
+function renderDiagnoses(list) {
+  if (!list.length) {
+    return fill('#diagnoses', empty('No alerts received. Let Alertmanager or Grafana call talam when an alert fires, and talam looks for its cause in the mesh.'));
+  }
+  fill('#diagnoses', list.map((d) => {
+    const [cls, text] = diagnosisStates[d.state] || ['Info', d.state];
+    return h('div', { class: 'row' },
+      h('div', { class: 'top' },
+        h('strong', null, d.alert),
+        badge(cls, text),
+        d.resolvedAt ? badge('Resolved', 'alert over') : badge('Open', 'firing'),
+        h('span', { class: 'spacer' }),
+        h('span', { class: 'muted' }, `${d.cluster} · received ${fmtTime(d.receivedAt)} from ${d.from}`)),
+      d.annotations && (d.annotations.summary || d.annotations.description)
+        && h('div', { class: 'exp' }, d.annotations.summary || d.annotations.description),
+      h('div', { class: 'exp muted' }, d.reason),
+      d.answer && h('div', { class: 'exp' }, h('strong', null, 'LLM: '), d.answer),
+      d.answerNote && h('div', { class: 'muted mt-s' }, d.answerNote),
+      d.matches.length > 0 && h('table', { class: 'mt-s' },
+        h('tr', null, ['Problem', 'Why it is listed', 'Now', 'Since'].map((t) => h('th', null, t))),
+        d.matches.map((m) => h('tr', null,
+          h('td', null, badge(m.severity), ' ', h('a', { href: '#incident=' + encodeURIComponent(m.incidentId) }, ref(m.resource)),
+            h('div', { class: 'res' }, m.analyzerId),
+            m.explanation && h('details', null, h('summary', null, 'explanation'), h('div', { class: 'exp' }, m.explanation))),
+          h('td', null, matchedBy[m.how] || m.how),
+          h('td', null, badge(m.state)),
+          h('td', { class: 'nowrap' }, fmtTime(m.firstSeen))))),
+      h('details', null, h('summary', null, 'the alert'), json({ startsAt: d.startsAt, labels: d.labels, annotations: d.annotations })));
+  }));
 }
 
 // --- Proposals --------------------------------------------------------------
@@ -577,10 +621,10 @@ async function refresh() {
   if (!me) return;
   const at = signedInSince;
   try {
-    const [stats, incidents, proposals, compliance, policies, security, reach, traffic, alerts] = await Promise.all([
+    const [stats, incidents, proposals, compliance, policies, security, reach, traffic, alerts, diagnoses] = await Promise.all([
       j('/v1/stats'), j('/v1/incidents'), j('/v1/proposals'), j('/v1/compliance'), j('/v1/policies'), j('/v1/security'),
       activeTab === 'reach' ? j('/v1/blast-radius') : null, // can be large
-      j('/v1/security/events'), j('/v1/alerts'),
+      j('/v1/security/events'), j('/v1/alerts'), j('/v1/diagnoses'),
     ]);
     if (at !== signedInSince) return;
     llm = stats.llm;
@@ -606,6 +650,7 @@ async function refresh() {
     if (reach && changed('reach', reach)) renderReach(reach);
     if (changed('traffic', [traffic, security.threatFox])) renderTraffic(traffic, security.threatFox);
     if (changed('alerts', alerts)) renderAlerts(alerts);
+    if (changed('diagnoses', diagnoses)) renderDiagnoses(diagnoses);
     await renderIncidentDetail();
   } catch (e) {
     if (at !== signedInSince) return;
@@ -637,7 +682,7 @@ function showLogin() {
   for (const k of Object.keys(rendered)) delete rendered[k];
   // Leave no cluster data on a signed-out page.
   ['#stats', '#incidents', '#incident-detail', '#proposals', '#compliance', '#policies',
-    '#security-sources', '#security-clusters', '#security-events', '#security-bulletins', '#security-kubernetes', '#reach', '#alerts'].forEach((s) => fill(s, []));
+    '#security-sources', '#security-clusters', '#security-events', '#security-bulletins', '#security-kubernetes', '#reach', '#alerts', '#diagnoses'].forEach((s) => fill(s, []));
   $('#app').hidden = true;
   $('#user').hidden = true;
   $('#login').hidden = false;

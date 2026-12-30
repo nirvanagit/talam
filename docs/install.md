@@ -95,11 +95,12 @@ Each key of `talam-api-tokens` is a **principal**: a person or a system. talam r
 
 | Role | Allows |
 |---|---|
-| `viewer` | Read incidents, traces, proposals, policies and compliance. The other roles include it. |
+| `viewer` | Read incidents, traces, proposals, policies and compliance. Every other role except `alerter` includes it. |
 | `approver` | Approve and reject proposals. |
 | `applier` | Claim an approved proposal and report its outcome. For the system that applies fixes. |
+| `alerter` | Send alerts to be [diagnosed](incoming-alerts.md), and read nothing. For your monitoring system. |
 
-`-clusters` is `*` or a comma-separated list. A principal sees nothing of other clusters: their incidents and proposals look like they don't exist. Policies apply to the whole fleet, so every principal can read them.
+`-clusters` is `*` or a comma-separated list. A principal sees nothing of other clusters: their incidents and proposals look like they don't exist. Policies apply to the whole fleet, so every principal that can read at all can read them.
 
 To add, rotate or revoke a principal, edit the Secret as for agent tokens above. The server sees the change within about two minutes, and a console session ends with the token that opened it. A malformed entry is refused as a whole, and the server's log says which principal and why.
 
@@ -211,6 +212,8 @@ kubectl -n talam-system scale deploy/talam-server --replicas=2
 ## 8. Optional: alerts
 
 talam-server can send urgent problems to Slack, PagerDuty, email or a webhook. Without this step you see them only in the console. See [Alerts](alerts.md).
+
+It can also work the other way round: your monitoring calls talam when an alert fires, and talam looks for the cause. See [Diagnose alerts](incoming-alerts.md).
 
 ## Upgrade
 

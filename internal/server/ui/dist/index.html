@@ -12,6 +12,7 @@
   <h1>talam <span>fleet console</span></h1>
   <nav id="tabs" aria-label="Views">
     <button data-tab="incidents" class="active">Incidents</button>
+    <button data-tab="diagnoses">Diagnoses</button>
     <button data-tab="proposals">Proposals</button>
     <button data-tab="compliance">Compliance</button>
     <button data-tab="security">Security</button>
@@ -36,6 +37,9 @@
   <div id="view-incidents" class="view">
     <section class="list"><h2>Incidents</h2><div id="incidents"><div class="empty">Loading…</div></div></section>
     <section class="detail"><h2>Investigation</h2><div id="incident-detail"><div class="empty">Select an incident to see what the agent reported, which MCP tools were called, and what the LLM was asked and answered.</div></div></section>
+  </div>
+  <div id="view-diagnoses" class="view" hidden>
+    <section class="wide"><h2>Alerts from your monitoring</h2><div id="diagnoses"><div class="empty">Loading…</div></div></section>
   </div>
   <div id="view-proposals" class="view" hidden>
     <section class="wide"><h2>Remediation proposals</h2><div id="proposals"><div class="empty">Loading…</div></div></section>

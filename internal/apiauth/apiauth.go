@@ -31,17 +31,20 @@ import (
 	"github.com/nirvanagit/talam/internal/telltale"
 )
 
-// Role is one thing a principal may do. Every role includes reading.
+// Role is one thing a principal may do. Every role but alerter includes reading.
 type Role string
 
 const (
 	RoleViewer   Role = "viewer"   // read incidents, proposals, traces, compliance
 	RoleApprover Role = "approver" // approve and reject proposals
 	RoleApplier  Role = "applier"  // claim approved proposals and report outcomes
+	// RoleAlerter may only send alerts to be diagnosed (ADR-0020). Its token
+	// is kept in a monitoring system, so it can't read what talam knows.
+	RoleAlerter Role = "alerter"
 )
 
 // Roles lists every role, for validation and help text.
-var Roles = []Role{RoleViewer, RoleApprover, RoleApplier}
+var Roles = []Role{RoleViewer, RoleApprover, RoleApplier, RoleAlerter}
 
 // AllClusters in a principal's cluster list grants every cluster.
 const AllClusters = "*"
@@ -69,9 +72,13 @@ type Principal struct {
 	Clusters []string `json:"clusters"`
 }
 
-// Can reports whether the principal holds role. Anyone authenticated may read.
+// Can reports whether the principal holds role. Every role but alerter may read.
 func (p *Principal) Can(role Role) bool {
-	return p != nil && (role == RoleViewer || slices.Contains(p.Roles, role))
+	if p == nil {
+		return false
+	}
+	return slices.Contains(p.Roles, role) ||
+		role == RoleViewer && slices.ContainsFunc(p.Roles, func(r Role) bool { return r != RoleAlerter })
 }
 
 // InCluster reports whether the principal may see and act on cluster.

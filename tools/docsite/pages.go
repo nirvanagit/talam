@@ -24,6 +24,7 @@ var nav = []group{
 	{"Set it up", []page{
 		{"configuration.md", "Configuration", "Every setting on one page: what it does and its default."},
 		{"alerts.md", "Alerts", "Hear about urgent problems in Slack, PagerDuty, email or a webhook."},
+		{"incoming-alerts.md", "Diagnose alerts", "Let Alertmanager or Grafana ask talam what caused an alert."},
 		{"cost-and-schedules.md", "LLM costs and schedules", "Limit the calls to the LLM, and choose when talam works."},
 		{"threatfox.md", "Known bad addresses", "Notice when a workload calls an address that malware uses."},
 		{"guides.md", "Common tasks", "Commands for what you do every day."},
