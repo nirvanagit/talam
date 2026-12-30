@@ -42,7 +42,7 @@ kubectl -n talam-system create secret generic talam-llm-credentials \
 To add a key to the Secret later, put it in a file, here `bedrock.txt`, and run:
 
 ```bash
-kubectl -n talam-system patch secret talam-llm-credentials --type=merge \
+test -s bedrock.txt && kubectl -n talam-system patch secret talam-llm-credentials --type=merge \
   -p "{\"data\":{\"bedrock\":\"$(base64 < bedrock.txt | tr -d '\n')\"}}"
 ```
 

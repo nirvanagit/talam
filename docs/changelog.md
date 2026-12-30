@@ -10,7 +10,7 @@ All notable changes to talam are documented here. This project follows [semantic
 
 Apply the new `talam-crds.yaml`, then the new `talam-install.yaml`. Agents restart with the new version by themselves, unless `spec.agentImage` is set. If you apply the files one by one, apply the operator's new `ClusterRole` before its new image.
 
-**First check for a leftover `baseURL`** in a `ModelBinding` with `provider: anthropic`. It was ignored, and now your key and the evidence go to that address. This prints it, or nothing:
+**First check for a leftover `baseURL`** in a `ModelBinding` with `provider: anthropic`. It was ignored. Now the key from `apiKeySecretRef` and the evidence go to that address, and without an `apiKeySecretRef` the `ModelBinding` is refused. Remove it unless you want that. This prints it, or nothing:
 
 ```bash
 kubectl -n talam-system get modelbinding default -o jsonpath='{.spec.baseURL}'
@@ -25,6 +25,7 @@ kubectl -n talam-system get modelbinding default -o jsonpath='{.spec.baseURL}'
 ### Changed
 
 - **`baseURL` now has an effect with `provider: anthropic`.** It was ignored. If your `ModelBinding` has one, remove it, unless it is the address you want. With it, `apiKeySecretRef` is required, so that the server's `ANTHROPIC_API_KEY` isn't sent there.
+- **talam no longer follows a redirect from an LLM provider,** which could send the evidence and the key to another host. If your `baseURL` redirects, for example from `http` to `https`, set the final address.
 - **Agents run an exact build.** `talam-install.yaml` now gives the operator the agent's image with its digest, as it already did for the operator and the server. Until now the agent was started by its version tag. **If you change the operator's image yourself,** for a new version or your own registry, change `-agent-image` in its Deployment too, or agents stay on the old one. A `spec.agentImage` still wins.
 - **The agent no longer uses Kubernetes' deprecated `Endpoints` API.** It finds the API server's address, for the blast radius, in `EndpointSlice` objects. Its permission to read `endpoints` is replaced by one for `endpointslices`. An older agent kept with `spec.agentImage` shows "unknown" for access to the Kubernetes API until it is upgraded.
 

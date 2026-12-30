@@ -86,12 +86,7 @@ func postMessages(ctx context.Context, client *http.Client, url string, header h
 	req.Header = header
 	req.Header.Set("Content-Type", "application/json")
 
-	// Following a redirect would send the key and the evidence to another
-	// host, in a request that isn't counted. Not set in NewAnthropic: with a
-	// function in it, no two providers are equal (BindingResolver.set).
-	noRedirect := *client
-	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := noRedirect.Do(req)
+	resp, err := doOnce(client, req)
 	if err != nil {
 		return "", err
 	}
@@ -128,6 +123,16 @@ func postMessages(ctx context.Context, client *http.Client, url string, header h
 		}
 	}
 	return out, nil
+}
+
+// doOnce sends req without following a redirect, which would send the key and
+// the evidence to another host, in a request that isn't counted. The setting
+// isn't kept in a provider's client: with a function in it, no two providers
+// are equal (BindingResolver.set).
+func doOnce(client *http.Client, req *http.Request) (*http.Response, error) {
+	c := *client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c.Do(req)
 }
 
 func truncate(s string, n int) string {

@@ -230,14 +230,17 @@ func TestAnthropicAtAnotherAddress(t *testing.T) {
 	}
 }
 
-func TestAnthropicDoesNotFollowRedirects(t *testing.T) {
+func TestRedirectsAreNotFollowed(t *testing.T) {
 	other := newService(t)
 	first := httptest.NewServer(http.RedirectHandler(other.URL, http.StatusTemporaryRedirect))
 	defer first.Close()
 	a := NewAnthropic()
 	a.APIKey, a.BaseURL, a.Client.Transport = "k", first.URL, other.Client().Transport
-	if _, err := a.Complete(context.Background(), "", ""); err == nil || other.calls != 0 {
-		t.Errorf("err = %v, %d calls to the other host", err, other.calls)
+	o := &OpenAICompatible{BaseURL: first.URL, APIKey: "k", Model: "m", Client: other.Client()}
+	for _, p := range []Provider{a, o} {
+		if _, err := p.Complete(context.Background(), "", ""); err == nil || other.calls != 0 {
+			t.Errorf("%s: err = %v, %d calls to the other host", p.Name(), err, other.calls)
+		}
 	}
 }
 
