@@ -39,12 +39,7 @@ func NewAnthropic() *Anthropic {
 	return &Anthropic{
 		APIKey: strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")),
 		Model:  model,
-		Client: &http.Client{
-			Timeout: 120 * time.Second,
-			// Following one would send the key and the evidence to another
-			// host, in a call that isn't counted.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
+		Client: &http.Client{Timeout: 120 * time.Second},
 	}
 }
 
@@ -91,7 +86,12 @@ func postMessages(ctx context.Context, client *http.Client, url string, header h
 	req.Header = header
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := client.Do(req)
+	// Following a redirect would send the key and the evidence to another
+	// host, in a request that isn't counted. Not set in NewAnthropic: with a
+	// function in it, no two providers are equal (BindingResolver.set).
+	noRedirect := *client
+	noRedirect.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := noRedirect.Do(req)
 	if err != nil {
 		return "", err
 	}
