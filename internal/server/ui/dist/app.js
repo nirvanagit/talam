@@ -282,8 +282,8 @@ const kubernetesVerdict = { Affected: 'Vulnerable', NotListed: 'No CVE lists it'
 const cveLink = (c) => ((c.url || '').startsWith('https://github.com/kubernetes/kubernetes/issues/')
   ? h('a', { href: c.url, target: '_blank', rel: 'noopener noreferrer' }, c.id) : c.id);
 
-// percent never rounds a small chance down to nothing.
-const percent = (x) => (x >= 0.1 ? `${Math.round(x * 100)}%` : x >= 0.001 ? `${(x * 100).toFixed(1)}%` : 'under 0.1%');
+// percent never rounds a chance to nothing or to certainty.
+const percent = (x) => (x >= 0.99 ? 'over 99%' : x >= 0.1 ? `${Math.round(x * 100)}%` : x >= 0.001 ? `${(x * 100).toFixed(1)}%` : 'under 0.1%');
 
 // EPSS is about attacks anywhere in the world, so the text never says "you".
 // At the top, rounding would claim "more than 100% of all CVEs".
