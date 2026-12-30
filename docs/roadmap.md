@@ -67,9 +67,22 @@ talam is in active development. Here's what's planned.
 
 ---
 
+## v0.4 (v0.4.0, released 2026-12-30)
+
+**From an alert to its cause, and from an incident to a report you can pass on.**
+
+- ✅ Look for the cause of an alert from Alertmanager or Grafana ([ADR-0020](decisions/0020-diagnose-incoming-alerts.md))
+- ✅ An RCA report per incident, to download and share ([ADR-0021](decisions/0021-incident-report.md))
+- ✅ LLMs through Amazon Bedrock, Google Vertex AI and Azure ([ADR-0022](decisions/0022-managed-llm-services.md))
+- ✅ Agents run an exact build, by digest
+
+**Known limitations:** those of v0.3. The cloud LLM services, Slack, PagerDuty and Grafana were tested with stand-ins only.
+
+---
+
 ## Next
 
-**Multi-mesh support and richer external-system integration.** Planned for v0.2 at first; not in v0.3.0 yet.
+**Multi-mesh support and richer external-system integration.** Planned for v0.2 at first; not in v0.4.0 yet.
 
 ### Multi-Mesh
 - [ ] Analyzer backend for Linkerd
@@ -138,7 +151,7 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 
 ---
 
-## v0.4+ (Backlog)
+## Backlog
 
 ### Analysis Enhancements
 - [ ] Behavioral anomaly detection (machine learning)

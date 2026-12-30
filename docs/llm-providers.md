@@ -25,6 +25,8 @@ talam-llm-credentials ──► talam-server   talam-server's service account
                           provider       talam-server ──► provider
 ```
 
+> **Not tried with real accounts yet.** talam's support for Bedrock, Vertex AI and Azure was tested against stand-ins for these services, not in a real AWS, Google Cloud or Azure account. Its [accuracy](https://github.com/nirvanagit/talam/blob/main/docs/contribute.md#measure-the-llms-accuracy) was measured only with claude-sonnet-5 from Anthropic. If something doesn't work, please [tell us](https://github.com/nirvanagit/talam/issues/new).
+
 The daily limit, the schedule and the rules for [failed calls](cost-and-schedules.md#when-an-llm-call-fails) are the same for every provider.
 
 ## Keep several keys and switch between them

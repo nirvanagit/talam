@@ -47,7 +47,7 @@ talam-agent also serves read-only [tools](https://nirvanagit.github.io/talam/doc
 
 ## Status
 
-v0.3.0 is a preview: talam-agent, talam-server and talam-operator, with an encrypted and authenticated REST API, console and agent connection; ten Istio analyzers ([catalog](https://nirvanagit.github.io/talam/docs/api/analyzer-catalog/)), seven built-in policy checks, vulnerability, blast-radius and traffic reports, alerts, and the console. The scenario lab (`make scenarios`) shows the failures on a live cluster. See the [changelog](https://nirvanagit.github.io/talam/docs/changelog/) and [roadmap](https://nirvanagit.github.io/talam/docs/roadmap/).
+v0.4.0 is a preview: talam-agent, talam-server and talam-operator, with an encrypted and authenticated REST API, console and agent connection; ten Istio analyzers ([catalog](https://nirvanagit.github.io/talam/docs/api/analyzer-catalog/)), seven built-in policy checks, vulnerability, blast-radius and traffic reports, alerts, diagnoses of alerts from your monitoring, RCA reports, and the console. The scenario lab (`make scenarios`) shows the failures on a live cluster. See the [changelog](https://nirvanagit.github.io/talam/docs/changelog/) and [roadmap](https://nirvanagit.github.io/talam/docs/roadmap/).
 
 ## License
 
