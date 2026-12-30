@@ -6,7 +6,7 @@ talam's identity reflects its purpose: diagnostic clarity in a complex mesh.
 
 **Name:** talam (backronym)
 - **Take A Look At Mesh** — what the tool does
-- **Tell Them** — what it's for (tell them what's wrong with the mesh)
+- **Tell 'em** — how it sounds, and what it's for: telling the people who run a mesh what it is doing
 
 **Tagline:** "What's actually wrong with your service mesh, before your users have to."
 
