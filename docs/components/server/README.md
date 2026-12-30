@@ -37,7 +37,7 @@ talam-server makes at most `callsPerDay` LLM calls a day, by default 100, and wi
 
 ## LLM provider interface
 
-Provider-agnostic by design: the gateway targets a small internal interface (`Explain(ctx, evidence) → string`, `Propose(ctx, explanation) → RemediationProposal`), backed by Claude by default with an adapter for any OpenAI-compatible endpoint — so an org can point talam at a self-hosted model for air-gapped clusters. Every output is schema-validated before storage; a malformed or hallucinated patch is rejected and surfaced as "explanation only."
+Provider-agnostic by design: the gateway targets a small internal interface (`Explain(ctx, evidence) → string`, `Propose(ctx, explanation) → RemediationProposal`), backed by Claude by default with adapters for Amazon Bedrock and Google Vertex AI ([ADR-0022](../../decisions/0022-managed-llm-services.md)) and for any OpenAI-compatible endpoint — so an org can point talam at a self-hosted model for air-gapped clusters. Every output is schema-validated before storage; a malformed or hallucinated patch is rejected and surfaced as "explanation only."
 
 Which provider/model backs the gateway is itself Kubernetes-native: talam-server polls a [`ModelBinding`](../../api/crds.md#modelbinding) custom resource in its own namespace and rebuilds its provider whenever that object changes — no restart needed to switch models or rotate to a different provider. This sits on top of, not instead of, the plain environment-variable path (`ANTHROPIC_API_KEY`, `TALAM_LLM_MODEL`), which remains the fallback when no `ModelBinding` is found or talam-server runs outside Kubernetes entirely (which it can — see the intro above).
 

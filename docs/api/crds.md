@@ -64,15 +64,20 @@ metadata:
   name: default
   namespace: talam-system
 spec:
-  provider: anthropic       # anthropic | openai-compatible | claude-cli
+  provider: anthropic       # anthropic | amazon-bedrock | google-vertex | openai-compatible | claude-cli
   model: claude-sonnet-5
   callsPerDay: 100          # most LLM calls in a day, all clusters together; default 100, 0 = none
   schedule: "0 6 * * *"     # optional cron expression; default: ask as soon as an incident opens
   timeZone: Europe/Berlin   # of the schedule and of the day; default UTC
-  apiKeySecretRef:
+  # region: us-east-1       # amazon-bedrock, google-vertex
+  # project: my-project     # google-vertex
+  # baseURL: https://...    # openai-compatible, or another address for the provider
+  apiKeySecretRef:          # not needed with a cloud role
     name: talam-llm-credentials
     key: apiKey
 ```
+
+[Choose an LLM provider](../llm-providers.md) shows a complete example for each.
 
 `callsPerDay`, `schedule` and `timeZone` [limit what the LLM costs](../cost-and-schedules.md). If they can't be used, talam-server logs an error and keeps the last valid ones; if there were none since it started, it doesn't ask the LLM at all.
 

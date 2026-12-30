@@ -3,6 +3,9 @@
 # server's own environment. Editing spec.model or spec.provider here
 # live-switches the model on the next poll (30s) with no restart.
 #
+# For Amazon Bedrock, Google Vertex AI, Azure, OpenAI or your own model, see
+# https://nirvanagit.github.io/talam/docs/llm-providers/
+#
 # Create the secret first:
 #   kubectl create secret generic talam-llm-credentials -n talam-system \
 #     --from-literal=apiKey="$ANTHROPIC_API_KEY"

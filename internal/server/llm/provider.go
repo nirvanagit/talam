@@ -17,9 +17,9 @@ import (
 	"github.com/nirvanagit/talam/pkg/mesh"
 )
 
-// Provider is one chat completion backend. Implementations: Anthropic API
-// (default) and the local claude CLI (for laptops with a Claude subscription
-// but no API key). Both take a system prompt and user prompt, return text.
+// Provider is one chat completion backend: it takes a system prompt and a user
+// prompt and returns text. Implementations: Anthropic (default), Bedrock,
+// Vertex, OpenAICompatible, and ClaudeCLI for laptops without an API key.
 type Provider interface {
 	Name() string
 	Complete(ctx context.Context, system, user string) (string, error)

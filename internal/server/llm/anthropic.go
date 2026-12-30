@@ -17,12 +17,16 @@ import (
 // thinking, so it is far above what an explanation or a patch needs.
 const maxOutputTokens = 8192
 
-// Anthropic calls the Anthropic Messages API directly. Selected when
+const anthropicURL = "https://api.anthropic.com"
+
+// Anthropic calls the Anthropic Messages API, at Anthropic or at another
+// address that serves it, such as Microsoft Foundry. Selected when
 // ANTHROPIC_API_KEY is set.
 type Anthropic struct {
-	APIKey string
-	Model  string
-	Client *http.Client
+	APIKey  string
+	Model   string
+	BaseURL string // without /v1/messages; empty means Anthropic
+	Client  *http.Client
 }
 
 var errNoAPIKey = errors.New("no Anthropic API key; nothing was sent")
@@ -46,27 +50,43 @@ func (a *Anthropic) Complete(ctx context.Context, system, user string) (string, 
 		// The request would be refused, but the evidence would have left.
 		return "", errNoAPIKey
 	}
-	payload := map[string]any{
-		"model":      a.Model,
+	payload := messagesPayload(system, user)
+	payload["model"] = a.Model
+	base := anthropicURL
+	if a.BaseURL != "" {
+		base = strings.TrimSuffix(a.BaseURL, "/")
+	}
+	header := http.Header{}
+	header.Set("x-api-key", a.APIKey)
+	header.Set("anthropic-version", "2023-06-01")
+	return postMessages(ctx, a.Client, base+"/v1/messages", header, payload, "anthropic API")
+}
+
+func messagesPayload(system, user string) map[string]any {
+	return map[string]any{
 		"max_tokens": maxOutputTokens,
 		"system":     system,
 		"messages": []map[string]any{
 			{"role": "user", "content": user},
 		},
 	}
+}
+
+// postMessages sends a request in the Messages API's format and returns the
+// text of the reply. who names the service in errors.
+func postMessages(ctx context.Context, client *http.Client, url string, header http.Header, payload map[string]any, who string) (string, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return "", err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://api.anthropic.com/v1/messages", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}
+	req.Header = header
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("x-api-key", a.APIKey)
-	req.Header.Set("anthropic-version", "2023-06-01")
 
-	resp, err := a.Client.Do(req)
+	resp, err := doOnce(client, req)
 	if err != nil {
 		return "", err
 	}
@@ -76,7 +96,7 @@ func (a *Anthropic) Complete(ctx context.Context, system, user string) (string, 
 		return "", err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("anthropic API %s: %s", resp.Status, truncate(string(raw), 500))
+		return "", fmt.Errorf("%s %s: %s", who, resp.Status, truncate(string(raw), 500))
 	}
 	var parsed struct {
 		Content []struct {
@@ -103,6 +123,16 @@ func (a *Anthropic) Complete(ctx context.Context, system, user string) (string, 
 		}
 	}
 	return out, nil
+}
+
+// doOnce sends req without following a redirect, which would send the key and
+// the evidence to another host, in a request that isn't counted. The setting
+// isn't kept in a provider's client: with a function in it, no two providers
+// are equal (BindingResolver.set).
+func doOnce(client *http.Client, req *http.Request) (*http.Response, error) {
+	c := *client
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return c.Do(req)
 }
 
 func truncate(s string, n int) string {
