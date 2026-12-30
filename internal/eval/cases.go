@@ -64,7 +64,7 @@ const noRules = `no-rule\b|\b(has|with|contains) no rules\b`
 
 const uh = `no[- ]healthy[- ]upstream|\bUH\b`
 
-const addsV1ToPool = `\badd(ing)?\b[^.,;]{0,40}\bv1\b[^.,;]{0,40}\b(in)?to\b[^.,;]{0,20}(ratings-report-pool|\bit\b)`
+const addsV1ToPool = `\badd(ing)?\b[^.,;]{0,40}(, \W?)?\bv1\b\W{0,3}[^.,;]{0,40}\b((in)?to\b[^.,;]{0,20}ratings-report-pool|(in)?to it\b|in \W?(shop/)?ratings-report-pool)`
 
 var (
 	// UH and NC are different failures with different fixes.
@@ -102,10 +102,11 @@ var Cases = []Case{
 			// Adding v1 to that rule works only if its selector goes too. A
 			// selector that is mentioned as another option doesn't count.
 			unless(says("adds v1 to a rule that these clients don't get", addsV1ToPool),
-				`remov\w+ [^.;]{0,30}selector\b[^.;]{0,40}\b(and|then) (then )?`+addsV1ToPool+
-					`|`+addsV1ToPool+`[^.,;]{0,20}\b((and|after|once|while) (also )?(you )?(remov|delet|dropp?)\w*|without) (a |any |its |the )?(workload ?)?selector`+
-					`|\b(not|never|instead of|rather than)( \w+)? `+addsV1ToPool+
-					`|`+addsV1ToPool+`[^.,;]{0,20}((wo|does|would)n['’]t|will not|does not|would not) (help|work|fix)`)},
+				`(remov|dropp?)\w* (\W?spec\.)?[^.;]{0,30}selector\b[^.;]{0,40}\b(and|then) (then |also )?`+addsV1ToPool+
+					`|`+addsV1ToPool+`\W{0,3}[^.,;]{0,20}\b(and|after|once|while|if) (also )?(you )?(also )?(remov|delet|dropp?)\w* (its |the )?\W?(workload ?)?selector`+
+					`|`+addsV1ToPool+`[^.,;]{0,20}\bif (its |the )?\W?(workload ?)?selector\W? is (also )?(removed|dropped|deleted)`+
+					`|(\b(not|never|instead of|rather than|no point in)|n['’]t)( \w+)? `+addsV1ToPool+
+					`|`+addsV1ToPool+`[^.,;]{0,20}(((wo|does|would|ca)n['’]t|will not|does not|would not|cannot|is not|isn['’]t) (be )?(help|work|fix|enough|sufficient)|(no|any) effect)`)},
 	}, {
 		File: "14-missing-subset-gateway.yaml", Finding: "istio.virtualservice.missing-subset on VirtualService/profiles/profiles",
 		Says:   []Check{says("the ingress gateway is the client", `gateway`), exported},
