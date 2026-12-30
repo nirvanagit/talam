@@ -69,7 +69,9 @@ func parse(r io.Reader, p mesh.Proxy, last map[key]mesh.TrafficCounts) (out map[
 		}
 		c, have := out[k]
 		if host, address := mesh.SplitOutside(k.Outside); address != "" && !have {
-			if _, before := last[k]; addresses >= 2*maxAddresses || !before && addresses >= maxAddresses {
+			// One that was counted before keeps its place, or its whole
+			// history would look like new calls to "unknown".
+			if _, before := last[k]; !before && addresses >= maxAddresses {
 				cut = true
 				k.Outside = host
 				c, have = out[k]
@@ -151,7 +153,7 @@ func keyFrom(l map[string]string, p mesh.Proxy) (key, bool) {
 		if pair.Outside = host; host == "" {
 			pair.Outside = "unknown"
 		}
-		if a, err := netip.ParseAddrPort(l[addressLabel]); err == nil {
+		if a, err := netip.ParseAddrPort(l[addressLabel]); err == nil && a.Addr().Zone() == "" { // a zone can be any text
 			pair.Outside = mesh.OutsideAt(pair.Outside, a.String())
 		}
 		return key{pair, true}, true

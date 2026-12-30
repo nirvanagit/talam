@@ -82,7 +82,7 @@ func TestAlertsAboutKnownBadAddresses(t *testing.T) {
 			FirstSeen: now.Add(-72 * time.Hour), LastSeen: now.Add(-48 * time.Hour)}
 	}
 	store.Traffic["c1"] = &traffic.State{Edges: []traffic.Edge{edge("web", "c2.example"), edge("job", "maybe.example")}}
-	list, err := threatfox.Parse(strings.NewReader("# ioc_id,ioc_value,ioc_type,threat_type,confidence_level,malware_printable\n7,c2.example,domain,botnet_cc,100,Bad Bot\n8,maybe.example,domain,botnet_cc,50,\n"))
+	list, err := threatfox.Parse(strings.NewReader("# ioc_id,ioc_value,ioc_type,threat_type,confidence_level,is_compromised,malware_printable\n7,c2.example,domain,botnet_cc,100,False,Bad Bot\n8,maybe.example,domain,botnet_cc,50,False,\n9,192.0.2.1:1,ip:port,botnet_cc,100,False,\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

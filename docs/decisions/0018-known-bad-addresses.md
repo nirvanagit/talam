@@ -42,7 +42,7 @@ If a request also names a host, both are checked. The caller can write any host 
 
 ### Urgent only if it is an attacker's own address
 
-A match is **critical**, and alerts by default, if the reporter's confidence is 75% or more and the address isn't marked as compromised, which means that it belongs to someone whose server was taken over. ThreatFox's own default for a new report is 50%. Everything else is a warning, sent only to destinations that ask for unusual traffic.
+A match is **critical**, and alerts by default, if the reporter's confidence is 75% or more and the address isn't marked as compromised, by any report on the list, which means that it belongs to someone whose server was taken over. ThreatFox's own default for a new report is 50%. Everything else is a warning, sent only to destinations that ask for unusual traffic.
 
 These are fixed rules ([ADR-0002](0002-deterministic-analyzers-then-llm.md)). Nothing is blocked and no fix is proposed ([ADR-0003](0003-human-in-the-loop-remediation.md)).
 
@@ -52,6 +52,6 @@ These are fixed rules ([ADR-0002](0002-deterministic-analyzers-then-llm.md)). No
 - Anyone can report to ThreatFox, and a wrong entry becomes a wrong alert. Whoever controls the list, or your mirror, can cause false alerts or hide a match. They can't change anything in a cluster.
 - Calls that skip the sidecar aren't counted by it, as in [ADR-0015](0015-traffic-watch.md). Nor are the addresses behind a ServiceEntry: there, only the name is checked.
 - An intruder who controls a pod can influence what its own proxy reports.
-- One event collects what a workload called within an hour. A repeated call is recorded once; after a day of silence, a new call is a new event.
+- One event, and so one alert, collects what a workload called within an hour. A repeated call is recorded once; after a day of silence, a new call is a new event.
 - After a restart nothing is compared until the list has been read again, usually seconds. Calls made in between are compared then.
 - With the extra label, each new address is a new time series, also in the user's own Prometheus.

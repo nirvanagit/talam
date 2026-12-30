@@ -157,6 +157,9 @@ func (st *State) Apply(t telltale.Traffic, now time.Time, learning time.Duration
 			}
 			known.TrafficCounts = e.TrafficCounts
 			if delta != (mesh.TrafficCounts{}) {
+				if now.Sub(known.LastSeen) > calledAgain {
+					known.Flag = flagNone
+				}
 				if now.Sub(known.LastSeen) > forgetAfter {
 					known.FirstSeen = now
 					fresh = append(fresh, e.TrafficPair)

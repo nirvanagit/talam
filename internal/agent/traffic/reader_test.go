@@ -108,6 +108,7 @@ func TestParseReadsOutsideAddresses(t *testing.T) {
 	for address, want := range map[string]string{
 		"203.0.113.7:443": "unknown (203.0.113.7:443)", "[2001:db8::1]:443": "unknown ([2001:db8::1]:443)",
 		"": "unknown", "unknown": "unknown", "evil.example:443": "unknown", "203.0.113.7": "unknown",
+		"[fe80::1%" + strings.Repeat("x", 2000) + "]:443": "unknown", "[fe80::1%a (203.0.113.7:443)]:443": "unknown",
 	} {
 		if pair, n, _ := one(t, tcp(address), web); pair.Outside != want || n.Connections != 4 {
 			t.Errorf("%q: %+v", address, pair)
@@ -138,8 +139,12 @@ func TestParseReadsOutsideAddresses(t *testing.T) {
 	if total != 2800 || rest != 4*(700-maxAddresses) {
 		t.Errorf("counted %d, %d without an address", total, rest)
 	}
-	// Those already known keep their place.
-	again, _, _ := parse(strings.NewReader(text), web, got)
+	// Those already known keep their place, however many new ones come first.
+	more := ""
+	for i := range 700 {
+		more += tcp(fmt.Sprintf("198.51.%d.%d:443", i/250, i%250))
+	}
+	again, _, _ := parse(strings.NewReader(more+text), web, got)
 	for k := range got {
 		if _, ok := again[k]; !ok {
 			t.Fatalf("%+v lost its place", k)

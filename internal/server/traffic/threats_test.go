@@ -14,7 +14,8 @@ import (
 // list is a ThreatFox list of "address confidence [compromised]".
 func list(t *testing.T, entries ...string) *threatfox.List {
 	t.Helper()
-	csv := "# ioc_id,ioc_value,ioc_type,threat_type,confidence_level,is_compromised\n"
+	csv := "# ioc_id,ioc_value,ioc_type,threat_type,confidence_level,is_compromised\n" +
+		"998,192.0.2.1:1,ip:port,botnet_cc,75,false\n999,filler.example,domain,botnet_cc,75,false\n"
 	for i, e := range entries {
 		f := strings.Fields(e)
 		kind := "domain"
@@ -122,11 +123,61 @@ func TestKnownBadEventsAreGroupedAndBounded(t *testing.T) {
 	c.report()
 	l := list(t, entries...)
 	got := c.match(l)
-	if len(got) != 1 || len(got[0].Targets) != maxTargets || len(got[0].Matches) != maxTargets {
+	if len(got) != 4 {
 		t.Fatalf("%d events", len(got))
 	}
-	if again := c.match(l); len(again) != 1 {
+	for _, e := range got {
+		if len(e.Targets) != maxTargets || len(e.Matches) != maxTargets {
+			t.Errorf("%d targets, %d matches", len(e.Targets), len(e.Matches))
+		}
+	}
+	if again := c.match(l); len(again) != 4 {
 		t.Errorf("recorded again: %d events", len(again))
+	}
+}
+
+func TestCalledAgain(t *testing.T) {
+	l := list(t, "a.example 100", "b.example 100")
+	c := newCluster(t)
+	call := func(hosts ...string) []Event {
+		for _, h := range hosts {
+			c.add(outside("web", h), mesh.TrafficCounts{Requests: 1})
+		}
+		c.report()
+		return c.match(l)
+	}
+	hours := func(n int, f func()) {
+		for range n {
+			c.now = c.now.Add(time.Hour)
+			f()
+		}
+	}
+	if got := call("a.example", "b.example"); len(got) != 1 {
+		t.Fatalf("got %+v", got)
+	}
+	// a goes on being called. b is silent, then called again.
+	hours(48, func() { call("a.example") })
+	if got := call("b.example"); len(got) != 2 || !slices.Equal(got[1].Targets, []string{"b.example"}) {
+		t.Errorf("b was called again: %+v", got)
+	}
+	// Also if its event was dropped to make room.
+	c.st.Events = nil
+	hours(48, func() { call("a.example") })
+	if got := call("b.example"); len(got) != 1 {
+		t.Errorf("b was called again, without the old event: %+v", got)
+	}
+	// Without a list for two days, a's calls went on: not news.
+	hours(48, func() {
+		c.add(outside("web", "a.example"), mesh.TrafficCounts{Requests: 1})
+		c.report()
+	})
+	if got := c.match(l); len(got) != 1 {
+		t.Errorf("the list came back: %+v", got)
+	}
+	// Nor is another address behind the same name.
+	hours(3, func() { call("a.example", fmt.Sprintf("a.example (203.0.113.%d:80)", c.now.Hour())) })
+	if got := c.match(l); len(got) != 1 {
+		t.Errorf("new addresses of a listed name: %+v", got)
 	}
 }
 

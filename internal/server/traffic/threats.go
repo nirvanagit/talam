@@ -47,6 +47,11 @@ func (st *State) MatchThreats(list *threatfox.List, now time.Time) (changed bool
 	if list == nil {
 		return false
 	}
+	type pair struct{ ns, workload, target string }
+	matches := map[int]Match{}
+	// One listed name can have many addresses, each an edge of its own.
+	// told is what was recorded about it while it was still being called.
+	told := map[pair]int{}
 	for i := range st.Edges {
 		e := &st.Edges[i]
 		if e.Outside == "" {
@@ -56,14 +61,21 @@ func (st *State) MatchThreats(list *threatfox.List, now time.Time) (changed bool
 		if !listed {
 			continue // what was recorded stays: it was listed at the time
 		}
-		ev := st.matchEvent(e.TrafficPair, m.Target)
-		if ev != nil && e.LastSeen.After(ev.LastSeen) {
-			if e.LastSeen.Sub(ev.LastSeen) > calledAgain {
-				e.Flag = flagNone
-			} else {
-				ev.LastSeen = e.LastSeen // saved with the next counts
-			}
+		matches[i] = m
+		if now.Sub(e.LastSeen) <= calledAgain {
+			k := pair{e.SourceNamespace, e.SourceWorkload, m.Target}
+			told[k] = max(told[k], e.Flag)
 		}
+		if ev := st.matchEvent(e.TrafficPair, m.Target); ev != nil && e.LastSeen.After(ev.LastSeen) {
+			ev.LastSeen = e.LastSeen // saved with the next counts
+		}
+	}
+	for i := range st.Edges {
+		m, listed := matches[i]
+		if !listed {
+			continue
+		}
+		e := &st.Edges[i]
 		flag := flagWarning
 		if m.urgent() {
 			flag = flagUrgent
@@ -71,9 +83,12 @@ func (st *State) MatchThreats(list *threatfox.List, now time.Time) (changed bool
 		if flag <= e.Flag {
 			continue
 		}
-		e.Flag = flag
-		st.recordMatch(e, m, now)
-		changed = true
+		e.Flag, changed = flag, true
+		k := pair{e.SourceNamespace, e.SourceWorkload, m.Target}
+		if flag > told[k] {
+			told[k] = flag
+			st.recordMatch(e, m, now)
+		}
 	}
 	return changed
 }
@@ -113,7 +128,7 @@ func (st *State) matchEvent(p mesh.TrafficPair, target string) *Event {
 func (st *State) recordMatch(e *Edge, m Match, now time.Time) {
 	for i := len(st.Events) - 1; i >= 0; i-- {
 		ev := &st.Events[i]
-		if ev.Kind != KindKnownBad || now.Sub(ev.RecordedAt) > groupWithin || ev.Urgent() != m.urgent() ||
+		if ev.Kind != KindKnownBad || now.Sub(ev.RecordedAt) > groupWithin || ev.Urgent() != m.urgent() || len(ev.Matches) >= maxTargets ||
 			ev.SourceNamespace != e.SourceNamespace || ev.SourceWorkload != e.SourceWorkload {
 			continue
 		}
@@ -123,7 +138,7 @@ func (st *State) recordMatch(e *Edge, m Match, now time.Time) {
 		if e.LastSeen.After(ev.LastSeen) {
 			ev.LastSeen = e.LastSeen
 		}
-		if len(ev.Matches) < maxTargets && !slices.ContainsFunc(ev.Matches, func(have Match) bool { return have.Target == m.Target }) {
+		if !slices.ContainsFunc(ev.Matches, func(have Match) bool { return have.Target == m.Target }) {
 			// New slices: readers hold copies of the old ones.
 			ev.Matches = append(slices.Clone(ev.Matches), m)
 			ev.Targets = append(slices.Clone(ev.Targets), e.Outside)

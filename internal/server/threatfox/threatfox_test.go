@@ -61,7 +61,7 @@ func TestLookup(t *testing.T) {
 	for target, id := range map[string]int{
 		"203.0.113.7:443": 1, "[::ffff:203.0.113.7]:443": 1, "203.0.113.7:80": 0, "203.0.113.7": 0,
 		"c2.example": 2, "C2.EXAMPLE.": 2, "c2.example:8443": 2, "x.c2.example": 0, "example": 0, "c3.example": 0,
-		"shop.example": 6, // the surer report, that it is the attacker's own
+		"shop.example": 5, // the surest report
 		"203.0.113.8":  7, "203.0.113.8:80": 7, "[2001:db8::1]:8443": 8, "": 0, "unknown": 0, ":": 0, "[": 0,
 	} {
 		got, ok := list.Lookup(target)
@@ -73,13 +73,24 @@ func TestLookup(t *testing.T) {
 	if got != (Threat{ID: 1, Use: "botnet_cc", Malware: `Bad "Bot"`, Confidence: 100, Listed: "2026-12-01"}) {
 		t.Errorf("%+v", got)
 	}
+	if got, _ := list.Lookup("shop.example"); !got.Compromised {
+		t.Errorf("one report says it was taken over: %+v", got)
+	}
 	if _, ok := (*List)(nil).Lookup("c2.example"); ok || (*List)(nil).Len() != 0 {
 		t.Error("no list lists something")
 	}
 }
 
 func TestBadLists(t *testing.T) {
-	good := zipped(t, "full.csv", header+row(1, "203.0.113.7:443", "ip:port", 100, "False"))
+	ip, name := row(1, "203.0.113.7:443", "ip:port", 100, "False"), row(2, "c2.example", "domain", 100, "False")
+	good := zipped(t, "full.csv", header+ip+name)
+	if _, err := parseZip(good); err != nil {
+		t.Fatal(err)
+	}
+	hashes := ""
+	for i := range 200 {
+		hashes += row(i, strings.Repeat("a", 64), "sha256_hash", 100, "False")
+	}
 	many := header
 	for i := range 20 {
 		many += row(i, "not an address", "ip:port", 100, "False")
@@ -87,9 +98,14 @@ func TestBadLists(t *testing.T) {
 	for name, raw := range map[string][]byte{
 		"not a zip": []byte(`{"error":"unknown_auth_key"}`), "empty": nil, "cut off": good[:len(good)-30],
 		"no csv": zipped(t, "x.txt", "x"), "no rows": zipped(t, "full.csv", header), "nothing": zipped(t, "full.csv", ""),
-		"no header":      zipped(t, "full.csv", row(1, "203.0.113.7:443", "ip:port", 100, "False")),
-		"another column": zipped(t, "full.csv", strings.ReplaceAll(header, "confidence_level", "sureness")+row(1, "203.0.113.7:443", "ip:port", 100, "False")),
-		"another format": zipped(t, "full.csv", many+row(99, "c2.example", "domain", 100, "False")),
+		"no header":            zipped(t, "full.csv", ip+name),
+		"another column":       zipped(t, "full.csv", strings.ReplaceAll(header, "confidence_level", "sureness")+ip+name),
+		"no is_compromised":    zipped(t, "full.csv", strings.ReplaceAll(header, "is_compromised", "taken")+ip+name),
+		"another type":         zipped(t, "full.csv", header+strings.ReplaceAll(ip, "ip:port", "ipv4:port")+name),
+		"only hashes readable": zipped(t, "full.csv", header+hashes+many[len(header):]+ip+name),
+		"endless line":         zipped(t, "full.csv", header+ip+name+`"`+strings.Repeat("x", 10<<20)),
+		"endless comment":      zipped(t, "full.csv", "#"+strings.Repeat("x", 10<<20)),
+		"another format":       zipped(t, "full.csv", many+ip+name),
 	} {
 		if l, err := parseZip(raw); err == nil {
 			t.Errorf("%s: accepted, %d listed", name, l.Len())
@@ -114,7 +130,7 @@ func TestReader(t *testing.T) {
 	}))
 	defer ts.Close()
 	list := func(ids ...int) func(http.ResponseWriter, *http.Request) {
-		rows := header
+		rows := header + row(99, "c2.example", "domain", 100, "False")
 		for _, id := range ids {
 			rows += row(id, fmt.Sprintf("203.0.113.%d:443", id), "ip:port", 100, "False")
 		}
@@ -147,7 +163,7 @@ func TestReader(t *testing.T) {
 
 	write(secret + "\n")
 	answer = list(1, 2)
-	if !check() || r.Status().List.Len() != 2 || len(lists) != 1 || paths[0] != "/v2/"+secret+"/full.csv.zip" {
+	if !check() || r.Status().List.Len() != 3 || len(lists) != 1 || paths[0] != "/v2/"+secret+"/full.csv.zip" {
 		t.Fatalf("%+v, called %v", r.Status(), paths)
 	}
 
@@ -171,7 +187,7 @@ func TestReader(t *testing.T) {
 		if check() {
 			t.Errorf("%s: succeeded", name)
 		}
-		if s := r.Status(); s.Error == "" || s.List.Len() != 2 || !s.On || strings.Contains(s.Error, secret) {
+		if s := r.Status(); s.Error == "" || s.List.Len() != 3 || !s.On || strings.Contains(s.Error, secret) {
 			t.Errorf("%s: %+v", name, s)
 		}
 		if name == "moved" && len(paths) != called+1 {
@@ -180,7 +196,7 @@ func TestReader(t *testing.T) {
 	}
 	ts.CloseClientConnections()
 	answer = list(1, 2, 3)
-	if !check() || r.Status().Error != "" || r.Status().List.Len() != 3 {
+	if !check() || r.Status().Error != "" || r.Status().List.Len() != 4 {
 		t.Errorf("didn't recover: %+v", r.Status())
 	}
 
@@ -208,7 +224,7 @@ func TestReader(t *testing.T) {
 }
 
 func TestMirrorNeedsNoKey(t *testing.T) {
-	raw := zipped(t, "full.csv", header+row(1, "c2.example", "domain", 100, "False"))
+	raw := zipped(t, "full.csv", header+row(1, "c2.example", "domain", 100, "False")+row(2, "203.0.113.7:443", "ip:port", 100, "False"))
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(raw) }))
 	defer ts.Close()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -218,7 +234,7 @@ func TestMirrorNeedsNoKey(t *testing.T) {
 	go func() { r.Run(ctx); close(done) }()
 	select {
 	case l := <-got:
-		if l.Len() != 1 {
+		if l.Len() != 2 {
 			t.Errorf("listed %d", l.Len())
 		}
 	case <-time.After(10 * time.Second):

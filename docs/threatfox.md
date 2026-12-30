@@ -30,7 +30,7 @@ The server reads the key within about two minutes and then the list, every 6 hou
 
 ## Also check encrypted calls
 
-Istio knows the name behind an outside call in two cases: plain HTTP, and hosts you declared in a ServiceEntry. Every other call, which is most HTTPS, is counted as going to "unknown". **Without this step talam can't check those.**
+Istio knows the name behind an outside call in two cases: plain HTTP, and hosts you declared by name in a ServiceEntry (not with a wildcard). Every other call, which is most HTTPS, is counted as going to "unknown". **Without this step talam can't check those.**
 
 Istio can add the address to its count:
 
@@ -61,6 +61,7 @@ spec:
 
 Before you apply it:
 
+- **Upgrade talam-server first.** An older one would record each address as a new outside address.
 - **Istio uses only one mesh-wide `Telemetry`.** If the root namespace already has one, add these overrides to it.
 - **Each new address is a new time series in your Prometheus** too, if it scrapes the proxies. For a workload that calls thousands of addresses, such as a crawler, that adds up. To leave such workloads out, create the `Telemetry` in the namespaces you want instead.
 - talam follows up to 300 such addresses per proxy. Calls beyond that still count, without their address, and the console says the picture is incomplete.
@@ -72,7 +73,7 @@ Before you apply it:
 | An attacker's own address, confidence 75% or more | Critical | Yes, by default. `threats: false` in a [destination](alerts.md) turns it off |
 | Confidence under 75%, or marked as compromised, someone's real server that was taken over | Warning | Only with `traffic: true` |
 
-Confidence is how sure the person who reported the address was. A match counts from the first minute, also during the traffic watch's learning period, and calls from before the address was listed count too.
+Confidence is how sure the person who reported the address was. A workload's matches within an hour are one event and one alert; later addresses are added to the event on the page. A match counts from the first minute, also during the traffic watch's learning period, and calls from before the address was listed count too.
 
 **A match is a strong hint, not proof.** Lists contain mistakes, and addresses change hands. **No match proves nothing:** new or private attacker addresses aren't on any list, and ThreatFox drops entries older than 6 months.
 
@@ -80,4 +81,4 @@ To turn it off, delete the Secret. What was recorded stays.
 
 ## A mirror
 
-`-threatfox-url` is the address of the zipped CSV. `{key}` in it stands for your key; an address without `{key}` needs none. `-threatfox-interval` is how often to read it, 5 minutes or more. The metric `talam_threatfox_failing` is 1 while the last try failed.
+`-threatfox-url` is the address of the zipped CSV. `{key}` in it stands for your key; an address without `{key}` needs none. The file must have the columns of ThreatFox's full export, and both IP addresses and domains; talam refuses anything else rather than show a clean result. `-threatfox-interval` is how often to read it, 5 minutes or more. The metric `talam_threatfox_failing` is 1 while the last try failed.

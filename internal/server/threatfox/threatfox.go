@@ -36,7 +36,8 @@ const (
 
 const (
 	maxZip      = 128 << 20
-	maxUnzipped = 1 << 30
+	maxUnzipped = 512 << 20
+	maxLine     = 64 << 10
 	maxEntries  = 2_000_000
 	maxText     = 100
 	maxKeyFile  = 4 << 10
@@ -301,8 +302,10 @@ func parseZip(raw []byte) (*List, error) {
 
 // Parse reads the CSV. Its header is the last comment line before the rows.
 // Hashes of files and full URLs are left out: a mesh sees neither.
+//
+// A changed format must fail, not look like a list without attackers.
 func Parse(r io.Reader) (*List, error) {
-	br := bufio.NewReader(r)
+	br := bufio.NewReader(&lines{r: r})
 	var column map[string]int
 	for {
 		c, err := br.Peek(1)
@@ -323,7 +326,7 @@ func Parse(r io.Reader) (*List, error) {
 			}
 		}
 	}
-	for _, name := range []string{"ioc_id", "ioc_value", "ioc_type", "threat_type", "confidence_level"} {
+	for _, name := range []string{"ioc_id", "ioc_value", "ioc_type", "threat_type", "confidence_level", "is_compromised"} {
 		if _, ok := column[name]; !ok {
 			return nil, fmt.Errorf("the list has no %s column", name)
 		}
@@ -332,7 +335,7 @@ func Parse(r io.Reader) (*List, error) {
 	cr.Comment, cr.TrimLeadingSpace, cr.LazyQuotes, cr.ReuseRecord, cr.FieldsPerRecord = '#', true, true, true, -1
 	list := &List{addresses: map[netip.AddrPort]Threat{}, domains: map[string]Threat{}}
 	names := map[string]string{} // each malware name once, not once a row
-	rows, bad := 0, 0
+	rows, wanted, bad := 0, 0, 0
 	for {
 		row, err := cr.Read()
 		if err == io.EOF {
@@ -363,6 +366,7 @@ func Parse(r io.Reader) (*List, error) {
 		if kind != "ip:port" && kind != "domain" {
 			continue
 		}
+		wanted++
 		t := Threat{Use: text("threat_type"), Malware: text("malware_printable"), Compromised: truth(get("is_compromised"))}
 		id, err1 := strconv.Atoi(get("ioc_id"))
 		confidence, err2 := strconv.Atoi(get("confidence_level"))
@@ -390,11 +394,11 @@ func Parse(r io.Reader) (*List, error) {
 		}
 		keep(list.domains, strings.Clone(name), t)
 	}
-	if list.Len() == 0 {
-		return nil, errors.New("the list has no addresses")
+	if bad > wanted/10 {
+		return nil, fmt.Errorf("%d of %d addresses can't be read; the format may have changed", bad, wanted)
 	}
-	if bad > rows/10 {
-		return nil, fmt.Errorf("%d of %d entries can't be read; the format may have changed", bad, rows)
+	if len(list.addresses) == 0 || len(list.domains) == 0 {
+		return nil, errors.New("the list lacks IP addresses or domains; the format may have changed")
 	}
 	return list, nil
 }
@@ -404,19 +408,46 @@ var (
 	domainRE = regexp.MustCompile(`^[a-z0-9_]([-a-z0-9_.]{0,251}[a-z0-9])?$`)
 )
 
-// keep prefers the report that is surest, if an address was reported twice.
+// keep prefers the surest report, if an address was reported twice. If any
+// says that it was taken over from someone else, it counts as that.
 func keep[K comparable](m map[K]Threat, k K, t Threat) {
-	if have, ok := m[k]; !ok || rank(t) > rank(have) {
-		m[k] = t
+	have, twice := m[k]
+	if twice {
+		t.Compromised = t.Compromised || have.Compromised
+		if have.Confidence >= t.Confidence {
+			have.Compromised = t.Compromised
+			t = have
+		}
 	}
+	m[k] = t
 }
 
-func rank(t Threat) int {
-	if t.Compromised {
-		return t.Confidence
-	}
-	return t.Confidence + 101
+// lines fails on a line over maxLine, which would be read into memory whole.
+type lines struct {
+	r io.Reader
+	n int // bytes since the last newline
 }
+
+func (l *lines) Read(p []byte) (int, error) {
+	n, err := l.r.Read(p)
+	for rest := p[:n]; ; {
+		i := bytes.IndexByte(rest, '\n')
+		if i < 0 {
+			l.n += len(rest)
+			break
+		}
+		if l.n+i > maxLine {
+			return 0, errLongLine
+		}
+		l.n, rest = 0, rest[i+1:]
+	}
+	if l.n > maxLine {
+		return 0, errLongLine
+	}
+	return n, err
+}
+
+var errLongLine = errors.New("a line is too long")
 
 func truth(s string) bool {
 	return strings.EqualFold(s, "true") || s == "1"
