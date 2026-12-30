@@ -13,6 +13,7 @@ Apply the new `talam-crds.yaml`, then the new `talam-install.yaml`. Agents resta
 ### Added
 
 - **talam looks for the cause of alerts from your monitoring.** Let Prometheus Alertmanager or Grafana call `POST /v1/diagnoses` when an alert fires. talam compares it with the problems it found in that cluster, asks the LLM whether one of them explains the alert, and shows the result on the new **Diagnoses** page. It is off until you create a token with the new role `alerter`, which can send alerts and nothing else. Alerts use at most half of the daily LLM limit ([guide](incoming-alerts.md), [ADR-0020](decisions/0020-diagnose-incoming-alerts.md)).
+- **An RCA report for each incident, on one page to pass on.** Click **RCA report** on an incident, or run `talamctl report <incident-id>`. It says what happened and for how long, why, which fix was applied, and how to prevent it, and leaves room for what only your team knows. Download it as a page or as Markdown, or print it. It needs no LLM call ([guide](user-guide.md#share-an-rca-report), [ADR-0021](decisions/0021-incident-report.md)).
 - **The documentation is on the [website](https://nirvanagit.github.io/talam/docs/),** in the same design, with a menu and on small screens too. New there: a [REST API and metrics reference](api/rest-api.md). Links in the install files and in the operator's messages now lead to the website.
 
 ### Changed

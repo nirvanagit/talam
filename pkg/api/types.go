@@ -592,3 +592,98 @@ type AlertDestination struct {
 	Error      string     `json:"error,omitempty"`
 	ErrorAt    *time.Time `json:"errorAt,omitempty"`
 }
+
+// IncidentReport is what a person needs to understand one incident, on one
+// page to pass on (ADR-0021), served by GET /v1/incidents/{id}/report. It is
+// put together in code from what talam already recorded; no LLM is asked.
+// Like a trace, it holds text from clusters, monitoring and an LLM: display
+// it as text, never as markup.
+type IncidentReport struct {
+	GeneratedAt time.Time          `json:"generatedAt"`
+	IncidentID  string             `json:"incidentId"`
+	Cluster     string             `json:"cluster"`
+	State       IncidentState      `json:"state"`
+	Severity    mesh.Severity      `json:"severity"`
+	AnalyzerID  string             `json:"analyzerId"`
+	Resource    mesh.ResourceRef   `json:"resource"`
+	RelatedRefs []mesh.ResourceRef `json:"relatedRefs,omitempty"`
+
+	// Title and Effect say what is wrong and what clients notice, in talam's
+	// own words for this kind of problem. For a policy, Effect is the
+	// policy check's message.
+	Title  string `json:"title"`
+	Effect string `json:"effect,omitempty"`
+
+	FirstSeen time.Time `json:"firstSeen"`
+	LastSeen  time.Time `json:"lastSeen"`
+	// Periods are the times during which scans found the problem, oldest
+	// first. PeriodsIncomplete is set when some may be missing.
+	Periods           []ReportPeriod `json:"periods"`
+	PeriodsIncomplete bool           `json:"periodsIncomplete,omitempty"`
+	// SecondsOpen is the sum of Periods, unset if some may be missing.
+	SecondsOpen *int64 `json:"secondsOpen,omitempty"`
+	// OutOfDateSince is set for an open incident when the cluster's agent
+	// no longer reports: the time of the last scan the server has.
+	OutOfDateSince *time.Time `json:"outOfDateSince,omitempty"`
+
+	// Evidence is what the last scan that found the problem measured, one
+	// entry per finding.
+	Evidence []map[string]any `json:"evidence"`
+	// Explanation is the LLM's, ExplainedBy which LLM. ExplanationNote says
+	// why there is none, or why it may not fit the newest scan.
+	Explanation     string `json:"explanation,omitempty"`
+	ExplainedBy     string `json:"explainedBy,omitempty"`
+	ExplanationNote string `json:"explanationNote,omitempty"`
+
+	// Alerts are those from other monitoring that name what is broken.
+	Alerts []ReportAlert `json:"alerts"`
+
+	// Suggestion is how to fix it, from the check that found it.
+	Suggestion string      `json:"suggestion,omitempty"`
+	Fixes      []ReportFix `json:"fixes"`
+	// FixNotes say what is known when no proposed fix was applied.
+	FixNotes []string `json:"fixNotes,omitempty"`
+
+	Prevention []string      `json:"prevention"`
+	Timeline   []ReportEvent `json:"timeline"`
+	// ToFillIn are the questions talam can't answer.
+	ToFillIn []string `json:"toFillIn"`
+}
+
+// ReportPeriod is a time during which scans found the problem. To is unset
+// while they still do.
+type ReportPeriod struct {
+	From time.Time  `json:"from"`
+	To   *time.Time `json:"to,omitempty"`
+}
+
+// ReportAlert is an alert from other monitoring.
+type ReportAlert struct {
+	Name       string     `json:"name"`
+	Summary    string     `json:"summary,omitempty"`
+	From       string     `json:"from"`
+	StartsAt   time.Time  `json:"startsAt"`
+	ResolvedAt *time.Time `json:"resolvedAt,omitempty"`
+}
+
+// ReportFix is a proposed fix and what became of it.
+type ReportFix struct {
+	ProposalID string           `json:"proposalId"`
+	Summary    string           `json:"summary"`
+	Target     mesh.ResourceRef `json:"target"`
+	RiskTier   RiskTier         `json:"riskTier"`
+	Patch      []JSONPatchOp    `json:"patch"`
+	State      ProposalState    `json:"state"`
+	// Status says in a sentence or two who decided and applied what.
+	Status string `json:"status"`
+	// GoneAt is when a scan no longer found the problem, for a fix that was
+	// applied. That the fix is the reason is likely, not certain.
+	GoneAt *time.Time `json:"goneAt,omitempty"`
+}
+
+// ReportEvent is one step in a report's timeline.
+type ReportEvent struct {
+	At   time.Time `json:"at"`
+	Who  string    `json:"who"`
+	What string    `json:"what"`
+}

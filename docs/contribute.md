@@ -101,7 +101,8 @@ Analyzers are deterministic rule-based checks. To add one:
 1. Implement the [analyzer interface](concepts/analyzer-interface.md) in `internal/analyzers/istio/`
 2. Add fixture-based tests alongside it (see `analyzers_test.go`)
 3. Document the check in [analyzer-catalog.md](api/analyzer-catalog.md)
-4. Register it in `All()` in `internal/analyzers/istio/helpers.go` — analyzers run in the agent, not the server
+4. Say what it means for users, and how to prevent it, in `internal/server/report/kinds.go`, for the RCA report. A test fails without it
+5. Register it in `All()` in `internal/analyzers/istio/helpers.go` — analyzers run in the agent, not the server
 
 ## Review Process
 

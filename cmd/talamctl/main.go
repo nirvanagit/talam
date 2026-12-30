@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/hex"
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -74,6 +76,14 @@ func main() {
 	switch args[0] {
 	case "whoami", "clusters", "incidents", "diagnoses", "stats":
 		c().do("GET", "/v1/"+args[0], nil)
+	case "report":
+		format := cmp.Or(arg(2), "markdown")
+		if arg(1) == "" || !slices.Contains([]string{"markdown", "html", "json"}, format) {
+			fmt.Fprintln(os.Stderr, "usage: talamctl report <incident-id> [markdown|html|json]")
+			os.Exit(2)
+		}
+		// download leaves out the links that only work on the server.
+		c().do("GET", "/v1/incidents/"+url.PathEscape(arg(1))+"/report?download=1&format="+format, nil)
 	case "proposals":
 		q := ""
 		if arg(1) != "" {
@@ -117,6 +127,7 @@ func usage() {
 Read:
   incidents                          list incidents, newest first
   diagnoses                          what talam found out about alerts it was sent, newest first
+  report <incident-id> [format]      what happened, why and what to do, on one page to pass on (markdown|html|json, default markdown)
   proposals [state]                  list remediation proposals, optionally filtered (Pending|Approved|InProgress|Rejected|Applied|Failed)
   stats                              fleet summary
   clusters                           each cluster's agent: connected, or stale since when

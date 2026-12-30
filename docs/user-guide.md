@@ -76,6 +76,18 @@ The list is on the left. Select an incident to see its trace on the right: what 
 
 ![The Incidents page: one critical incident with its explanation, and next to it the trace of how talam reached it](images/incident.png)
 
+### Share an RCA report
+
+An RCA (root cause analysis) says what broke, why, and what to do about it. Select an incident and click **RCA report** to get all of that on one page, for people who don't use talam:
+
+![The RCA report of a resolved incident: what happened, what was measured, what the AI model says, and the fix that was applied. How to prevent it and a timeline follow further down](images/rca-report.png)
+
+- **To pass it on, download it.** The page itself opens only for people who are signed in to talam. For a PDF, print it. From the command line: `talamctl report <incident-id> > rca.md`.
+- **What was measured and what the AI model says are kept apart.** The first comes from fixed rules. The second can be wrong.
+- **Some questions stay open for your team:** what it cost your users, which change caused it, and what you will do about it. talam can't know these. Take the Markdown version and write the answers in.
+- **It costs nothing.** talam puts the report together from its records and doesn't call the LLM. Each time you open it, it is made again, so a downloaded copy shows how things were at that moment.
+- **It holds names** of clusters, resources and people. Share it only with those who may know them.
+
 ### Diagnoses
 
 Alerts that your monitoring sent, and what talam found out about each: a likely cause, possible ones, or nothing in the mesh. Empty until you [let Alertmanager or Grafana call talam](incoming-alerts.md).

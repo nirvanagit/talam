@@ -159,7 +159,9 @@ async function renderIncidentDetail() {
   if (at !== signedInSince || !changed('detail', [inc, trace])) return;
   const f = latestFinding(inc);
   fill('#incident-detail', [
-    h('div', { class: 'top' }, badge(inc.state), h('span', { class: 'res' }, inc.id)),
+    h('div', { class: 'top' }, badge(inc.state), h('span', { class: 'res' }, inc.id),
+      h('span', { class: 'spacer' }),
+      f && h('a', { class: 'button', href: `/v1/incidents/${encodeURIComponent(inc.id)}/report?format=html`, target: '_blank', rel: 'noopener' }, 'RCA report')),
     f && h('div', { class: 'res' }, `${f.cluster} · ${ref(f.resource)} · ${f.analyzerId}`),
     h('details', null, h('summary', null, `latest finding evidence`), json(f ? f.rawEvidence : {})),
     h('h2', { class: 'mt' }, 'Trace'),
