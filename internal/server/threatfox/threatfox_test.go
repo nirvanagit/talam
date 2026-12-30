@@ -104,6 +104,7 @@ func TestBadLists(t *testing.T) {
 		"another type":         zipped(t, "full.csv", header+strings.ReplaceAll(ip, "ip:port", "ipv4:port")+name),
 		"only hashes readable": zipped(t, "full.csv", header+hashes+many[len(header):]+ip+name),
 		"endless line":         zipped(t, "full.csv", header+ip+name+`"`+strings.Repeat("x", 10<<20)),
+		"endless record":       zipped(t, "full.csv", header+ip+name+`"`+strings.Repeat(strings.Repeat("x", 1000)+"\n", 10<<10)),
 		"endless comment":      zipped(t, "full.csv", "#"+strings.Repeat("x", 10<<20)),
 		"another format":       zipped(t, "full.csv", many+ip+name),
 	} {

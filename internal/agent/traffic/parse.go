@@ -50,7 +50,14 @@ const maxAddresses = 300
 // make up who called it.
 func parse(r io.Reader, p mesh.Proxy, last map[key]mesh.TrafficCounts) (out map[key]mesh.TrafficCounts, cut bool, err error) {
 	out = map[key]mesh.TrafficCounts{}
+	// Those known are counted first, so that new ones listed before them
+	// can't take their places and push out the proxy's other calls.
 	addresses := 0
+	for k := range last {
+		if _, address := mesh.SplitOutside(k.Outside); address != "" {
+			addresses++
+		}
+	}
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 4096), maxLine)
 	for sc.Scan() {
@@ -75,7 +82,7 @@ func parse(r io.Reader, p mesh.Proxy, last map[key]mesh.TrafficCounts) (out map[
 				cut = true
 				k.Outside = host
 				c, have = out[k]
-			} else {
+			} else if !before {
 				addresses++
 			}
 		}

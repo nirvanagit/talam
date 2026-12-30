@@ -305,7 +305,8 @@ func parseZip(raw []byte) (*List, error) {
 //
 // A changed format must fail, not look like a list without attackers.
 func Parse(r io.Reader) (*List, error) {
-	br := bufio.NewReader(&lines{r: r})
+	limited := &lines{r: r}
+	br := bufio.NewReader(limited)
 	var column map[string]int
 	for {
 		c, err := br.Peek(1)
@@ -319,6 +320,7 @@ func Parse(r io.Reader) (*List, error) {
 		if err != nil && err != io.EOF {
 			return nil, errors.New("the list can't be read")
 		}
+		limited.record = 0
 		if strings.Contains(line, "ioc_value") {
 			column = map[string]int{}
 			for i, name := range strings.Split(strings.TrimLeft(line, "# "), ",") {
@@ -344,6 +346,7 @@ func Parse(r io.Reader) (*List, error) {
 		if err != nil {
 			return nil, errors.New("the list is cut off or isn't CSV")
 		}
+		limited.record = 0
 		if rows++; rows > maxEntries {
 			return nil, fmt.Errorf("the list has over %d entries", maxEntries)
 		}
@@ -422,10 +425,12 @@ func keep[K comparable](m map[K]Threat, k K, t Threat) {
 	m[k] = t
 }
 
-// lines fails on a line over maxLine, which would be read into memory whole.
+// lines fails on a line over maxLine or a record of twice that, because each
+// is read into memory whole. A quoted field can have many lines.
 type lines struct {
-	r io.Reader
-	n int // bytes since the last newline
+	r      io.Reader
+	n      int // bytes since the last newline
+	record int // bytes since the last record; its reader sets it to 0
 }
 
 func (l *lines) Read(p []byte) (int, error) {
@@ -441,7 +446,7 @@ func (l *lines) Read(p []byte) (int, error) {
 		}
 		l.n, rest = 0, rest[i+1:]
 	}
-	if l.n > maxLine {
+	if l.record += n; l.n > maxLine || l.record > 2*maxLine {
 		return 0, errLongLine
 	}
 	return n, err

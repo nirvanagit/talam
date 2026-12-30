@@ -152,6 +152,38 @@ func TestParseReadsOutsideAddresses(t *testing.T) {
 	}
 }
 
+// A pod that calls new addresses all the time keeps its other calls.
+func TestNewAddressesDoNotPileUp(t *testing.T) {
+	last := map[key]mesh.TrafficCounts{}
+	for round := range 20 {
+		text := ""
+		for i := range 300 { // the newest are listed first
+			text += line(1, fmt.Sprintf(`reporter="source",destination_workload="unknown",destination_service_name="PassthroughCluster",%s="10.%d.%d.%d:443"`, addressLabel, 200-round, i/250, i%250))
+		}
+		for k := range last {
+			if _, address := mesh.SplitOutside(k.Outside); address != "" {
+				text += line(1, fmt.Sprintf(`reporter="source",destination_workload="unknown",destination_service_name="PassthroughCluster",%s="%s"`, addressLabel, address))
+			}
+		}
+		for i := range 50 {
+			text += line(1, fmt.Sprintf(`reporter="destination",source_workload="caller-%d",source_workload_namespace="shop"`, i))
+		}
+		got, _, err := parse(strings.NewReader(text), web, last)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != maxAddresses+50 && len(got) != maxAddresses+51 {
+			t.Fatalf("round %d: %d pairs", round, len(got))
+		}
+		for k := range last {
+			if _, ok := got[k]; !ok {
+				t.Fatalf("round %d: lost %+v", round, k)
+			}
+		}
+		last = got
+	}
+}
+
 func TestParseRefusesGarbage(t *testing.T) {
 	for _, s := range []string{
 		`istio_requests_total{a="b} 1`, `istio_requests_total{a="b"} x`, `istio_requests_total{a="b"} -1`, `istio_requests_total{a="b"}`,
