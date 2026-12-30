@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	"sigs.k8s.io/yaml"
 )
 
 func testLogger() *slog.Logger {
@@ -504,5 +506,42 @@ func TestIgnoredFieldsAreMentioned(t *testing.T) {
 	}
 	if m := message(); !strings.Contains(m, "spec.analyzers, spec.upgradePolicy (") {
 		t.Errorf("message = %q", m)
+	}
+}
+
+// Kubernetes refuses to let the operator grant what it doesn't hold itself.
+func TestOperatorHoldsWhatItGrantsTheAgent(t *testing.T) {
+	file, err := os.ReadFile("../../deploy/operator/rbac.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held []rbacv1.PolicyRule
+	for _, doc := range strings.Split(string(file), "\n---\n") {
+		var role rbacv1.ClusterRole
+		if err := yaml.Unmarshal([]byte(doc), &role); err != nil {
+			t.Fatal(err)
+		}
+		if role.Kind == "ClusterRole" {
+			held = append(held, role.Rules...)
+		}
+	}
+	rec, core := newTestReconciler(t)
+	if err := rec.reconcileOne(context.Background(), newTestTalamAgent("kind-local")); err != nil {
+		t.Fatal(err)
+	}
+	agent, err := core.RbacV1().ClusterRoles().Get(context.Background(), "talam-agent-kind-local", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range agent.Rules {
+		for _, group := range rule.APIGroups {
+			for _, resource := range rule.Resources {
+				for _, verb := range rule.Verbs {
+					if !grants(held, group, resource, verb) {
+						t.Errorf("deploy/operator/rbac.yaml lacks %s on %s/%s", verb, group, resource)
+					}
+				}
+			}
+		}
 	}
 }

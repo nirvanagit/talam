@@ -10,7 +10,7 @@ Apply the new `talam-crds.yaml`, then the new `talam-install.yaml`. Agents resta
 
 ### Changed
 
-- **Agents run an exact build.** `talam-install.yaml` now gives the operator the agent's image with its digest, as it already did for the operator and the server. Until now the agent was started by its version tag. If you copy the images to your own registry, change `-agent-image` in the operator's Deployment too, or keep setting `spec.agentImage`.
+- **Agents run an exact build.** `talam-install.yaml` now gives the operator the agent's image with its digest, as it already did for the operator and the server. Until now the agent was started by its version tag. **If you change the operator's image yourself,** for a new version or your own registry, change `-agent-image` in its Deployment too, or agents stay on the old one. A `spec.agentImage` still wins.
 - **The agent no longer uses Kubernetes' deprecated `Endpoints` API.** It finds the API server's address, for the blast radius, in `EndpointSlice` objects. Its permission to read `endpoints` is replaced by one for `endpointslices`. An older agent kept with `spec.agentImage` shows "unknown" for access to the Kubernetes API until it is upgraded.
 
 ### Deprecated
