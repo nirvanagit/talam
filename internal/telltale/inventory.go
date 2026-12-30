@@ -3,6 +3,7 @@ package telltale
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -55,6 +56,12 @@ func InventoryFromProto(r *pb.InventoryReport) ([]mesh.MeshComponent, error) {
 		})
 	}
 	return out, nil
+}
+
+// DropKubernetes takes the versions of Kubernetes software out of r, for a
+// server that knows only the mesh's.
+func DropKubernetes(r *pb.InventoryReport) {
+	r.Components = slices.DeleteFunc(r.Components, func(c *pb.MeshComponent) bool { return mesh.IsKubernetes(c.GetComponent()) })
 }
 
 // TrimInventoryReport makes r fit in max bytes by adding up the workloads of

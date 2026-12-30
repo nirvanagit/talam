@@ -184,3 +184,58 @@ func TestSetInventoryReplacesACutReport(t *testing.T) {
 		t.Error("an unchanged report counts as a change")
 	}
 }
+
+func TestKubernetesVersions(t *testing.T) {
+	st := testAdvisories()
+	v := func(minor, patch int) advisories.Version {
+		return advisories.Version{Major: 1, Minor: minor, Patch: patch}
+	}
+	st.Kubernetes = map[string]advisories.KubeCVE{
+		"CVE-2026-5001": {ID: "CVE-2026-5001", Issue: 7, Published: "2026-12-08", Ranges: []advisories.KubeRange{
+			{Component: mesh.ComponentKubelet, Range: advisories.Range{From: v(36, 0), To: v(36, 4), Next: v(36, 5)}, Text: "kubelet v1.36.0 - v1.36.4"}}},
+		"CVE-2026-5002": {ID: "CVE-2026-5002", Published: "2026-12-07", Unclear: []advisories.KubeEntry{{Component: "any", Text: "All versions of Kubernetes"}}},
+		"CVE-2026-5003": {ID: "CVE-2026-5003", Published: "2026-12-09", Other: true},
+	}
+	st.KEV["CVE-2026-5001"] = "2026-12-10"
+	st.EPSS = map[string]advisories.EPSSScore{"CVE-2026-5001": {Score: 0.4, Percentile: 0.98}, "CVE-2026-1111": {Score: 0.02, Percentile: 0.7}}
+	st.EPSSDate = "2026-12-29"
+	inv := []mesh.MeshComponent{
+		{Component: mesh.ComponentKubelet, ImageTag: "v1.36.4", Pods: 3}, {Component: mesh.ComponentKubelet, ImageTag: "v1.36.5", Pods: 1},
+		{Component: mesh.ComponentKubernetes, ImageTag: "v1.36.4", Pods: 1}, {Component: mesh.ComponentSidecar, ImageTag: "1.30.3", Pods: 2},
+	}
+	now := time.Now()
+	sec := securityStatus(st, true, now, []api.ClusterStatus{{Cluster: "c1", Connected: true}}, map[string]InventoryEntry{"c1": {ScannedAt: now, Components: inv}})
+	c := sec.Clusters[0]
+	if len(c.Versions) != 1 || c.Versions[0].Likeliest == nil || c.Versions[0].Likeliest.CVE != "CVE-2026-1111" {
+		t.Errorf("mesh versions = %+v", c.Versions)
+	}
+	if len(c.Kubernetes) != 3 {
+		t.Fatalf("kubernetes = %+v", c.Kubernetes)
+	}
+	if k := c.Kubernetes[0]; k.Verdict != "Affected" || k.Count != 3 || k.UpgradeTo != "1.36.5" || !slices.Equal(k.KnownExploited, []string{"CVE-2026-5001"}) || k.Likeliest.Score != 0.4 {
+		t.Errorf("old nodes = %+v", k)
+	}
+	if c.Kubernetes[1].Verdict != "NotListed" || c.Kubernetes[2].Verdict != "NotListed" {
+		t.Errorf("new nodes and API server = %+v", c.Kubernetes[1:])
+	}
+	if l := sec.KubernetesCVEs; len(l) != 2 || l[0].ID != "CVE-2026-5001" || l[0].URL != "https://github.com/kubernetes/kubernetes/issues/7" || !slices.Equal(l[0].AffectedClusters, []string{"c1"}) || l[0].CheckYourself || !l[1].CheckYourself {
+		t.Errorf("CVEs = %+v", l)
+	}
+
+	alerts := exploitedAlerts(sec)
+	if len(alerts) != 2 || !strings.Contains(alerts[1].Title, "nodes with Kubernetes v1.36.4") || !strings.Contains(alerts[1].Title, "1.36.5") || strings.Contains(alerts[1].PlainTitle, "c1") {
+		t.Fatalf("alerts = %+v", alerts)
+	}
+	if exploitedGone(st, sec, "c1", "CVE-2026-5001") {
+		t.Error("resolved while old nodes run")
+	}
+	sec.Clusters[0].Kubernetes = sec.Clusters[0].Kubernetes[1:]
+	if !exploitedGone(st, sec, "c1", "CVE-2026-5001") {
+		t.Error("not resolved after the nodes were upgraded")
+	}
+	// A provider's build may have the fix: no alert on a guess.
+	sec.Clusters[0].Kubernetes = []api.KubernetesVersion{{Component: mesh.ComponentKubelet, Tag: "v1.36.4-gke.1", Verdict: "Unknown", KnownExploited: []string{"CVE-2026-5001"}}}
+	if got := exploitedAlerts(sec); len(got) != 1 {
+		t.Errorf("alerts for a provider's build: %+v", got)
+	}
+}

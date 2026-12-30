@@ -30,6 +30,9 @@ func meshComponents(u *unstructured.Unstructured) (out []mesh.MeshComponent) {
 	add := func(kind, tag string) {
 		out = append(out, mesh.MeshComponent{Component: kind, ImageTag: tag, Namespace: u.GetNamespace(), Workload: workloadName(u)})
 	}
+	if tag, ok := ingressNginx(u); ok {
+		add(mesh.ComponentIngressNginx, tag)
+	}
 	app := u.GetLabels()["app"]
 	apps := 0 // containers that aren't the proxy
 	for _, field := range []string{"initContainers", "containers"} {
@@ -63,6 +66,27 @@ func meshComponents(u *unstructured.Unstructured) (out []mesh.MeshComponent) {
 	return out
 }
 
+// ingressNginx returns the version of the ingress-nginx controller a pod
+// runs, if it runs one. The Kubernetes project publishes it, and its
+// vulnerabilities are in Kubernetes' CVE feed.
+func ingressNginx(u *unstructured.Unstructured) (tag string, ok bool) {
+	labelled := u.GetLabels()["app.kubernetes.io/name"] == "ingress-nginx"
+	list, _, _ := unstructured.NestedSlice(u.Object, "spec", "containers")
+	for _, item := range list {
+		cm, isMap := item.(map[string]any)
+		if !isMap {
+			continue
+		}
+		name, _, _ := unstructured.NestedString(cm, "name")
+		image, _, _ := unstructured.NestedString(cm, "image")
+		base, tag := splitImage(image)
+		if labelled && name == "controller" || strings.Contains(image, "ingress-nginx/controller") || strings.HasPrefix(base, "nginx-ingress-controller") {
+			return tag, true
+		}
+	}
+	return "", false
+}
+
 // splitImage returns an image reference's last path element and its tag, ""
 // if it has none (a reference by digest only, or the implicit "latest").
 func splitImage(image string) (base, tag string) {
@@ -73,6 +97,14 @@ func splitImage(image string) (base, tag string) {
 		tag = "(invalid tag)" // one bad pod mustn't get the whole report refused
 	}
 	return base, tag
+}
+
+// versionTag bounds a version Kubernetes reports as splitImage does a tag.
+func versionTag(v string) string {
+	if len(v) > maxImageTag {
+		return "(invalid version)"
+	}
+	return v
 }
 
 var cronJobRun = regexp.MustCompile(`-\d{8,10}$`)

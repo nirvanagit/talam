@@ -33,6 +33,10 @@ const (
 	// CapInventory: the agent reports which mesh versions the cluster runs
 	// (ADR-0013), once the server has accepted it.
 	CapInventory = "inventory.v1"
+	// CapKubernetes: the inventory also has the versions of Kubernetes and
+	// ingress-nginx (ADR-0017). A server that doesn't accept it would take
+	// them for Istio's.
+	CapKubernetes = "inventory.kubernetes.v1"
 	// CapReach: the agent reports what each workload could reach if it were
 	// taken over (ADR-0014), once the server has accepted it.
 	CapReach = "reach.v1"

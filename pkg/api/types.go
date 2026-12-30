@@ -249,15 +249,19 @@ type SecurityStatus struct {
 	Sources   []SecuritySource   `json:"sources"`
 	Clusters  []ClusterSecurity  `json:"clusters"`
 	Bulletins []SecurityBulletin `json:"bulletins"`
+	// KubernetesCVEs are from the Kubernetes project's feed (ADR-0017).
+	KubernetesCVEs []KubernetesCVE `json:"kubernetesCves"`
 }
 
 // SecuritySource is one published list and when it was last read.
 type SecuritySource struct {
-	ID        string     `json:"id"` // "istio" or "cisa-kev"
+	ID        string     `json:"id"` // "istio", "kubernetes", "cisa-kev" or "first-epss"
 	CheckedAt *time.Time `json:"checkedAt,omitempty"`
 	// ReadAt is the last time all of it was read.
 	ReadAt *time.Time `json:"readAt,omitempty"`
 	Error  string     `json:"error,omitempty"`
+	// DataDate is the day the source made its data, if it says.
+	DataDate string `json:"dataDate,omitempty"`
 }
 
 // ClusterSecurity is the mesh versions one cluster runs.
@@ -272,6 +276,57 @@ type ClusterSecurity struct {
 	// is older than this feature, or hasn't scanned yet.
 	Reported bool          `json:"reported"`
 	Versions []MeshVersion `json:"versions"`
+	// Kubernetes is the versions of the API server, the nodes and
+	// ingress-nginx. A component that is missing wasn't reported: the agent
+	// is older than this feature, may not list nodes, or there is none.
+	Kubernetes []KubernetesVersion `json:"kubernetes"`
+}
+
+// AttackLikelihood is the highest EPSS score among some CVEs: how likely
+// FIRST thinks it is that someone, somewhere, uses it in the next 30 days.
+type AttackLikelihood struct {
+	CVE   string  `json:"cve"`
+	Score float64 `json:"score"` // 0 to 1
+	// Percentile is the share of all CVEs that score the same or lower.
+	Percentile float64 `json:"percentile"`
+}
+
+// KubernetesVersion is one version of one piece of Kubernetes software, and
+// what is published about it.
+type KubernetesVersion struct {
+	// Component is "kubernetes" (the API server's version), "kubelet" or
+	// "ingress-nginx".
+	Component string `json:"component"`
+	Tag       string `json:"tag"` // as reported
+	// Verdict is "Affected", "NotListed" or "Unknown". A provider's build of
+	// an affected release is Unknown, with CVEs set: it may have the fixes.
+	Verdict string `json:"verdict"`
+	Reason  string `json:"reason,omitempty"`
+	// CVEs are those that list this version.
+	CVEs           []string          `json:"cves"`
+	WorstCVSS      *float64          `json:"worstCvss,omitempty"`
+	KnownExploited []string          `json:"knownExploited,omitempty"`
+	Likeliest      *AttackLikelihood `json:"likeliest,omitempty"`
+	// UpgradeTo is the first later release no CVE lists.
+	UpgradeTo string `json:"upgradeTo,omitempty"`
+	// Count is nodes for the kubelet, pods for ingress-nginx.
+	Count int `json:"count"`
+}
+
+// KubernetesCVE is one entry of the Kubernetes project's CVE feed.
+type KubernetesCVE struct {
+	ID        string   `json:"id"`
+	URL       string   `json:"url"`
+	Published string   `json:"published"`
+	Summary   string   `json:"summary"`
+	CVSS      *float64 `json:"cvss,omitempty"`
+	// Affected are the entries that list affected releases.
+	Affected       []string          `json:"affected,omitempty"`
+	KnownExploited bool              `json:"knownExploited,omitempty"`
+	Likelihood     *AttackLikelihood `json:"likelihood,omitempty"`
+	// CheckYourself is set if a person has to decide whether it applies.
+	CheckYourself    bool     `json:"checkYourself,omitempty"`
+	AffectedClusters []string `json:"affectedClusters,omitempty"`
 }
 
 // MeshVersion is one version of one component, and what is published about it.
@@ -287,6 +342,8 @@ type MeshVersion struct {
 	Bulletins      []string `json:"bulletins"`
 	WorstCVSS      *float64 `json:"worstCvss,omitempty"`
 	KnownExploited []string `json:"knownExploited,omitempty"`
+	// Likeliest is the one of the bulletins' CVEs most likely to be attacked.
+	Likeliest *AttackLikelihood `json:"likeliest,omitempty"`
 	// UpgradeTo is the first later release no bulletin lists.
 	UpgradeTo string `json:"upgradeTo,omitempty"`
 	Pods      int    `json:"pods"`
@@ -311,6 +368,8 @@ type SecurityBulletin struct {
 	CVSS           *float64 `json:"cvss,omitempty"`
 	Releases       []string `json:"releases"`
 	KnownExploited []string `json:"knownExploited,omitempty"`
+	// Likeliest is the one of its CVEs most likely to be attacked.
+	Likeliest *AttackLikelihood `json:"likeliest,omitempty"`
 	// Unclear are the affected releases talam can't read as versions, so a
 	// person has to decide whether the bulletin applies.
 	Unclear          []string `json:"unclear,omitempty"`

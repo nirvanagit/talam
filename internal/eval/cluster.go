@@ -48,7 +48,7 @@ const (
 )
 
 var resources = map[string]schema.GroupVersionResource{
-	"Namespace": gvr("", "namespaces"), "Service": gvr("", "services"), "Pod": gvr("", "pods"),
+	"Namespace": gvr("", "namespaces"), "Service": gvr("", "services"), "Pod": gvr("", "pods"), "Node": gvr("", "nodes"),
 	"DestinationRule": gvr(networking, "destinationrules"), "VirtualService": gvr(networking, "virtualservices"),
 	"Gateway": gvr(networking, "gateways"), "ServiceEntry": gvr(networking, "serviceentries"),
 	"PeerAuthentication": gvr(security, "peerauthentications"), "AuthorizationPolicy": gvr(security, "authorizationpolicies"),

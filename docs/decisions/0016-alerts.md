@@ -27,7 +27,7 @@ Every 10 seconds the server compares what is wrong now with what each destinatio
 
 - **One alert per problem.** A problem is an open incident, one exploited CVE in one cluster, or one unusual traffic event.
 - **A problem must be gone for 5 minutes before anyone hears "resolved".** One that comes and goes is one alert.
-- **"Resolved" needs evidence.** An incident is resolved when its analyzer ran and no longer found it. A CVE is gone when the cluster's agent reports now, and the bulletins clearly rule it out for every version it runs. A silent agent resolves nothing.
+- **"Resolved" needs evidence.** An incident is resolved when its analyzer ran and no longer found it. A CVE is gone when the cluster's agent reports now, and the bulletins (or Kubernetes' CVE feed) clearly rule it out for every version it runs. A silent agent resolves nothing.
 - **Fixed rules, no LLM** ([ADR-0002](0002-deterministic-analyzers-then-llm.md)), and no LLM text in an alert. It is written from cluster data, may be wrong, and isn't needed to decide whether to look.
 
 ### Quiet by default

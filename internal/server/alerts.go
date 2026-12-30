@@ -12,6 +12,7 @@ import (
 	"github.com/nirvanagit/talam/internal/server/alerts"
 	"github.com/nirvanagit/talam/internal/server/traffic"
 	"github.com/nirvanagit/talam/pkg/api"
+	"github.com/nirvanagit/talam/pkg/mesh"
 )
 
 // UpdateAlerts runs f on what the alert destinations have been told, and
@@ -68,8 +69,14 @@ const (
 	trafficKey   = "traffic/"
 )
 
+var kubernetesNames = map[string]struct{ is, a string }{
+	mesh.ComponentKubernetes:   {"Kubernetes", "a Kubernetes"},
+	mesh.ComponentKubelet:      {"nodes with Kubernetes", "nodes with a Kubernetes"},
+	mesh.ComponentIngressNginx: {"ingress-nginx", "an ingress-nginx"},
+}
+
 // exploitedAlerts returns an alert for each cluster and each vulnerability
-// that attackers are known to use and a mesh version there has.
+// that attackers are known to use and a version there has.
 func exploitedAlerts(sec api.SecurityStatus) []alerts.Alert {
 	if !sec.Watching {
 		return nil // what was read before may be long out of date
@@ -77,22 +84,38 @@ func exploitedAlerts(sec api.SecurityStatus) []alerts.Alert {
 	var out []alerts.Alert
 	for _, c := range sec.Clusters {
 		seen := map[string]bool{} // by CVE
+		add := func(cve, what, plain, fix string) {
+			if seen[cve] {
+				return
+			}
+			seen[cve] = true
+			out = append(out, alerts.Alert{
+				Key: exploitedKey + c.Cluster + "/" + cve, Kind: alerts.KindExploited, Severity: alerts.Critical,
+				Title:      fmt.Sprintf("Cluster %s runs %s, which has %s. Attackers are known to use it.%s", c.Cluster, what, cve, fix),
+				PlainTitle: fmt.Sprintf("A cluster runs %s version with %s. Attackers are known to use it.%s", plain, cve, fix),
+				Cluster:    c.Cluster, Rule: cve, Path: "#security",
+			})
+		}
 		for _, v := range c.Versions {
 			for _, cve := range v.KnownExploited {
-				if seen[cve] {
-					continue
-				}
-				seen[cve] = true
 				fix := ""
 				if v.UpgradeTo != "" {
 					fix = fmt.Sprintf(" The first release no bulletin lists is %s.", v.UpgradeTo)
 				}
-				out = append(out, alerts.Alert{
-					Key: exploitedKey + c.Cluster + "/" + cve, Kind: alerts.KindExploited, Severity: alerts.Critical,
-					Title:      fmt.Sprintf("Cluster %s runs Istio %s, which has %s. Attackers are known to use it.%s", c.Cluster, v.Version, cve, fix),
-					PlainTitle: fmt.Sprintf("A cluster runs an Istio version with %s. Attackers are known to use it.%s", cve, fix),
-					Cluster:    c.Cluster, Rule: cve, Path: "#security",
-				})
+				add(cve, "Istio "+v.Version, "an Istio", fix)
+			}
+		}
+		for _, v := range c.Kubernetes {
+			if v.Verdict != string(advisories.VerdictAffected) {
+				continue // a provider's build, which may have the fix
+			}
+			for _, cve := range v.KnownExploited {
+				fix := ""
+				if v.UpgradeTo != "" {
+					fix = fmt.Sprintf(" The first release no CVE lists is %s.", v.UpgradeTo)
+				}
+				name := kubernetesNames[v.Component]
+				add(cve, name.is+" "+v.Tag, name.a, fix)
 			}
 		}
 	}
@@ -106,7 +129,10 @@ func exploitedGone(st advisories.State, sec api.SecurityStatus, cluster, cve str
 	if !sec.Watching || i < 0 || !sec.Clusters[i].Reported || sec.Clusters[i].OutOfDateSince != nil {
 		return false
 	}
-	return !slices.ContainsFunc(sec.Clusters[i].Versions, func(v api.MeshVersion) bool { return !st.RulesOut(v.ImageTag, cve) })
+	return !slices.ContainsFunc(sec.Clusters[i].Versions, func(v api.MeshVersion) bool { return !st.RulesOut(v.ImageTag, cve) }) &&
+		!slices.ContainsFunc(sec.Clusters[i].Kubernetes, func(v api.KubernetesVersion) bool {
+			return !st.RulesOutKubernetes(v.Component, v.Tag, cve)
+		})
 }
 
 // sourceName is a name safe to put in a title. A caller can make up its name,

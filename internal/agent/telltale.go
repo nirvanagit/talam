@@ -372,7 +372,7 @@ func (c *TelltaleClient) session(ctx context.Context) (o outcome) {
 		o.err = err
 		return o
 	}
-	caps := []string{telltale.CapReport, telltale.CapPolicy, telltale.CapInventory, telltale.CapReach}
+	caps := []string{telltale.CapReport, telltale.CapPolicy, telltale.CapInventory, telltale.CapKubernetes, telltale.CapReach}
 	if c.Traffic {
 		caps = append(caps, telltale.CapTraffic)
 	}
@@ -659,6 +659,9 @@ func (s *clientSession) next(sl namedSlot) (*pb.AgentMessage, error) {
 		msg = &pb.AgentMessage{Msg: &pb.AgentMessage_Compliance{Compliance: r}}
 	case *pb.InventoryReport:
 		r.Nonce = nonce
+		if !slices.Contains(c.accepted, telltale.CapKubernetes) {
+			telltale.DropKubernetes(r)
+		}
 		if telltale.TrimInventoryReport(r, s.maxBytes-1024) {
 			c.Log.Warn("telltale: inventory report over the size limit; sending totals per version without workload names")
 		}

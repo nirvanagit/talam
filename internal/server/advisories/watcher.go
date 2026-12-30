@@ -21,22 +21,32 @@ import (
 const (
 	SourceIstio = "istio"
 	SourceKEV   = "cisa-kev"
+	// SourceKubernetes is the Kubernetes project's official CVE feed.
+	SourceKubernetes = "kubernetes"
+	SourceEPSS       = "first-epss"
 )
+
+// Sources in the order they are shown.
+var Sources = []string{SourceIstio, SourceKubernetes, SourceKEV, SourceEPSS}
 
 // Default addresses. The index is one GitHub API call, which needs no
 // account at this rate; the files come from GitHub's raw file host. CISA
-// publishes its list in a GitHub repository too, so a firewall needs only
-// api.github.com and raw.githubusercontent.com open.
+// publishes its list in a GitHub repository too, so for these two a firewall
+// needs only api.github.com and raw.githubusercontent.com open. Kubernetes'
+// feed and the EPSS scores each have a host of their own.
 const (
 	DefaultIstioIndex = "https://api.github.com/repos/istio/istio.io/git/trees/master:content/en/news/security?recursive=1"
 	DefaultIstioFiles = "https://raw.githubusercontent.com/istio/istio.io/master/content/en/news/security/"
 	DefaultKEV        = "https://raw.githubusercontent.com/cisagov/kev-data/develop/known_exploited_vulnerabilities.json"
+	DefaultKubernetes = "https://kubernetes.io/docs/reference/issues-security/official-cve-feed/index.json"
+	DefaultEPSS       = "https://epss.empiricalsecurity.com/epss_scores-current.csv.gz"
 )
 
 const (
 	maxIndexBytes    = 8 << 20
 	maxBulletinBytes = 1 << 20
 	maxKEVBytes      = 32 << 20
+	maxKubeBytes     = 32 << 20
 	maxBulletins     = 2000
 )
 
@@ -58,7 +68,15 @@ type State struct {
 	// read. Until they are, no version can be called unlisted.
 	Unread []string `json:"unread,omitempty"`
 	// KEV is CISA's known exploited vulnerabilities: CVE to date added.
-	KEV     map[string]string      `json:"kev,omitempty"`
+	KEV map[string]string `json:"kev,omitempty"`
+	// Kubernetes is the project's CVE feed, by CVE. KubernetesUnread is how
+	// many of its entries had no usable CVE name.
+	Kubernetes       map[string]KubeCVE `json:"kubernetes,omitempty"`
+	KubernetesUnread int                `json:"kubernetesUnread,omitempty"`
+	// EPSS has the scores of the CVEs above, made on EPSSDate.
+	EPSS     map[string]EPSSScore `json:"epss,omitempty"`
+	EPSSDate string               `json:"epssDate,omitempty"`
+
 	Sources map[string]SourceState `json:"sources,omitempty"`
 }
 
@@ -73,12 +91,13 @@ type Store interface {
 type Watcher struct {
 	Store Store
 	Log   *slog.Logger
-	// IstioIndex, IstioFiles and KEV are the sources' addresses, so a
-	// server without internet access can read a mirror.
-	IstioIndex, IstioFiles, KEV string
-	Interval                    time.Duration // between checks
-	Retry                       time.Duration // after a failure; 15m
-	Client                      *http.Client
+	// The sources' addresses, so a server without internet access can read a
+	// mirror. Without an address, Kubernetes and EPSS aren't read at all.
+	IstioIndex, IstioFiles, KEV, Kubernetes, EPSS string
+
+	Interval time.Duration // between checks
+	Retry    time.Duration // after a failure; 15m
+	Client   *http.Client
 }
 
 // Run checks at once and then every Interval, sooner after a failure.
@@ -104,7 +123,8 @@ func (w *Watcher) Run(ctx context.Context) {
 // shown as stale and never as "nothing found".
 func (w *Watcher) Check(ctx context.Context) bool {
 	old := w.Store.Advisories()
-	st := State{Bulletins: old.Bulletins, Parser: old.Parser, Unread: old.Unread, KEV: old.KEV, Sources: maps.Clone(old.Sources)}
+	st := old
+	st.Sources = maps.Clone(old.Sources)
 	if st.Sources == nil {
 		st.Sources = map[string]SourceState{}
 	}
@@ -116,14 +136,36 @@ func (w *Watcher) Check(ctx context.Context) bool {
 	if kevErr == nil {
 		st.KEV = kev
 	}
+	errs := map[string]error{SourceIstio: istioErr, SourceKEV: kevErr}
+	if w.Kubernetes != "" {
+		kube, unread, err := w.readKubernetes(ctx)
+		if errs[SourceKubernetes] = err; err == nil {
+			st.Kubernetes, st.KubernetesUnread = kube, unread
+		}
+	} else { // turned off: what was read before would only get older
+		st.Kubernetes, st.KubernetesUnread = nil, 0
+		delete(st.Sources, SourceKubernetes)
+	}
+	if w.EPSS != "" {
+		// Last, because it keeps only the scores of what the others list.
+		scores, date, err := w.readEPSS(ctx, st)
+		if errs[SourceEPSS] = err; err == nil {
+			st.EPSS, st.EPSSDate = scores, date
+		}
+	} else {
+		st.EPSS, st.EPSSDate = nil, ""
+		delete(st.Sources, SourceEPSS)
+	}
 	if ctx.Err() != nil {
 		return false // shutting down: not the sources' fault
 	}
 	now := time.Now().UTC()
-	for id, err := range map[string]error{SourceIstio: istioErr, SourceKEV: kevErr} {
+	ok := true
+	for id, err := range errs {
 		s := st.Sources[id]
 		s.CheckedAt, s.Error = now, ""
 		if err != nil {
+			ok = false
 			s.Error = shorten(err.Error(), maxDescription)
 			w.Log.Warn("vulnerability source couldn't be read; keeping what was read before", "source", id, "lastRead", s.ReadAt, "err", err)
 		} else {
@@ -132,8 +174,8 @@ func (w *Watcher) Check(ctx context.Context) bool {
 		st.Sources[id] = s
 	}
 	w.Store.SetAdvisories(st)
-	w.Log.Info("vulnerability sources checked", "bulletins", len(st.Bulletins), "knownExploited", len(st.KEV))
-	return istioErr == nil && kevErr == nil
+	w.Log.Info("vulnerability sources checked", "bulletins", len(st.Bulletins), "kubernetesCVEs", len(st.Kubernetes), "knownExploited", len(st.KEV), "scored", len(st.EPSS))
+	return ok
 }
 
 // readIstio returns the current bulletins, reusing those whose file hasn't
@@ -246,6 +288,31 @@ func (w *Watcher) readKEV(ctx context.Context) (map[string]string, error) {
 		return nil, errors.New("the list is empty")
 	}
 	return out, nil
+}
+
+func (w *Watcher) readKubernetes(ctx context.Context) (map[string]KubeCVE, int, error) {
+	raw, err := w.get(ctx, w.Kubernetes, maxKubeBytes)
+	if err != nil {
+		return nil, 0, err
+	}
+	return parseKubernetes(raw)
+}
+
+func (w *Watcher) readEPSS(ctx context.Context, st State) (map[string]EPSSScore, string, error) {
+	raw, err := w.get(ctx, w.EPSS, maxEPSSBytes)
+	if err != nil {
+		return nil, "", err
+	}
+	want := map[string]bool{}
+	for _, b := range st.Bulletins {
+		for _, c := range b.CVEs {
+			want[c] = true
+		}
+	}
+	for c := range st.Kubernetes {
+		want[c] = true
+	}
+	return parseEPSS(raw, want)
 }
 
 func (w *Watcher) get(ctx context.Context, address string, limit int64) ([]byte, error) {

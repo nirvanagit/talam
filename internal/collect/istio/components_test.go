@@ -57,6 +57,31 @@ func TestMeshComponent(t *testing.T) {
 	}
 }
 
+func TestIngressNginx(t *testing.T) {
+	for name, tc := range map[string]struct {
+		label, tag string
+		main       []any
+	}{
+		"helm chart":        {"ingress-nginx", "v1.11.3", containers("controller", "registry.k8s.io/ingress-nginx/controller:v1.11.3@sha256:abc")},
+		"renamed image":     {"ingress-nginx", "v1.11.3", containers("controller", "reg.example/mirror/nginx:v1.11.3")},
+		"no label":          {"", "v1.11.3", containers("x", "reg.example/ingress-nginx/controller:v1.11.3")},
+		"rke2":              {"rke2-ingress-nginx", "v1.12.1-hardened1", containers("rke2-ingress-nginx-controller", "rancher/nginx-ingress-controller:v1.12.1-hardened1")},
+		"its webhook's job": {"ingress-nginx", "-", containers("create", "registry.k8s.io/ingress-nginx/kube-webhook-certgen:v1.4.4")},
+		"another nginx":     {"nginx-ingress", "-", containers("nginx-ingress", "nginx/nginx-ingress:3.7.0")},
+	} {
+		pod := obj("v1", "Pod", "ingress", "p", map[string]any{"spec": map[string]any{"containers": tc.main}})
+		pod.SetLabels(map[string]string{"app.kubernetes.io/name": tc.label})
+		got := meshComponents(pod)
+		if tc.tag == "-" {
+			if len(got) != 0 {
+				t.Errorf("%s: got %+v", name, got)
+			}
+		} else if len(got) != 1 || got[0].Component != mesh.ComponentIngressNginx || got[0].ImageTag != tc.tag {
+			t.Errorf("%s: got %+v", name, got)
+		}
+	}
+}
+
 func TestControlPlaneWithASidecarIsBoth(t *testing.T) {
 	pod := obj("v1", "Pod", "istio-system", "istiod", map[string]any{"spec": map[string]any{
 		"containers": containers("discovery", "istio/pilot:1.30.1", "istio-proxy", "istio/proxyv2:1.30.4"),

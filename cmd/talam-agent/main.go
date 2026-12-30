@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"k8s.io/client-go/discovery"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -91,8 +92,20 @@ func main() {
 	}
 	compliance := &agent.Compliance{Engine: policies, Sink: client, Log: log}
 	client.OnPolicySet = compliance.SetPolicySet
+	collector := collectistio.NewCollector(dyn, *cluster)
+	if disc, err := discovery.NewDiscoveryClientForConfig(cfg); err != nil {
+		log.Warn("can't ask for the Kubernetes version; it won't be reported", "err", err)
+	} else {
+		collector.ServerVersion = func() (string, error) {
+			v, err := disc.ServerVersion()
+			if err != nil {
+				return "", err
+			}
+			return v.GitVersion, nil
+		}
+	}
 	engine := &agent.Engine{
-		Collector:  collectistio.NewCollector(dyn, *cluster),
+		Collector:  collector,
 		Analyzers:  analyzeristio.All(),
 		Reporter:   reports,
 		Compliance: compliance,
