@@ -329,11 +329,15 @@ function renderKubernetesCVEs(sec) {
   const table = (list) => h('table', null,
     h('tr', null, ['CVE', 'What', 'CVSS', 'Attacks (EPSS)', 'Affected releases', 'Your clusters'].map((t) => h('th', null, t))), list.map(row));
   const check = sec.kubernetesCves.filter((c) => c.checkYourself);
-  const rest = sec.kubernetesCves.filter((c) => !c.checkYourself);
+  const other = sec.kubernetesCves.filter((c) => c.otherSoftware);
+  const rest = sec.kubernetesCves.filter((c) => !c.checkYourself && !c.otherSoftware);
   fill('#security-kubernetes', sec.kubernetesCves.length ? [
     rest.length > 0 && table(rest),
     check.length > 0 && h('details', null,
       h('summary', null, `${check.length} CVE(s) to check yourself: talam can't tell from their text which versions are affected`), table(check)),
+    other.length > 0 && h('details', null,
+      h('summary', null, `${other.length} CVE(s) left out: their text names other software, such as kubectl or a storage driver`),
+      other.map((c) => h('div', null, cveLink(c), ' ' + c.summary))),
     h('div', { class: 'muted mt-s' }, 'Shown: the newest CVEs in Kubernetes and ingress-nginx, those that list a version you run, and those to check yourself.'),
   ] : empty('No CVEs read yet.'));
 }

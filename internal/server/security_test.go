@@ -219,7 +219,7 @@ func TestKubernetesVersions(t *testing.T) {
 	if c.Kubernetes[1].Verdict != "NotListed" || c.Kubernetes[2].Verdict != "NotListed" {
 		t.Errorf("new nodes and API server = %+v", c.Kubernetes[1:])
 	}
-	if l := sec.KubernetesCVEs; len(l) != 2 || l[0].ID != "CVE-2026-5001" || l[0].URL != "https://github.com/kubernetes/kubernetes/issues/7" || !slices.Equal(l[0].AffectedClusters, []string{"c1"}) || l[0].CheckYourself || !l[1].CheckYourself {
+	if l := sec.KubernetesCVEs; len(l) != 3 || !l[0].OtherSoftware || l[1].ID != "CVE-2026-5001" || l[1].URL != "https://github.com/kubernetes/kubernetes/issues/7" || !slices.Equal(l[1].AffectedClusters, []string{"c1"}) || l[1].CheckYourself || !l[2].CheckYourself {
 		t.Errorf("CVEs = %+v", l)
 	}
 
@@ -272,6 +272,12 @@ func TestKubernetesVersions(t *testing.T) {
 	sec.Clusters[0].Versions = []api.MeshVersion{{ImageTag: "1.30.3"}}
 	if !exploitedGone(corrected, sec, alerts.Alert{Cluster: "c1", Rule: "CVE-2026-1111"}) {
 		t.Error("still open after its only bulletin stopped naming it")
+	}
+	// Both list it, and the bulletins can't be read.
+	corrected.Bulletins = nil
+	corrected.Kubernetes = map[string]advisories.KubeCVE{"CVE-2026-1111": {ID: "CVE-2026-1111"}}
+	if exploitedGone(corrected, sec, alerts.Alert{Cluster: "c1", Rule: "CVE-2026-1111"}) {
+		t.Error("Istio's alert resolved on the word of Kubernetes' feed")
 	}
 	sec.Clusters[0].Versions = meshVersions
 	// A provider's build may have the fix: no alert on a guess.

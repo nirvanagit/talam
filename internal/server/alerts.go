@@ -148,7 +148,7 @@ func exploitedGone(st advisories.State, sec api.SecurityStatus, a alerts.Alert) 
 		return false
 	case slices.ContainsFunc(c.Kubernetes, func(v api.KubernetesVersion) bool { return !st.RulesOutKubernetes(v.Component, v.Tag, cve) }):
 		return false
-	case inFeed && !inBulletin:
+	case a.Kubernetes && !inBulletin:
 		// It says nothing about the mesh, whose versions may be unreadable
 		// for good.
 		return true

@@ -325,7 +325,10 @@ type KubernetesCVE struct {
 	KnownExploited bool              `json:"knownExploited,omitempty"`
 	Likelihood     *AttackLikelihood `json:"likelihood,omitempty"`
 	// CheckYourself is set if a person has to decide whether it applies.
-	CheckYourself    bool     `json:"checkYourself,omitempty"`
+	CheckYourself bool `json:"checkYourself,omitempty"`
+	// OtherSoftware is set if talam left it out: its text names software that
+	// talam doesn't look for.
+	OtherSoftware    bool     `json:"otherSoftware,omitempty"`
 	AffectedClusters []string `json:"affectedClusters,omitempty"`
 }
 

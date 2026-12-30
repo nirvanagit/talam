@@ -211,7 +211,8 @@ func addKubernetes(st advisories.State, cs *api.ClusterSecurity, comp mesh.MeshC
 }
 
 // kubernetesCVEs lists the newest CVEs in software talam looks for, those
-// that list a version some cluster runs, and those to check by hand.
+// that list a version some cluster runs, those to check by hand, and those
+// left out, so that a wrong guess about what they concern can be seen.
 func kubernetesCVEs(st advisories.State, affected map[string][]string, unreadable map[string]bool) (out []api.KubernetesCVE) {
 	recent := 0
 	for _, c := range st.NewestKubernetes() {
@@ -221,12 +222,12 @@ func kubernetesCVEs(st advisories.State, affected map[string][]string, unreadabl
 		if !c.Other {
 			recent++
 		}
-		if len(affected[c.ID]) == 0 && !check && (c.Other || recent > recentBulletins) {
+		if len(affected[c.ID]) == 0 && !check && !c.Other && recent > recentBulletins {
 			continue
 		}
 		k := api.KubernetesCVE{
 			ID: c.ID, Published: c.Published, Summary: c.Summary, CVSS: c.CVSS, Likelihood: likeliest(st, []string{c.ID}),
-			CheckYourself: check, AffectedClusters: affected[c.ID],
+			CheckYourself: check, OtherSoftware: c.Other, AffectedClusters: affected[c.ID],
 		}
 		if c.Issue > 0 {
 			k.URL = fmt.Sprintf("https://github.com/kubernetes/kubernetes/issues/%d", c.Issue)

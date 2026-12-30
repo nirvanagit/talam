@@ -64,6 +64,7 @@ var (
 	allOfRE     = regexp.MustCompile(`(?i)^(?:this issue affects )?all (?:known )?(?:versions of )?(.+?)(?: versions)?(?: are affected)?\s*\.?$`)
 	anywhereRE  = regexp.MustCompile(`(?i)\ball (?:known )?(?:kubernetes )?versions\b`)
 	parensRE    = regexp.MustCompile(`\([^()]*\)`)
+	fixRE       = regexp.MustCompile(`(?i)\b(?:fix|upgrad|patch|mitigat|resolved|safe)`)
 	fixNoteRE   = regexp.MustCompile(`(?i)(?:,| -)\s*(?:resolved|fixed) .*$`)
 	linkRE      = regexp.MustCompile(`\[([^\[\]]*)\]\([^()]*\)`)
 	noiseRE     = regexp.MustCompile(`CVSS:\S+|https?://\S+|\b\d+(?:\.\d+){3}\b`) // also IP addresses
@@ -83,16 +84,30 @@ var (
 	cloudRE = regexp.MustCompile(`(?i)\bcloud[- ]controller[- ]managers?\b`)
 	oursRE  = regexp.MustCompile(`(?i)\bkubelets?\b|\bkube-|ingress`)
 	wordRE  = regexp.MustCompile(`[\pL\pN]`)
+	// openRE is "this version and later". sinceRE is too, unless the text
+	// also says where it ends.
+	openRE  = regexp.MustCompile(`(?i)\d(?:\.x)?\+|\b(?:and|or) (?:later|newer|above|higher|up|onwards?|all later)\b|\bonwards?\b|>\s*[vV]?\d|(?:-|–|to)\s*present\b`)
+	sinceRE = regexp.MustCompile(`(?i)\b(?:since|from|starting|introduced|at least)\b`)
+	untilRE = regexp.MustCompile(`(?i)\b(?:to|through|thru|until|till|before|prior|below|fixed)\b|<`)
 	toolRE  = regexp.MustCompile(`(?i)\bkubectl\b|\bclient-go\b`)
 
 	// fillerRE are the words that say nothing about whose versions an entry
 	// lists. What is left of its text after these is the name.
-	fillerRE = regexp.MustCompile(`(?i)[<>=]+|\b[vV]?\d+(?:\.[\dx]+)+\S*|(?:^|\s)(?:kubernetes|k8s\.io/kubernetes|k8s|clusters?|servers?|master|api|ga|at|nodes?|components?|control planes?|core|upstream|versions?|releases?|supported|minor|patch|patches|all|any|every|known|these|the|of|in|on|with|running|and|or|to|through|thru|until|till|up|from|since|between|before|below|under|after|above|prior|than|older|earlier|newer|later|lower|higher|less|greater|equal|inclusive|including|only|also|both|is|are|affected|vulnerable|impacted|windows|linux|x)(?:[\s.:;,/&]+|$)`)
+	fillerRE = regexp.MustCompile(`(?i)[<>=]+|\b[vV]?\d+(?:\.[\dx]+)+\S*|(?:^|\s)(?:kubernetes|k8s\.io/kubernetes|k8s|clusters?|servers?|master|api|ga|at|nodes?|components?|control[- ]planes?|core|worker|unsupported|unpatched|eol|current|least|starting|introduced|onwards?|first|branch(?:es)?|upstream|versions?|releases?|supported|minor|patch|patches|all|any|every|known|these|the|of|in|on|with|running|and|or|to|through|thru|until|till|up|from|since|between|before|below|under|after|above|prior|than|older|earlier|newer|later|lower|higher|less|greater|equal|inclusive|including|only|also|both|is|are|affected|vulnerable|impacted|windows|linux|x)(?:[\s.:;,/&]+|$)`)
 )
 
 // maxNameWords is how long a name of other software may be. Longer text is a
 // sentence.
 const maxNameWords = 5
+
+// newest is highest for an entry that couldn't be read: nil, for any version,
+// if it says "and later".
+func newest(entry, component string) *Version {
+	if openRE.MatchString(entry) || sinceRE.MatchString(entry) && !untilRE.MatchString(entry) {
+		return nil
+	}
+	return highest(entry, component)
+}
 
 // others returns the other software an entry names, "" if it may be about
 // Kubernetes or ingress-nginx. An entry is left out only for a name.
@@ -303,7 +318,13 @@ func (c *KubeCVE) parseKubeText(summary, text string) {
 			e.Component = componentAny // it gives versions, but not of what
 		}
 		e.Highest = highest(text, e.Component)
-		if e.Highest == nil || anywhereRE.MatchString(text) {
+		for line := range strings.Lines(text) {
+			if openRE.MatchString(line) && !fixRE.MatchString(line) && highest(line, e.Component) != nil {
+				e.Highest = nil
+				break
+			}
+		}
+		if highest(text, e.Component) == nil || anywhereRE.MatchString(text) {
 			e.Highest = nil
 			c.Unclear = append(c.Unclear, e)
 		} else {
@@ -338,7 +359,8 @@ func (c *KubeCVE) parseKubeText(summary, text string) {
 			if ok {
 				comp, known := component(name)
 				switch {
-				case !known && (tool || others(name) != "" || about == "" && !oursRE.MatchString(entry) && max(r.From.Major, r.Next.Major) != 1):
+				case !known && (tool || others(name) != "" || about == "" && !oursRE.MatchString(entry) && max(r.From.Major, r.Next.Major) != 1),
+					about == "" && comp == componentAny && max(r.From.Major, r.Next.Major) > 1:
 					other = true
 				case !known:
 					// Versions of something talam may look for, such as
@@ -413,7 +435,7 @@ func (c *KubeCVE) parseKubeText(summary, text string) {
 		c.Unclear = append(c.Unclear, e)
 		return
 	}
-	e.Highest = highest(strings.Join(affected, " "), e.Component)
+	e.Highest = newest(strings.Join(affected, " "), e.Component)
 	c.Unreadable = append(c.Unreadable, e)
 }
 
@@ -442,7 +464,7 @@ func unreadable(entry, text, about string) KubeEntry {
 	if e.Component == "" {
 		e.Component = componentAny
 	}
-	e.Highest = highest(entry, e.Component)
+	e.Highest = newest(entry, e.Component)
 	return e
 }
 
