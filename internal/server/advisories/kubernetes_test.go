@@ -2,6 +2,7 @@ package advisories
 
 import (
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nirvanagit/talam/pkg/mesh"
 )
@@ -99,24 +101,39 @@ func TestKubernetesFeedSaysWhatItCannotRead(t *testing.T) {
 	const cp, node = mesh.ComponentKubernetes, mesh.ComponentKubelet
 	bullet := func(s string) string { return "#### Affected Versions\n\n- " + s + "\n" }
 	for text, components := range map[string][]string{
-		bullet("kubelet on Windows v1.37.0 - v1.37.3"):                 {node},
-		bullet("kube-apiserver and kubelet v1.37.0 - v1.37.3"):         {cp, node},
-		bullet("kube-apiserver/kubelet v1.37.0 - v1.37.3"):             {cp, node},
-		bullet("controller-manager v1.37.0 - v1.37.3"):                 {cp},
-		bullet("Kubernetes controller manager <= v1.37.3"):             {cp},
-		bullet("Kubernetes clusters <= v1.37.3"):                       {cp, node},
-		bullet("versions <= v1.37.3"):                                  {cp, node},
-		bullet("Versions v1.37.0 through v1.37.3"):                     {cp, node},
-		bullet("Kubernetes versions before v1.37.4"):                   {cp, node},
-		bullet("All versions of kubelet prior to v1.37.4"):             {node},
-		bullet("kubelet: v1.36.0 - v1.36.7; v1.37.0 - v1.37.3"):        {node},
-		bullet("kubelet >= v1.37.0 < v1.37.4"):                         {node},
-		bullet("kubelet v1.37.0, v1.37.1 and v1.37.2"):                 {node},
-		bullet("kubelet v1.37.0, v1.37.1, and v1.37.2"):                {node},
-		"Kubernetes versions v1.37.0 to v1.37.3 are affected.\n":       {cp, node},
-		"Kubelets v1.37.0 to v1.37.3 are affected.\n":                  {node},
-		"#### Impacted Versions\n- kubelet v1.37.0 - v1.37.3\n":        {node},
-		"#### Affected Versions\nKubernetes versions before v1.37.4\n": {cp, node},
+		bullet("kubelet on Windows v1.37.0 - v1.37.3"):                                                                 {node},
+		bullet("kube-apiserver and kubelet v1.37.0 - v1.37.3"):                                                         {cp, node},
+		bullet("kube-apiserver/kubelet v1.37.0 - v1.37.3"):                                                             {cp, node},
+		bullet("controller-manager v1.37.0 - v1.37.3"):                                                                 {cp},
+		bullet("Kubernetes controller manager <= v1.37.3"):                                                             {cp},
+		bullet("Kubernetes clusters <= v1.37.3"):                                                                       {cp, node},
+		bullet("versions <= v1.37.3"):                                                                                  {cp, node},
+		bullet("Versions v1.37.0 through v1.37.3"):                                                                     {cp, node},
+		bullet("Kubernetes versions before v1.37.4"):                                                                   {cp, node},
+		bullet("All versions of kubelet prior to v1.37.4"):                                                             {node},
+		bullet("kubelet: v1.36.0 - v1.36.7; v1.37.0 - v1.37.3"):                                                        {node},
+		bullet("kubelet >= v1.37.0 < v1.37.4"):                                                                         {node},
+		bullet("kubelet v1.37.0, v1.37.1 and v1.37.2"):                                                                 {node},
+		bullet("kubelet v1.37.0, v1.37.1, and v1.37.2"):                                                                {node},
+		bullet("v1.37.0 — v1.37.3"):                                                                                    {cp, node},
+		bullet("v1.37.0 (inclusive) … v1.37.3"):                                                                        {cp, node},
+		bullet("Kubernetes at or below v1.37.3"):                                                                       {cp, node},
+		bullet("Kubernetes GA releases <= v1.37.3"):                                                                    {cp, node},
+		bullet("Kubernetes server v1.37.0 - v1.37.3"):                                                                  {cp, node},
+		bullet("Kubernetes master v1.37.0 - v1.37.3"):                                                                  {cp, node},
+		bullet("Kubernetes API v1.37.0 - v1.37.3"):                                                                     {cp, node},
+		bullet("API Servers v1.37.0 - v1.37.3"):                                                                        {cp},
+		bullet("kube-api v1.37.0 - v1.37.3"):                                                                           {cp},
+		bullet("kube-proxies v1.37.0 - v1.37.3"):                                                                       {node},
+		bullet("k8s.io/kubernetes v1.37.0 - v1.37.3"):                                                                  {cp, node},
+		bullet("kubelet on Windows 10.0.17763, v1.37.x"):                                                               {node},
+		"#### Affected Versions\nThis issue was introduced in v1.36.0 and is present up to v1.37.3.\n":                 {cp, node},
+		"#### Affected Versions\n- kubelet v1.36.0 - v1.36.3\n\nThe 1.37 line, up to v1.37.3, has the same problem.\n": {node},
+		"#### Affected Versions\n- kubelet v1.36.0 - v1.36.3\n- same for the v1.37.3 patch line\n":                     {node},
+		"Kubernetes versions v1.37.0 to v1.37.3 are affected.\n":                                                       {cp, node},
+		"Kubelets v1.37.0 to v1.37.3 are affected.\n":                                                                  {node},
+		"#### Impacted Versions\n- kubelet v1.37.0 - v1.37.3\n":                                                        {node},
+		"#### Affected Versions\nKubernetes versions before v1.37.4\n":                                                 {cp, node},
 	} {
 		c := kubeState(t, "CVE-2026-5001", "x", text).Kubernetes["CVE-2026-5001"]
 		for _, component := range components {
@@ -124,6 +141,70 @@ func TestKubernetesFeedSaysWhatItCannotRead(t *testing.T) {
 				t.Errorf("%q: %s 1.37.2 is %s (%+v)", text, component, got, c)
 			}
 		}
+	}
+}
+
+// If the summary names the component, a name talam doesn't know isn't enough
+// to leave the entry out.
+func TestKubernetesFeedTrustsTheSummary(t *testing.T) {
+	c := kubeState(t, "CVE-2026-5001", "Kubelet leaks tokens", "#### Affected Versions\n- The Node Agent v1.37.0 - v1.37.3\n").Kubernetes["CVE-2026-5001"]
+	if got := c.Match(mesh.ComponentKubelet, Version{1, 37, 2}); got != MatchUnreadable {
+		t.Errorf("%s: %+v", got, c)
+	}
+	if got := c.Match(mesh.ComponentKubelet, Version{1, 38, 0}); got != MatchNotListed {
+		t.Errorf("a newer minor version is %s", got)
+	}
+}
+
+// What talam reads in every entry of the real feed. Each line was compared
+// with the entry's text by hand; a change here needs the same.
+func TestRealKubernetesFeedReading(t *testing.T) {
+	raw, err := os.ReadFile("testdata/kubernetes-feed-2026-12-29.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cves, _, err := parseKubernetes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got strings.Builder
+	version := func(v Version) string { return strings.ReplaceAll(v.String(), fmt.Sprint(anyPatch), "x") }
+	for _, c := range (State{Kubernetes: cves}).NewestKubernetes() {
+		fmt.Fprintf(&got, "%s", c.ID)
+		if c.Other {
+			got.WriteString(" other software")
+		}
+		got.WriteString("\n")
+		for _, r := range c.Ranges {
+			from := version(r.From)
+			if r.OpenStart {
+				from = "start"
+			}
+			fmt.Fprintf(&got, "  %s: %s to before %s\n", r.Component, from, version(r.Next))
+		}
+		for _, e := range c.Unclear {
+			fmt.Fprintf(&got, "  %s: in words\n", cmp.Or(e.Component, "nobody named"))
+		}
+		for _, e := range c.Unreadable {
+			top := "any version"
+			if e.Highest != nil {
+				top = "up to " + version(e.Highest.line())
+			}
+			fmt.Fprintf(&got, "  %s: unreadable, %s\n", e.Component, top)
+		}
+	}
+	const file = "testdata/kubernetes-feed-2026-12-29.txt"
+	if os.Getenv("UPDATE") != "" {
+		if err := os.WriteFile(file, []byte(got.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != string(want) {
+		t.Errorf("read differently than %s; run with UPDATE=1 and check the diff against the entries", file)
 	}
 }
 
@@ -199,6 +280,9 @@ func TestKubernetesFeedLeavesOutOtherSoftware(t *testing.T) {
 		"C# client":                 "#### Affected Versions\n- All versions of the Kubernetes C# client prior to the next release <=17.0.13\n",
 		"VM images":                 "#### Affected Versions\n- Kubernetes Image Builder versions <= v0.1.37\n",
 		"kubectl cp path traversal": "### Affected Versions\n- kubectl v1.34.0 to v1.34.11\n",
+		"Linux kernel":              "#### Affected Versions\n- Linux <= 5.10\n",
+		"load balancers":            "#### Affected Versions\n- AWS Load Balancer Controller Manager v2.4.1\n",
+		"cloud":                     "#### Affected Versions\n- azure cloud-controller-manager v1.37.1\n",
 		"kubectl cp symlinks":       "Versions v1.13.10 and v1.14.6 are affected.\n",
 	} {
 		if c := kubeState(t, "CVE-2026-5001", summary, text).Kubernetes["CVE-2026-5001"]; !c.Other || len(c.Ranges)+len(c.Unclear)+len(c.Unreadable) > 0 {
@@ -253,15 +337,15 @@ func TestRulesOutKubernetes(t *testing.T) {
 	}{
 		{"v1.36.4", "CVE-2026-5001", false}, {"v1.36.5", "CVE-2026-5001", true}, {"v1.35.0", "CVE-2026-5001", false}, {"odd", "CVE-2026-5001", false},
 		{"v1.36.4", "CVE-2026-1111", true}, {"v1.36.4", "CVE-2026-7777", true},
-		{"v1.36.4", "CVE-2026-2222", false}, // exploited, but in no source any more
+		{"v1.36.4", "CVE-2026-2222", true}, // not in Kubernetes' feed
 	} {
 		if got := st.RulesOutKubernetes(mesh.ComponentKubernetes, tc.tag, tc.cve); got != tc.want {
 			t.Errorf("%+v: %t", tc, got)
 		}
 	}
 	st.Kubernetes = nil // never read
-	if !st.RulesOutKubernetes(mesh.ComponentKubernetes, "v1.36.4", "CVE-2026-1111") || st.RulesOutKubernetes(mesh.ComponentKubernetes, "v1.36.4", "CVE-2026-5001") {
-		t.Error("an unread feed must not keep Istio's CVE open, nor close another")
+	if !st.RulesOutKubernetes(mesh.ComponentKubernetes, "v1.36.4", "CVE-2026-1111") {
+		t.Error("an unread feed must not keep Istio's CVE open")
 	}
 }
 
@@ -274,6 +358,18 @@ func TestKubernetesFeedLimits(t *testing.T) {
 		if _, _, err := parseKubernetes([]byte(feed("CVE-2026-5001", "x", text))); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// Reading takes time in proportion to the text, not to its square.
+func TestKubernetesFeedIsReadInTime(t *testing.T) {
+	text := "#### Affected Versions\n" + strings.Repeat("- kubelet >= v1.1\n", 4000) + "#### Fixed Versions\n" + strings.Repeat("- kubelet v1.2.3\n", 4000)
+	start := time.Now()
+	if _, _, err := parseKubernetes([]byte(feed("CVE-2026-5001", "x", text))); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 10*time.Second {
+		t.Errorf("took %s", took)
 	}
 }
 

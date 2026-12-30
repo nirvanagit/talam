@@ -84,7 +84,7 @@ func exploitedAlerts(sec api.SecurityStatus) []alerts.Alert {
 	var out []alerts.Alert
 	for _, c := range sec.Clusters {
 		seen := map[string]bool{} // by CVE
-		add := func(cve, what, plain, fix string) {
+		add := func(cve, what, plain, fix string, kubernetes bool) {
 			if seen[cve] {
 				return
 			}
@@ -93,7 +93,7 @@ func exploitedAlerts(sec api.SecurityStatus) []alerts.Alert {
 				Key: exploitedKey + c.Cluster + "/" + cve, Kind: alerts.KindExploited, Severity: alerts.Critical,
 				Title:      fmt.Sprintf("Cluster %s runs %s, which has %s. Attackers are known to use it.%s", c.Cluster, what, cve, fix),
 				PlainTitle: fmt.Sprintf("A cluster runs %s version with %s. Attackers are known to use it.%s", plain, cve, fix),
-				Cluster:    c.Cluster, Rule: cve, Path: "#security",
+				Cluster:    c.Cluster, Rule: cve, Kubernetes: kubernetes, Path: "#security",
 			})
 		}
 		for _, v := range c.Versions {
@@ -102,7 +102,7 @@ func exploitedAlerts(sec api.SecurityStatus) []alerts.Alert {
 				if v.UpgradeTo != "" {
 					fix = fmt.Sprintf(" The first release no bulletin lists is %s.", v.UpgradeTo)
 				}
-				add(cve, "Istio "+v.Version, "an Istio", fix)
+				add(cve, "Istio "+v.Version, "an Istio", fix, false)
 			}
 		}
 		for _, v := range c.Kubernetes {
@@ -115,7 +115,7 @@ func exploitedAlerts(sec api.SecurityStatus) []alerts.Alert {
 					fix = fmt.Sprintf(" The first release no CVE lists is %s.", v.UpgradeTo)
 				}
 				name := kubernetesNames[v.Component]
-				add(cve, name.is+" "+v.Tag, name.a, fix)
+				add(cve, name.is+" "+v.Tag, name.a, fix, true)
 			}
 		}
 	}
@@ -124,29 +124,36 @@ func exploitedAlerts(sec api.SecurityStatus) []alerts.Alert {
 
 // exploitedGone reports whether a cluster is known to be rid of a CVE: its
 // agent reports now, and the CVE is ruled out for every version it runs.
-func exploitedGone(st advisories.State, sec api.SecurityStatus, cluster, cve string) bool {
-	i := slices.IndexFunc(sec.Clusters, func(c api.ClusterSecurity) bool { return c.Cluster == cluster })
+func exploitedGone(st advisories.State, sec api.SecurityStatus, a alerts.Alert) bool {
+	cve := a.Rule
+	i := slices.IndexFunc(sec.Clusters, func(c api.ClusterSecurity) bool { return c.Cluster == a.Cluster })
 	if !sec.Watching || i < 0 || !sec.Clusters[i].Reported || sec.Clusters[i].OutOfDateSince != nil {
 		return false
 	}
-	c := sec.Clusters[i]
-	kube, isKube := st.Kubernetes[cve]
-	if isKube && kube.MayRun(func(component string) bool {
-		return slices.ContainsFunc(c.Kubernetes, func(v api.KubernetesVersion) bool { return v.Component == component })
-	}) {
-		return false
+	if _, listed := st.KEV[cve]; !listed {
+		return len(st.KEV) > 0
 	}
-	if slices.ContainsFunc(c.Kubernetes, func(v api.KubernetesVersion) bool { return !st.RulesOutKubernetes(v.Component, v.Tag, cve) }) {
-		return false
-	}
-	// A CVE that only Kubernetes lists says nothing about the mesh, whose
-	// versions may be unreadable for good.
 	inBulletin := false
 	for _, b := range st.Bulletins {
 		inBulletin = inBulletin || slices.Contains(b.CVEs, cve)
 	}
-	return isKube && !inBulletin ||
-		!slices.ContainsFunc(c.Versions, func(v api.MeshVersion) bool { return !st.RulesOut(v.ImageTag, cve) })
+	c := sec.Clusters[i]
+	kube, inFeed := st.Kubernetes[cve]
+	switch {
+	case a.Kubernetes && !inFeed:
+		return false // the feed is turned off, or lost it: no evidence
+	case inFeed && kube.MayRun(func(component string) bool {
+		return slices.ContainsFunc(c.Kubernetes, func(v api.KubernetesVersion) bool { return v.Component == component })
+	}):
+		return false
+	case slices.ContainsFunc(c.Kubernetes, func(v api.KubernetesVersion) bool { return !st.RulesOutKubernetes(v.Component, v.Tag, cve) }):
+		return false
+	case inFeed && !inBulletin:
+		// It says nothing about the mesh, whose versions may be unreadable
+		// for good.
+		return true
+	}
+	return !slices.ContainsFunc(c.Versions, func(v api.MeshVersion) bool { return !st.RulesOut(v.ImageTag, cve) })
 }
 
 // sourceName is a name safe to put in a title. A caller can make up its name,
@@ -202,7 +209,7 @@ func (s *Server) AlertSnapshot(now time.Time) alerts.Snapshot {
 	open = append(open, s.Store.trafficAlerts(now)...)
 	return alerts.Snapshot{Open: open, Resolved: func(a alerts.Alert) bool {
 		// Every open incident is in Open. Traffic events don't resolve.
-		return a.Kind == alerts.KindIncident || (a.Kind == alerts.KindExploited && exploitedGone(st, sec, a.Cluster, a.Rule))
+		return a.Kind == alerts.KindIncident || (a.Kind == alerts.KindExploited && exploitedGone(st, sec, a))
 	}}
 }
 

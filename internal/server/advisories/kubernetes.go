@@ -77,13 +77,17 @@ var (
 	preRE       = regexp.MustCompile(`(?i)^-(?:alpha|beta|rc)(?:[^a-z]|$)`)
 
 	ingressRE = regexp.MustCompile(`(?i)ingress[- ]nginx|nginx\.ingress`)
-	controlRE = regexp.MustCompile(`(?i)\b(?:kube-)?api-?\s?server\b|\b(?:kube-)?controller[- ]manager\b|\b(?:kube-)?scheduler\b`)
-	nodeRE    = regexp.MustCompile(`(?i)\bkubelets?\b|\bkube-proxy\b`)
-	toolRE    = regexp.MustCompile(`(?i)\bkubectl\b|\bclient-go\b`)
+	controlRE = regexp.MustCompile(`(?i)\b(?:kube-)?api-?\s?servers?\b|\bkube-api\b|\b(?:kube-)?controller[- ]managers?\b|\b(?:kube-)?schedulers?\b`)
+	nodeRE    = regexp.MustCompile(`(?i)\bkubelets?\b|\bkube-prox(?:y|ies)\b`)
+	// cloudRE is a cloud provider's own component.
+	cloudRE = regexp.MustCompile(`(?i)\bcloud[- ]controller[- ]managers?\b`)
+	oursRE  = regexp.MustCompile(`(?i)\bkubelets?\b|\bkube-|ingress`)
+	wordRE  = regexp.MustCompile(`[\pL\pN]`)
+	toolRE  = regexp.MustCompile(`(?i)\bkubectl\b|\bclient-go\b`)
 
 	// fillerRE are the words that say nothing about whose versions an entry
 	// lists. What is left of its text after these is the name.
-	fillerRE = regexp.MustCompile(`(?i)[<>=]+|\b[vV]?\d+(?:\.[\dx]+)+\S*|(?:^|\s)(?:kubernetes|k8s|clusters?|nodes?|components?|control planes?|core|upstream|versions?|releases?|supported|minor|patch|patches|all|any|every|known|these|the|of|in|on|with|running|and|or|to|through|thru|until|till|up|from|since|between|before|below|under|after|above|prior|than|older|earlier|newer|later|lower|higher|less|greater|equal|inclusive|including|only|also|both|is|are|affected|vulnerable|impacted|windows|linux|x)(?:[\s.:;,/&]+|$)`)
+	fillerRE = regexp.MustCompile(`(?i)[<>=]+|\b[vV]?\d+(?:\.[\dx]+)+\S*|(?:^|\s)(?:kubernetes|k8s\.io/kubernetes|k8s|clusters?|servers?|master|api|ga|at|nodes?|components?|control planes?|core|upstream|versions?|releases?|supported|minor|patch|patches|all|any|every|known|these|the|of|in|on|with|running|and|or|to|through|thru|until|till|up|from|since|between|before|below|under|after|above|prior|than|older|earlier|newer|later|lower|higher|less|greater|equal|inclusive|including|only|also|both|is|are|affected|vulnerable|impacted|windows|linux|x)(?:[\s.:;,/&]+|$)`)
 )
 
 // maxNameWords is how long a name of other software may be. Longer text is a
@@ -99,6 +103,9 @@ func others(entry string) string {
 	for {
 		next := strings.TrimSpace(fillerRE.ReplaceAllString(entry, " "))
 		if next == entry {
+			if !wordRE.MatchString(entry) {
+				return "" // a dash or dots
+			}
 			return strings.Trim(entry, " .:;,/&-")
 		}
 		entry = next
@@ -127,6 +134,7 @@ func kubeName(name string) (component string, ok bool) {
 
 // mentioned returns the one component a text is about, "" if it names none.
 func mentioned(s string) string {
+	s = cloudRE.ReplaceAllString(s, "")
 	control, node := controlRE.MatchString(s), nodeRE.MatchString(s)
 	switch {
 	case ingressRE.MatchString(s):
@@ -139,6 +147,12 @@ func mentioned(s string) string {
 		return mesh.ComponentKubelet
 	}
 	return ""
+}
+
+// foreign reports whether a text gives versions, none of which can be one of
+// Kubernetes, such as "Linux <= 5.10". Every Kubernetes release is a 1.x.
+func foreign(s string) bool {
+	return !oursRE.MatchString(s) && highest(s, "") != nil && highest(s, componentAny) == nil
 }
 
 // cleanLine takes the Markdown off a line.
@@ -257,11 +271,13 @@ func splitEntries(s string) []string {
 	return parts
 }
 
-// highest returns the newest release a text mentions, nil if none.
-func highest(text string) *Version {
+// highest returns the newest release a text mentions that component can have,
+// nil if none. A Kubernetes component is never past 1.x, but its CVE may
+// mention Windows 10.0.17763.
+func highest(text, component string) *Version {
 	var top *Version
 	for _, m := range mentionRE.FindAllStringSubmatch(noiseRE.ReplaceAllString(text, " "), -1) {
-		if v, ok := upperBound(m[1] + m[2]); ok && (top == nil || v.compare(*top) > 0) {
+		if v, ok := upperBound(m[1] + m[2]); ok && (component == "" || component == mesh.ComponentIngressNginx || v.Major == 1) && (top == nil || v.compare(*top) > 0) {
 			top = &v
 		}
 	}
@@ -279,13 +295,14 @@ func (c *KubeCVE) parseKubeText(summary, text string) {
 			c.Other = true
 			return
 		}
-		e := KubeEntry{Component: about, Text: "The entry has no list of affected versions.", Highest: highest(text)}
+		e := KubeEntry{Component: about, Text: "The entry has no list of affected versions."}
 		if e.Component == "" {
 			e.Component = mentioned(text)
 		}
-		if e.Component == "" && (e.Highest != nil || anywhereRE.MatchString(text)) {
+		if e.Component == "" && (highest(text, componentAny) != nil || anywhereRE.MatchString(text)) {
 			e.Component = componentAny // it gives versions, but not of what
 		}
+		e.Highest = highest(text, e.Component)
 		if e.Highest == nil || anywhereRE.MatchString(text) {
 			e.Highest = nil
 			c.Unclear = append(c.Unclear, e)
@@ -306,18 +323,22 @@ func (c *KubeCVE) parseKubeText(summary, text string) {
 		return comp, ok && !(comp == componentAny && tool)
 	}
 
-	var prose []string
+	fixes := map[string][]Version{} // by component
+	var prose, asides []string      // asides also has the bullets about other software
 	other := false
 	for _, raw := range affected {
 		line, bullet := cleanLine(raw)
 		text := shorten(line, maxDescription)
 		line = strings.TrimSpace(fixNoteRE.ReplaceAllString(parensRE.ReplaceAllString(line, ""), ""))
 		for _, entry := range splitEntries(line) {
+			if len(c.Ranges)+len(c.Unclear)+len(c.Unreadable) > maxListed {
+				return // parseKubernetes refuses it
+			}
 			name, r, openEnd, ok := readEntry(entry)
 			if ok {
 				comp, known := component(name)
 				switch {
-				case !known && (tool || others(name) != ""):
+				case !known && (tool || others(name) != "" || about == "" && !oursRE.MatchString(entry) && max(r.From.Major, r.Next.Major) != 1):
 					other = true
 				case !known:
 					// Versions of something talam may look for, such as
@@ -327,11 +348,13 @@ func (c *KubeCVE) parseKubeText(summary, text string) {
 					c.addRange(KubeRange{comp, r, shorten(entry, maxDescription)})
 				default:
 					// Affected until fixed: the fixed releases say up to where.
-					fixes := fixedIn(fixed, comp, component)
-					for _, f := range fixes {
+					if _, done := fixes[comp]; !done {
+						fixes[comp] = fixedIn(fixed, comp, component)
+					}
+					for _, f := range fixes[comp] {
 						c.addRange(KubeRange{comp, Range{Next: f, OpenStart: true}, text})
 					}
-					if len(fixes) == 0 {
+					if len(fixes[comp]) == 0 {
 						c.Unclear = append(c.Unclear, KubeEntry{Component: comp, Text: text})
 					}
 				}
@@ -345,49 +368,81 @@ func (c *KubeCVE) parseKubeText(summary, text string) {
 			}
 			first, _, _ := strings.Cut(entry, " ")
 			name = others(entry)
-			versions := mentionRE.MatchString(entry)
+			versions := highest(entry, "") != nil
 			_, known := component(first)
 			switch {
-			case tool:
+			case tool, about == "" && foreign(entry) && bullet:
 				other = true
 			case known, name == "" && (bullet || versions), strings.ContainsAny(first, "<>="), mentionRE.MatchString(first):
 				c.Unreadable = append(c.Unreadable, unreadable(entry, text, about))
 			case bullet && len(strings.Fields(name)) <= maxNameWords:
 				other = true
+				asides = append(asides, text)
 			default:
-				prose = append(prose, text)
+				prose, asides = append(prose, text), append(asides, text)
 			}
 		}
 	}
+	said := strings.Join(prose, " ")
 	if len(c.Ranges)+len(c.Unclear)+len(c.Unreadable) > 0 {
+		// A sentence beside the list matters if it is about newer releases.
+		aside := strings.Join(asides, " ")
+		for _, on := range []string{mesh.ComponentKubernetes, mesh.ComponentKubelet, mesh.ComponentIngressNginx} {
+			if top := highest(aside, on); top != nil && c.olderThan(on, *top) {
+				c.Unreadable = append(c.Unreadable, KubeEntry{Component: on, Text: shorten(aside, maxDescription), Highest: top})
+			}
+		}
 		return
 	}
-	if tool || other && len(prose) == 0 {
+	if tool || other && len(prose) == 0 && about == "" {
 		c.Other = true
 		return
 	}
 	// Only sentences, or nothing: a person has to read it.
 	e := KubeEntry{Component: about, Text: "The entry has no list of affected versions."}
 	if len(prose) > 0 {
-		e.Text = shorten(strings.Join(prose, " "), maxDescription)
+		e.Text = shorten(said, maxDescription)
 	}
-	if about == "" {
+	if e.Component == "" {
+		e.Component = mentioned(said)
+	}
+	if e.Component == "" && highest(said, componentAny) != nil {
+		e.Component = componentAny
+	}
+	if e.Component == "" {
 		c.Unclear = append(c.Unclear, e)
-	} else {
-		c.Unreadable = append(c.Unreadable, e)
+		return
 	}
+	e.Highest = highest(strings.Join(affected, " "), e.Component)
+	c.Unreadable = append(c.Unreadable, e)
+}
+
+// olderThan reports whether c lists releases of a component, all of them of
+// older minor versions than v.
+func (c KubeCVE) olderThan(component string, v Version) bool {
+	about := false
+	for _, r := range c.Ranges {
+		if concerns(r.Component, component) {
+			about = true
+			if r.lastLine().compare(v.line()) >= 0 {
+				return false
+			}
+		}
+	}
+	return about
 }
 
 // unreadable is an entry about a component talam looks for, or about nobody
 // it names, in a form talam can't read.
 func unreadable(entry, text, about string) KubeEntry {
-	e := KubeEntry{Component: mentioned(entry), Text: text, Highest: highest(entry)}
+	e := KubeEntry{Component: mentioned(entry), Text: text}
 	if e.Component == "" {
 		e.Component = about
 	}
 	if e.Component == "" {
 		e.Component = componentAny
 	}
+	e.Highest = highest(entry, e.Component)
 	return e
 }
 
@@ -635,19 +690,15 @@ func (st State) NewestKubernetes() []KubeCVE {
 	return out
 }
 
-// RulesOutKubernetes is RulesOut for Kubernetes software.
+// RulesOutKubernetes is RulesOut for Kubernetes software. A CVE that isn't in
+// Kubernetes' feed isn't in its software.
 func (st State) RulesOutKubernetes(component, tag, cve string) bool {
 	if _, listed := st.KEV[cve]; !listed {
 		return len(st.KEV) > 0
 	}
 	c, ok := st.Kubernetes[cve]
 	if !ok {
-		for _, b := range st.Bulletins {
-			if slices.Contains(b.CVEs, cve) {
-				return true // Istio's
-			}
-		}
-		return false // no source says anything about it any more
+		return true
 	}
 	v, _, err := parseKubeTag(tag)
 	return err == nil && c.Match(component, v) == MatchNotListed
