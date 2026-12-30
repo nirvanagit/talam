@@ -139,7 +139,8 @@ footer h3{font-size:15px}
     <h1>Find out why your Istio mesh is failing</h1>
     <p class="lead">Every pod can be healthy while requests still fail, because the fault is in the mesh configuration. talam finds the broken setting, explains it in plain English, and drafts a fix for you to approve.</p>
     <div class="go"><a class="btn main" href="#start">Try it locally</a><a class="btn" href="https://github.com/nirvanagit/talam">View on GitHub</a></div>
-    <p class="fine">Open source under Apache 2.0. v0.2.1 is a public preview, for Istio.</p>
+    <p class="fine">Say it like “tell ’em”: talam tells you what your mesh is doing.</p>
+    <p class="fine" style="margin-top:6px">Open source under Apache 2.0. v0.2.1 is a public preview, for Istio.</p>
   </div>
   <svg viewBox="0 0 560 500" role="img" aria-label="A service mesh in which all services are healthy. A magnifying lens over the link from shop to payments shows that shop sends plaintext while payments requires mutual TLS, so the connection is broken.">
     <defs>
@@ -389,14 +390,14 @@ make up</code></pre></div></li>
   <div class="trio">
     <div><h3>Works today</h3><ul class="plain"><li>Ten Istio analyzers and three policy checks</li><li>Vulnerability watch for Istio versions</li><li>Console, command line tool and REST API</li><li>Encrypted connections, roles and per-cluster access</li><li>Many clusters reporting to one server</li></ul></div>
     <div><h3>Current limits</h3><ul class="plain"><li>Istio only, with partial support for ambient mode</li><li>No single sign-on or rate limiting, so keep it off the public internet</li><li>History is a file on one volume, with no backup</li><li>The LLM can be wrong, above all in the fixes it drafts, so check every patch</li></ul></div>
-    <div><h3>Coming next</h3><ul class="plain"><li>Blast radius, four more policy checks and the unusual traffic watch, already on <code>main</code></li><li>Linkerd and other meshes</li><li>Approved fixes opened as pull requests</li><li>Slack, email and PagerDuty notifications</li><li>Traffic watch for ambient mode</li><li>A Helm chart</li></ul></div>
+    <div><h3>Coming next</h3><ul class="plain"><li>Blast radius, four more policy checks, the unusual traffic watch, and alerts in Slack, PagerDuty and email, all already on <code>main</code></li><li>Linkerd and other meshes</li><li>Approved fixes opened as pull requests</li><li>Traffic watch for ambient mode</li><li>A Helm chart</li></ul></div>
   </div>
   <p class="fine" style="margin-top:24px">See the <a href="https://github.com/nirvanagit/talam/blob/main/docs/roadmap.md">roadmap</a> and the <a href="https://github.com/nirvanagit/talam/blob/main/docs/changelog.md">changelog</a>.</p>
 </div></section>
 </main>
 
 <footer class="band deep"><div class="in">
-  <div><h2 style="font-size:28px">Take A Look At Mesh</h2><p>That is what the name stands for. If talam misses a failure you have seen in production, open an issue: the best analyzers start as someone's bad day.</p><p class="fine">Apache 2.0 license. talam is an independent project, not affiliated with Istio.</p></div>
+  <div><h2 style="font-size:28px">Take A Look At Mesh</h2><p>That is what the name stands for. It also sounds like “tell ’em”, which is the other half of the job: telling the people who run a mesh what it is doing.</p><p>If talam misses a failure you have seen in production, open an issue: the best analyzers start as someone's bad day.</p><p class="fine">Apache 2.0 license. talam is an independent project, not affiliated with Istio.</p></div>
   <div><h3>Learn</h3><ul><li><a href="https://github.com/nirvanagit/talam/blob/main/docs/getting-started.md">Getting started</a></li><li><a href="https://github.com/nirvanagit/talam/blob/main/docs/README.md">Documentation</a></li><li><a href="https://github.com/nirvanagit/talam/blob/main/docs/concepts/security-model.md">Security model</a></li><li><a href="https://github.com/nirvanagit/talam/blob/main/docs/decisions/README.md">Design decisions</a></li></ul></div>
   <div><h3>Take part</h3><ul><li><a href="https://github.com/nirvanagit/talam">Source code</a></li><li><a href="https://github.com/nirvanagit/talam/issues">Report an issue</a></li><li><a href="https://github.com/nirvanagit/talam/blob/main/docs/contribute.md">Contribute</a></li><li><a href="https://github.com/nirvanagit/talam/security/advisories/new">Report a vulnerability</a></li></ul></div>
 </div></footer>
