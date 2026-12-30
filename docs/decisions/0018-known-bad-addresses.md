@@ -48,7 +48,7 @@ These are fixed rules ([ADR-0002](0002-deterministic-analyzers-then-llm.md)). No
 
 ## Consequences
 
-- **The absence of a match proves nothing.** New addresses aren't listed yet, and entries older than 6 months are dropped.
+- **The absence of a match proves nothing.** New addresses aren't listed yet, and ThreatFox says that it leaves out entries older than 6 months, though a few much older ones were still in its list in December 2026.
 - Anyone can report to ThreatFox, and a wrong entry becomes a wrong alert. Whoever controls the list, or your mirror, can cause false alerts or hide a match. They can't change anything in a cluster.
 - Calls that skip the sidecar aren't counted by it, as in [ADR-0015](0015-traffic-watch.md). Nor are the addresses behind a ServiceEntry: there, only the name is checked.
 - An intruder who controls a pod can influence what its own proxy reports.
