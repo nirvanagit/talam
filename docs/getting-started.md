@@ -76,6 +76,9 @@ On its next scan, within 30 seconds, the agent no longer finds the problem and t
 
 ## Next steps
 
+- **[User guide](user-guide.md)** — what each page of the console tells you, and what to turn on first
+- **[Walkthroughs](walkthroughs.md)** — follow a broken call and a taken-over workload from start to finish
+- **[Configuration reference](configuration.md)** — every setting, policy check and analyzer
 - **[Read the docs](README.md)** — understand the architecture and design decisions
 - **[Explore the API](api/crds.md)** — all CRD schemas and configuration options
 - **[The agent's tools](components/agent/tools.md)** — what talam-server can look at, and how to let the LLM ask follow-up questions

@@ -1,6 +1,6 @@
 # Guides
 
-Step-by-step guides for common tasks with talam.
+Step-by-step guides for common tasks with talam. New here? Start with the [user guide](user-guide.md). For every setting, see the [configuration reference](configuration.md).
 
 ## Quick Reference
 
@@ -140,6 +140,5 @@ More detailed how-to guides:
 - Custom Analyzers — Write a new deterministic check
 - MCP Integration — Add a custom MCP server for evidence enrichment
 - Multi-Cluster Setup — Run talam across multiple Kubernetes clusters
-- Troubleshooting — Common problems and solutions
 
 Open an issue to [request a guide](https://github.com/nirvanagit/talam/issues).

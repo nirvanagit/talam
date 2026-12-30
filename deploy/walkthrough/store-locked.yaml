@@ -1,0 +1,50 @@
+# Limits what each workload in store.yaml can reach. See docs/walkthroughs.md.
+#
+# 1. The whole mesh accepts mutual TLS only, so every caller proves who it is.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata: { name: default, namespace: istio-system }
+spec:
+  mtls: { mode: STRICT }
+---
+# 2. Nobody may call anything in the store ...
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: allow-nothing, namespace: store }
+spec: {}
+# ... except along the path the store needs.
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: web, namespace: store }
+spec:
+  selector: { matchLabels: { app: web } }
+  rules:
+    - from: [{ source: { principals: [cluster.local/ns/istio-system/sa/istio-ingressgateway-service-account] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: orders, namespace: store }
+spec:
+  selector: { matchLabels: { app: orders } }
+  rules:
+    - from: [{ source: { principals: [cluster.local/ns/store/sa/web] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: payments, namespace: store }
+spec:
+  selector: { matchLabels: { app: payments } }
+  rules:
+    - from: [{ source: { principals: [cluster.local/ns/store/sa/orders] } }]
+---
+# 3. Connections may go to pods in this cluster and nowhere else: not to the
+# internet, the cloud's metadata address or the Kubernetes API.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: in-cluster-only, namespace: store }
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{ namespaceSelector: {} }]

@@ -1,0 +1,105 @@
+# A small store for the second walkthrough in docs/walkthroughs.md:
+#
+#   internet -> gateway -> web -> orders -> payments
+#
+# Nothing limits who may call whom. Each pod has a "shell" container, to make
+# calls from it as someone who took the pod over would. For a test cluster only.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: store
+  labels: { istio-injection: enabled }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: web, namespace: store }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: web, namespace: store }
+spec:
+  selector: { app: web }
+  ports: [{ name: http, port: 80, targetPort: 80 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: web, namespace: store }
+spec:
+  selector: { matchLabels: { app: web } }
+  template:
+    metadata: { labels: { app: web } }
+    spec:
+      serviceAccountName: web
+      terminationGracePeriodSeconds: 1
+      containers:
+        - { name: web, image: "docker.io/kong/httpbin:0.1.0", ports: [{ containerPort: 80 }] }
+        - { name: shell, image: "docker.io/curlimages/curl:8.11.1", command: [sleep, infinity] }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: orders, namespace: store }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: orders, namespace: store }
+spec:
+  selector: { app: orders }
+  ports: [{ name: http, port: 80, targetPort: 80 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: orders, namespace: store }
+spec:
+  selector: { matchLabels: { app: orders } }
+  template:
+    metadata: { labels: { app: orders } }
+    spec:
+      serviceAccountName: orders
+      terminationGracePeriodSeconds: 1
+      containers:
+        - { name: orders, image: "docker.io/kong/httpbin:0.1.0", ports: [{ containerPort: 80 }] }
+        - { name: shell, image: "docker.io/curlimages/curl:8.11.1", command: [sleep, infinity] }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: payments, namespace: store }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: payments, namespace: store }
+spec:
+  selector: { app: payments }
+  ports: [{ name: http, port: 80, targetPort: 80 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: payments, namespace: store }
+spec:
+  selector: { matchLabels: { app: payments } }
+  template:
+    metadata: { labels: { app: payments } }
+    spec:
+      serviceAccountName: payments
+      terminationGracePeriodSeconds: 1
+      containers:
+        - { name: payments, image: "docker.io/kong/httpbin:0.1.0", ports: [{ containerPort: 80 }] }
+        - { name: shell, image: "docker.io/curlimages/curl:8.11.1", command: [sleep, infinity] }
+---
+apiVersion: networking.istio.io/v1
+kind: Gateway
+metadata: { name: store, namespace: store }
+spec:
+  selector: { istio: ingressgateway }
+  servers:
+    - port: { number: 80, name: http, protocol: HTTP }
+      hosts: [store.example.com]
+---
+apiVersion: networking.istio.io/v1
+kind: VirtualService
+metadata: { name: store, namespace: store }
+spec:
+  hosts: [store.example.com]
+  gateways: [store]
+  http:
+    - route:
+        - destination: { host: web, port: { number: 80 } }
