@@ -176,7 +176,7 @@ To explain incidents, talam-server calls read-only [tools](components/agent/tool
 kubectl apply -f $BASE/baseline-policies.yaml
 ```
 
-These check strict mTLS, that workloads are in the mesh, and deny-by-default authorization. Only `mtls-strict` opens incidents. Read [policy and compliance](concepts/policy-and-compliance.md) before applying them to a production mesh.
+These seven check strict mTLS, that workloads are in the mesh, deny-by-default authorization, that no rule lets everyone in, that nothing skips its proxy, that outbound traffic is restricted, and that the cloud's metadata address is blocked. Only `mtls-strict` opens incidents. Read [policy and compliance](concepts/policy-and-compliance.md) before applying them to a production mesh.
 
 ## 6. Open the console
 

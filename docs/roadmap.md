@@ -45,7 +45,7 @@ talam is in active development. Here's what's planned.
 - Istio only
 - One active server at a time, with a JSON file store on one volume; no backup or retention until the Postgres store
 - No single sign-on, rate limiting or token expiry
-- `TalamAgent.spec.scanInterval` has no effect; agents scan every 30 seconds. The next release adds `spec.scan.schedule` instead ([guide](cost-and-schedules.md))
+- `TalamAgent.spec.scanInterval` has no effect; agents scan every 30 seconds. v0.3.0 adds `spec.scan.schedule` instead ([guide](cost-and-schedules.md))
 
 ---
 
@@ -61,7 +61,7 @@ talam is in active development. Here's what's planned.
 - ✅ A daily limit on LLM calls, and schedules for them, for scans and for downloads ([ADR-0019](decisions/0019-llm-limits-and-schedules.md))
 - ✅ Four policy checks for containment ([catalog](api/policy-catalog.md))
 
-**Known limitations:** those of v0.2, and the traffic watch doesn't cover ambient mode.
+**Known limitations:** those of v0.2, except that scans can now have a schedule. The traffic watch doesn't cover ambient mode.
 
 ---
 

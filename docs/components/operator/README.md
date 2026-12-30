@@ -11,7 +11,7 @@ The operator is deliberately dumb. It's a standard Kubernetes controller-runtime
 | [`TalamAgent`](../../api/crds.md#talamagent) | Top-level CR: which server to report to and with which Telltale credentials, when it scans, which analyzers are enabled, resource limits for the agent. The operator mounts the credentials Secret read-only into the agent, which runs as non-root with a read-only root filesystem and no capabilities. It refuses a `TalamAgent` without `spec.telltale` and says so in `status.message`. |
 | Agent Deployment | Creates/updates the [talam-agent](../agent/README.md) Deployment, ServiceAccount, and RBAC (ClusterRole scoped to read-only on core + Istio API groups, plus the status of its own `TalamAgent` — see [`../../concepts/security-model.md`](../../concepts/security-model.md)). Every object it creates is owned by its `TalamAgent`, so deleting that object garbage-collects them, including the cluster-wide grant. After an upgrade from v0.1.0 it takes over the objects that a `MeshDiagnostics` of the same name owned; it never takes over an object without its own `talam.dev/managed-by` label. |
 | Agent health | Watches agent readiness; flips `TalamAgent.status.agentHealthy`; restarts on crash-loop beyond a backoff threshold. |
-| Upgrade rollout | Bumps the agent image on a new talam release per the CR's `upgradePolicy` (`manual` / `auto-patch` / `auto-minor`). |
+| Upgrade rollout | Agents without `spec.agentImage` run the operator's version, so they follow when the operator is upgraded. `upgradePolicy` has no effect yet. |
 
 ## What it deliberately does not do
 
