@@ -273,12 +273,12 @@ kubectl -n store exec deploy/web -c shell -- \
 
 Within about two minutes, **Security** shows it:
 
-![Unusual traffic: store/web called a known bad address, called an outside address it never called before, and was refused 30 times by payments](images/unusual-traffic.png)
+![Unusual traffic: store/web called a known bad address, called payments and an outside address for the first time, and was refused 30 times by payments](images/unusual-traffic.png)
 
 | Event | What happened |
 |---|---|
-| **New caller** | `web` called `payments` for the first time |
 | **Known bad address** | `web` tried to call an address that ThreatFox lists as run by attackers |
+| **New caller** | `web` called `payments` for the first time |
 | **New outside address** | The same call, seen a second way: `web` never called anything outside before |
 | **Many refused calls** | `payments` answered `web` with 401 or 403 at least 20 times in a minute |
 
