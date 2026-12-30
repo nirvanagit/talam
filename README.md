@@ -45,7 +45,7 @@ talam-agent also serves read-only [tools](docs/components/agent/tools.md) to tal
 
 ## Status
 
-v0.2.1 is a preview: talam-agent, talam-server and talam-operator, with an encrypted and authenticated REST API, console and agent connection; ten Istio analyzers ([catalog](docs/api/analyzer-catalog.md)), three built-in policy checks, and the console. The scenario lab (`make scenarios`) shows the failures on a live cluster. See the [changelog](docs/changelog.md) and [roadmap](docs/roadmap.md).
+v0.3.0 is a preview: talam-agent, talam-server and talam-operator, with an encrypted and authenticated REST API, console and agent connection; ten Istio analyzers ([catalog](docs/api/analyzer-catalog.md)), seven built-in policy checks, vulnerability, blast-radius and traffic reports, alerts, and the console. The scenario lab (`make scenarios`) shows the failures on a live cluster. See the [changelog](docs/changelog.md) and [roadmap](docs/roadmap.md).
 
 ## License
 

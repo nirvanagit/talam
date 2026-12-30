@@ -45,13 +45,29 @@ talam is in active development. Here's what's planned.
 - Istio only
 - One active server at a time, with a JSON file store on one volume; no backup or retention until the Postgres store
 - No single sign-on, rate limiting or token expiry
-- `TalamAgent.spec.scanInterval` has no effect; agents scan every 30 seconds. The next release adds `spec.scan.schedule` instead ([guide](cost-and-schedules.md))
+- `TalamAgent.spec.scanInterval` has no effect; agents scan every 30 seconds. v0.3.0 adds `spec.scan.schedule` instead ([guide](cost-and-schedules.md))
+
+---
+
+## v0.3 (v0.3.0, released 2026-12-30)
+
+**Know about an attack sooner, and see how far it could get.**
+
+- ✅ Blast radius: what each workload could reach if it were taken over ([ADR-0014](decisions/0014-blast-radius.md))
+- ✅ Unusual traffic from Envoy's own counters, recorded and never blocked ([ADR-0015](decisions/0015-traffic-watch.md))
+- ✅ Alerts in Slack, PagerDuty and email, or through a webhook ([ADR-0016](decisions/0016-alerts.md))
+- ✅ Kubernetes and ingress-nginx vulnerabilities, and how likely each is to be attacked ([ADR-0017](decisions/0017-more-vulnerability-sources.md))
+- ✅ Calls to addresses on ThreatFox's list, with the user's own key ([ADR-0018](decisions/0018-known-bad-addresses.md))
+- ✅ A daily limit on LLM calls, and schedules for them, for scans and for downloads ([ADR-0019](decisions/0019-llm-limits-and-schedules.md))
+- ✅ Four policy checks for containment ([catalog](api/policy-catalog.md))
+
+**Known limitations:** those of v0.2, except that scans can now have a schedule. The traffic watch doesn't cover ambient mode.
 
 ---
 
 ## Next
 
-**Multi-mesh support and richer external-system integration.** Planned for v0.2 at first; not in v0.2.0.
+**Multi-mesh support and richer external-system integration.** Planned for v0.2 at first; not in v0.3.0 yet.
 
 ### Multi-Mesh
 - [ ] Analyzer backend for Linkerd
@@ -99,21 +115,13 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 
 ---
 
-## v0.3 (Q1 2027)
-
-**Observability and notifications.**
+## Later: observability (Q1 2027)
 
 - [ ] Prometheus metrics
   - Scan latency (time to run all analyzers)
   - Proposal quality (user approval rate)
   - Reported outcome success rate (how many external-system-reported outcomes were `Applied` vs `Failed`)
   - Incident MTTD (mean time to detection)
-
-- [x] Notifications ([ADR-0016](decisions/0016-alerts.md))
-  - Slack
-  - Email digests (daily summary)
-  - PagerDuty
-  - Custom webhooks
 
 - [ ] Observability
   - OpenTelemetry tracing for analyzer execution
