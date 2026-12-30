@@ -378,7 +378,7 @@ function renderSecurity(sec) {
             h('td', null, v.upgradeTo || ''),
             h('td', { class: 'nowrap' }, v.pods,
               v.workloads && h('details', null, h('summary', null, 'workloads'),
-                v.workloads.map((w) => h('div', { class: 'res' }, `${w.namespace}/${w.name} (${w.pods})`)))))))),
+                v.workloads.map((w) => h('div', { class: 'res' }, `${w.namespace}/${w.name} (${w.pods})`))))))),
     kubernetesTable(c, cveById))) : empty('No clusters yet.'));
 
   const row = (b) => h('tr', null,
