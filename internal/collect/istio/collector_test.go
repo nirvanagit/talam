@@ -33,7 +33,7 @@ func TestSnapshotCollectsPolicyInputs(t *testing.T) {
 		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList", gvrNodes: "NodeList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
-		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
+		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpointSlices: "EndpointSliceList",
 		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
 	}
 	ns := obj("v1", "Namespace", "", "shop", nil)
@@ -111,7 +111,7 @@ func TestSnapshotReportsKubernetesVersions(t *testing.T) {
 		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList", gvrNodes: "NodeList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
-		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
+		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpointSlices: "EndpointSliceList",
 		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
 	}
 	var nodes []runtime.Object
@@ -153,7 +153,7 @@ func TestSnapshotSurvivesPolicyOnlyListFailures(t *testing.T) {
 		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList", gvrNodes: "NodeList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
-		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
+		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpointSlices: "EndpointSliceList",
 		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
 	}
 	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), listKinds)
@@ -188,7 +188,7 @@ func TestSnapshotCollectsRoutingAndTLSDetail(t *testing.T) {
 		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList", gvrNodes: "NodeList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
-		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
+		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpointSlices: "EndpointSliceList",
 		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
 	}
 	objects := []runtime.Object{
@@ -270,7 +270,7 @@ func TestSnapshotCollectsRound2Inputs(t *testing.T) {
 		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList", gvrNodes: "NodeList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
-		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
+		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpointSlices: "EndpointSliceList",
 		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
 	}
 	pod := obj("v1", "Pod", "shop", "db-0", map[string]any{

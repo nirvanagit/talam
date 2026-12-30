@@ -24,6 +24,7 @@ func main() {
 	kubeconfig := flag.String("kubeconfig", "", "path to kubeconfig (defaults to in-cluster, falls back to $KUBECONFIG)")
 	namespace := flag.String("namespace", "talam-system", "namespace to create agent Deployments/RBAC in")
 	interval := flag.Duration("reconcile-interval", 15*time.Second, "how often to reconcile TalamAgent")
+	agentImage := flag.String("agent-image", "", "agent image for a TalamAgent without spec.agentImage (default: this release's, by tag)")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
@@ -44,7 +45,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	rec := &operator.Reconciler{Dynamic: dyn, Core: core, Namespace: *namespace, Log: log}
+	rec := &operator.Reconciler{Dynamic: dyn, Core: core, Namespace: *namespace, AgentImage: *agentImage, Log: log}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

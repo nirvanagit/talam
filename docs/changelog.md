@@ -4,6 +4,19 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ## [Unreleased]
 
+### Upgrade from v0.3.0
+
+Apply the new `talam-crds.yaml`, then the new `talam-install.yaml`. Agents restart with the new version by themselves, unless `spec.agentImage` is set. If you apply the files one by one, apply the operator's new `ClusterRole` before its new image.
+
+### Changed
+
+- **Agents run an exact build.** `talam-install.yaml` now gives the operator the agent's image with its digest, as it already did for the operator and the server. Until now the agent was started by its version tag. **If you change the operator's image yourself,** for a new version or your own registry, change `-agent-image` in its Deployment too, or agents stay on the old one. A `spec.agentImage` still wins.
+- **The agent no longer uses Kubernetes' deprecated `Endpoints` API.** It finds the API server's address, for the blast radius, in `EndpointSlice` objects. Its permission to read `endpoints` is replaced by one for `endpointslices`. An older agent kept with `spec.agentImage` shows "unknown" for access to the Kubernetes API until it is upgraded.
+
+### Deprecated
+
+- **Four `TalamAgent` fields that never did anything are gone from the docs and will be removed with the next version of the API:** `analyzers`, `upgradePolicy`, `meshBackend` and `scanInterval`. Files that still have them apply as before. If one is set to something else than its old default, `status.message` now says that it is ignored.
+
 ## [v0.3.0] — 2026-12-30
 
 **Know about an attack sooner, and see how far it could get.** talam now shows what each workload could reach if it were taken over, records unusual traffic, lists the Kubernetes vulnerabilities your clusters have, and sends urgent problems to Slack, PagerDuty, email or a webhook. It also limits how often it calls the LLM.

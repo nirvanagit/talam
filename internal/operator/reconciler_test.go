@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	"sigs.k8s.io/yaml"
 )
 
 func testLogger() *slog.Logger {
@@ -444,6 +446,102 @@ func TestScanScheduleReachesTheAgent(t *testing.T) {
 		}
 		if !slices.Equal(deployment(t, core).Containers[0].Args, good) {
 			t.Errorf("%v changed the running agent", bad)
+		}
+	}
+}
+
+func TestWhichAgentImageRuns(t *testing.T) {
+	const pinned = "ghcr.io/nirvanagit/talam-agent:v9@sha256:abc"
+	for name, c := range map[string]struct{ flag, spec, want string }{
+		"the operator's, by digest":    {pinned, "", pinned},
+		"the TalamAgent's choice wins": {pinned, "mine:1", "mine:1"},
+		"an operator without the flag": {"", "", "talam-agent:local"},
+	} {
+		rec, core := newTestReconciler(t)
+		rec.AgentImage = c.flag
+		ta := newTestTalamAgent("kind-local")
+		if c.spec != "" {
+			_ = unstructured.SetNestedField(ta.Object, c.spec, "spec", "agentImage")
+		}
+		if err := rec.reconcileOne(context.Background(), ta); err != nil {
+			t.Fatal(err)
+		}
+		if got := deployment(t, core).Containers[0].Image; got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+}
+
+// The fields that never did anything are still accepted. Setting one is
+// mentioned, but not the defaults that older CRDs wrote into every object.
+func TestIgnoredFieldsAreMentioned(t *testing.T) {
+	ctx := context.Background()
+	rec, _ := newTestReconciler(t)
+	ta := newTestTalamAgent("kind-local")
+	for f, v := range map[string]any{"meshBackend": "istio", "scanInterval": "5m", "upgradePolicy": "manual"} {
+		_ = unstructured.SetNestedField(ta.Object, v, "spec", f)
+	}
+	agents := rec.Dynamic.Resource(gvrTalamAgent)
+	if _, err := agents.Create(ctx, ta, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	message := func() string {
+		if err := rec.updateStatus(ctx, ta, true); err != nil {
+			t.Fatal(err)
+		}
+		o, err := agents.Get(ctx, "kind-local", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, _, _ := unstructured.NestedString(o.Object, "status", "message")
+		return m
+	}
+	if m := message(); m != "" {
+		t.Errorf("old defaults: %q", m)
+	}
+	_ = unstructured.SetNestedStringSlice(ta.Object, []string{"x"}, "spec", "analyzers", "disabled")
+	_ = unstructured.SetNestedField(ta.Object, "auto-patch", "spec", "upgradePolicy")
+	if _, err := agents.Update(ctx, ta, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if m := message(); !strings.Contains(m, "spec.analyzers, spec.upgradePolicy (") {
+		t.Errorf("message = %q", m)
+	}
+}
+
+// Kubernetes refuses to let the operator grant what it doesn't hold itself.
+func TestOperatorHoldsWhatItGrantsTheAgent(t *testing.T) {
+	file, err := os.ReadFile("../../deploy/operator/rbac.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var held []rbacv1.PolicyRule
+	for _, doc := range strings.Split(string(file), "\n---\n") {
+		var role rbacv1.ClusterRole
+		if err := yaml.Unmarshal([]byte(doc), &role); err != nil {
+			t.Fatal(err)
+		}
+		if role.Kind == "ClusterRole" {
+			held = append(held, role.Rules...)
+		}
+	}
+	rec, core := newTestReconciler(t)
+	if err := rec.reconcileOne(context.Background(), newTestTalamAgent("kind-local")); err != nil {
+		t.Fatal(err)
+	}
+	agent, err := core.RbacV1().ClusterRoles().Get(context.Background(), "talam-agent-kind-local", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range agent.Rules {
+		for _, group := range rule.APIGroups {
+			for _, resource := range rule.Resources {
+				for _, verb := range rule.Verbs {
+					if !grants(held, group, resource, verb) {
+						t.Errorf("deploy/operator/rbac.yaml lacks %s on %s/%s", verb, group, resource)
+					}
+				}
+			}
 		}
 	}
 }

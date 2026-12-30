@@ -4,7 +4,7 @@
 
 | Resource | Owner | Purpose |
 |---|---|---|
-| `TalamAgent` | [Operator](../components/operator/README.md) | Cluster-scoped config: where the agent reports and with which credentials, scan interval, analyzers, which tools talam-server may call, upgrade policy. Its status shows whether the agent is connected. |
+| `TalamAgent` | [Operator](../components/operator/README.md) | Cluster-scoped config: where the agent reports and with which credentials, when it scans, which tools talam-server may call. Its status shows whether the agent is connected. |
 | `ModelBinding` | [Server](../components/server/README.md) | Namespaced config: which LLM provider/model backs the [LLM gateway](../components/server/README.md#llm-provider-interface) — the Kubernetes-native alternative to setting the provider via environment variables. |
 | `MCPServer` | [Agent](../components/agent/README.md) | Namespaced config, next to the agent: tools of another MCP server in the cluster that the agent exposes to talam-server ([tools](../components/agent/tools.md)). |
 | `TalamPolicy` | [Server](../components/server/README.md) | Namespaced config on the server's cluster: one control admins require, checked by every agent it selects — see [ADR-0011](../decisions/0011-mesh-policies-and-compliance.md). |
@@ -17,7 +17,6 @@ kind: TalamAgent
 metadata:
   name: default
 spec:
-  meshBackend: istio
   scan:                           # optional; default: every 30 seconds
     schedule: "0 6 * * *"         # or an interval of at least 10s, such as 10m
     timeZone: Europe/Berlin       # default: UTC
@@ -25,10 +24,6 @@ spec:
     address: talam-server.platform.svc:9443
     credentialsSecret: talam-agent-credentials
     # serverName: talam.example.com   # when the certificate's name differs from the address's host
-  analyzers:
-    enabled: ["*"]
-    disabled: ["serviceentry.unused"]
-  upgradePolicy: auto-patch
   tools:                          # optional; what talam-server may look at
     enabled: true                 # default
     namespaces: ["shop", "pay"]   # default: any namespace the agent has findings in
@@ -38,15 +33,15 @@ spec:
     enabled: false                # default; true reports who calls whom, from Envoy's counters
 ```
 
-`analyzers.enabled` / `analyzers.disabled` reference analyzer IDs from [`analyzer-catalog.md`](analyzer-catalog.md).
-
 `telltale` is required. The agent reports findings and compliance, and receives its policy set, over [Telltale](../decisions/0010-telltale-agent-server-protocol.md) at `address`. `credentialsSecret` names a Secret in `talam-system` with two keys: `token`, the cluster's bearer token, and `ca.crt`, the CA that signed the server's certificate. The operator mounts it read-only into the agent. [Install](../install.md#2-create-the-credentials) shows how to create it.
 
-`scan` says when the agent [scans](../cost-and-schedules.md#scan-less-often); it always scans when it starts too. With a schedule that can't be used, the operator says so in `status.message` and leaves the running agent as it is. The older `scanInterval` is deprecated and has never had an effect.
+`scan` says when the agent [scans](../cost-and-schedules.md#scan-less-often); it always scans when it starts too. With a schedule that can't be used, the operator says so in `status.message` and leaves the running agent as it is.
 
 `tools` limits the read-only [tools](../components/agent/tools.md) the agent serves to talam-server. The agent enforces it, not the server.
 
 `telemetry.enabled` lets the agent read request counts from the mesh's Envoy proxies, so talam-server can record [unusual traffic](../decisions/0015-traffic-watch.md). It is also what [known bad addresses](../threatfox.md) are found in. A map of who calls whom then leaves the cluster, to talam-server only. If NetworkPolicies restrict traffic to your pods, allow the agent's pod to reach port 15090.
+
+Four older fields, `analyzers`, `meshBackend`, `scanInterval` and `upgradePolicy`, never had an effect. The CRD still accepts them, because `kubectl apply` refuses a file with a field it doesn't know. They go away with the next version of the API, so remove them. If one is set to something else than its old default, `status.message` says that it is ignored.
 
 The operator writes `status.agentHealthy` and `status.message`. The agent writes these conditions:
 

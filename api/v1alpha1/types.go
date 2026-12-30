@@ -42,17 +42,10 @@ func AddToScheme(scheme *runtime.Scheme) error {
 // See docs/api/crds.md#talamagent.
 type TalamAgentSpec struct {
 	// Telltale is how the agent reports to talam-server (ADR-0010).
-	Telltale    TelltaleSpec `json:"telltale"`
-	MeshBackend string       `json:"meshBackend"`
-	// ScanInterval has never had an effect.
-	//
-	// Deprecated: use Scan.
-	ScanInterval  metav1.Duration   `json:"scanInterval,omitempty"`
-	Scan          ScanSpec          `json:"scan,omitempty"`
-	Analyzers     AnalyzerSelection `json:"analyzers,omitempty"`
-	UpgradePolicy string            `json:"upgradePolicy,omitempty"` // manual | auto-patch | auto-minor
-	AgentImage    string            `json:"agentImage,omitempty"`
-	Tools         ToolsSpec         `json:"tools,omitempty"`
+	Telltale   TelltaleSpec `json:"telltale"`
+	Scan       ScanSpec     `json:"scan,omitempty"`
+	AgentImage string       `json:"agentImage,omitempty"`
+	Tools      ToolsSpec    `json:"tools,omitempty"`
 }
 
 // ScanSpec is when the agent scans (ADR-0019).
@@ -91,11 +84,6 @@ type TelltaleSpec struct {
 	ServerName string `json:"serverName,omitempty"`
 }
 
-type AnalyzerSelection struct {
-	Enabled  []string `json:"enabled,omitempty"`
-	Disabled []string `json:"disabled,omitempty"`
-}
-
 // TalamAgentStatus reflects what the operator has observed.
 type TalamAgentStatus struct {
 	AgentHealthy       bool   `json:"agentHealthy"`
@@ -129,8 +117,6 @@ func (in *TalamAgent) DeepCopyObject() runtime.Object {
 	out := new(TalamAgent)
 	*out = *in
 	out.ObjectMeta = *in.ObjectMeta.DeepCopy()
-	out.Spec.Analyzers.Enabled = append([]string(nil), in.Spec.Analyzers.Enabled...)
-	out.Spec.Analyzers.Disabled = append([]string(nil), in.Spec.Analyzers.Disabled...)
 	out.Spec.Tools.Namespaces = append([]string(nil), in.Spec.Tools.Namespaces...)
 	if in.Spec.Tools.Enabled != nil {
 		enabled := *in.Spec.Tools.Enabled

@@ -139,7 +139,6 @@ metadata:
   name: this-cluster
 spec:
   clusterName: this-cluster
-  meshBackend: istio
   telltale:
     address: talam-server.talam-system.svc:9443
     credentialsSecret: talam-agent-credentials

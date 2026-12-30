@@ -45,7 +45,7 @@ bundle "components. Apply after talam-crds.yaml." \
   deploy/operator/deployment.yaml \
   deploy/server/rbac.yaml \
   deploy/server/deployment.yaml |
-  sed -E "s#image: (talam-[a-z-]+):local#image: ${REGISTRY}/\1:${VERSION}#" \
+  sed -E "s#(image: |-agent-image=)(talam-[a-z-]+):local#\1${REGISTRY}/\2:${VERSION}#" \
   > "$OUT/talam-install.yaml"
 
 cp deploy/policies/baseline.yaml "$OUT/baseline-policies.yaml"

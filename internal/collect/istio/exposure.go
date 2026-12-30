@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -126,23 +127,32 @@ func (c *Collector) apiServers(ctx context.Context, snap *mesh.MeshSnapshot) {
 			}
 		}
 	}
-	u, err := c.client.Resource(gvrEndpoints).Namespace("default").Get(ctx, "kubernetes", metav1.GetOptions{})
+	// The API server keeps these slices itself, one or more per address family.
+	list, err := c.client.Resource(gvrEndpointSlices).Namespace("default").List(ctx, metav1.ListOptions{LabelSelector: discoveryv1.LabelServiceName + "=kubernetes"})
 	if err != nil {
 		return
 	}
-	subsets, _, _ := unstructured.NestedSlice(u.Object, "subsets")
-	for _, s := range subsets {
-		addrs, _, _ := unstructured.NestedSlice(asMap(s), "addresses")
-		ports, _, _ := unstructured.NestedSlice(asMap(s), "ports")
-		for _, a := range addrs {
-			ip, _, _ := unstructured.NestedString(asMap(a), "ip")
-			addr, err := netip.ParseAddr(ip)
-			if err != nil {
+	for i := range list.Items {
+		var s discoveryv1.EndpointSlice
+		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(list.Items[i].Object, &s); err != nil {
+			continue
+		}
+		for _, e := range s.Endpoints {
+			if e.Conditions.Ready != nil && !*e.Conditions.Ready { // unset means ready
 				continue
 			}
-			for _, p := range ports {
-				if n, _, _ := unstructured.NestedInt64(asMap(p), "port"); n > 0 && n < 1<<16 {
-					snap.Core.APIServers = append(snap.Core.APIServers, netip.AddrPortFrom(addr, uint16(n)))
+			for _, ip := range e.Addresses {
+				addr, err := netip.ParseAddr(ip)
+				if err != nil {
+					continue
+				}
+				for _, p := range s.Ports {
+					if p.Port == nil || *p.Port <= 0 || *p.Port >= 1<<16 {
+						continue
+					}
+					if a := netip.AddrPortFrom(addr, uint16(*p.Port)); !slices.Contains(snap.Core.APIServers, a) {
+						snap.Core.APIServers = append(snap.Core.APIServers, a)
+					}
 				}
 			}
 		}

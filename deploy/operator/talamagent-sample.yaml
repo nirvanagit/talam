@@ -11,6 +11,4 @@ spec:
     address: talam-server.talam-system.svc:9443
     credentialsSecret: talam-agent-credentials
   clusterName: kind-local
-  meshBackend: istio
   agentImage: talam-agent:local
-  upgradePolicy: manual

@@ -52,12 +52,6 @@ spec:
                 clusterName:
                   type: string
                   description: Name this cluster reports as; defaults to the TalamAgent object name.
-                meshBackend:
-                  type: string
-                  default: istio
-                scanInterval:
-                  type: string
-                  description: "Deprecated: it has never had an effect. Use scan.schedule."
                 scan:
                   type: object
                   description: When the agent scans the cluster. Without a schedule, every 30 seconds (ADR-0019).
@@ -75,15 +69,7 @@ spec:
                       description: Time zone of a cron expression, such as Europe/Berlin. Default UTC.
                 agentImage:
                   type: string
-                analyzers:
-                  type: object
-                  properties:
-                    enabled:
-                      type: array
-                      items: { type: string }
-                    disabled:
-                      type: array
-                      items: { type: string }
+                  description: Another agent image. By default the operator runs the agent of its own release.
                 tools:
                   type: object
                   description: >-
@@ -117,10 +103,31 @@ spec:
                     enabled:
                       type: boolean
                       default: false
+                # The four below never did anything. They stay in the schema
+                # because kubectl rejects a file with a field it doesn't
+                # know, and v0.3.0's guides had them in their examples. The
+                # operator says so in status.message when one is set
+                # (internal/operator/reconciler.go ignoredFields). Drop them
+                # with the next API version.
+                analyzers:
+                  type: object
+                  description: "Ignored: it has never had an effect. Still accepted so that older files apply; remove it."
+                  properties:
+                    enabled:
+                      type: array
+                      items: { type: string }
+                    disabled:
+                      type: array
+                      items: { type: string }
+                meshBackend:
+                  type: string
+                  description: "Ignored: it has never had an effect. Still accepted so that older files apply; remove it."
+                scanInterval:
+                  type: string
+                  description: "Ignored: it has never had an effect. Still accepted so that older files apply; remove it. For the scan time, use scan.schedule."
                 upgradePolicy:
                   type: string
-                  enum: ["manual", "auto-patch", "auto-minor"]
-                  default: manual
+                  description: "Ignored: it has never had an effect. Still accepted so that older files apply; remove it."
             status:
               type: object
               properties:

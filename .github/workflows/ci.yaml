@@ -41,7 +41,11 @@ jobs:
           make build-arch ARCH=amd64
           make build-arch ARCH=arm64
       - name: render install bundle
-        run: ./scripts/render-install.sh v0.0.0-ci dist
+        run: |
+          ./scripts/render-install.sh v0.0.0-ci dist
+          # As the release does, with a made-up digest.
+          d=sha256:$(printf '%064d' 0)
+          ./scripts/pin-images.sh dist/talam-install.yaml talam-agent=$d talam-server=$d talam-operator=$d
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: images build
         run: |
