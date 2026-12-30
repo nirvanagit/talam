@@ -38,7 +38,7 @@ jobs:
         run: go test -race ./...
       - name: website builds, with no broken link in the documentation
         run: |
-          (cd tools/docsite && go vet . && go test .)
+          (cd tools/docsite && go vet . && go test -count=1 .) # the tests read files outside the module
           make website
       - name: build (linux/amd64, linux/arm64)
         run: |

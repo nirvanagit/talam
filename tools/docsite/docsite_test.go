@@ -68,7 +68,7 @@ func TestFrontPageLinksToRealPages(t *testing.T) {
 // Other files in the repository send people to the website too.
 func TestLinksFromTheRepository(t *testing.T) {
 	files := build(t)
-	for _, dirName := range []string{"README.md", "deploy", "internal", "cmd", "scripts"} {
+	for _, dirName := range []string{"README.md", "SECURITY.md", "deploy", "internal", "cmd", "scripts"} {
 		err := filepath.WalkDir(filepath.Join("../..", dirName), func(p string, e os.DirEntry, err error) error {
 			if err != nil || e.IsDir() {
 				return err

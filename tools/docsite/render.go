@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"image"
+	_ "image/png" // for the size of the screenshots
 	"net/url"
 	"os"
 	"path"
@@ -232,12 +234,19 @@ func (s *site) render() (map[string][]byte, error) {
 			errs = append(errs, err)
 			continue
 		}
+		sizes := map[string]string{}
 		for _, name := range images {
 			b, err := os.ReadFile(filepath.Join(s.root, "docs", filepath.FromSlash(name)))
 			if err != nil {
 				errs = append(errs, err)
+				continue
+			}
+			c, _, err := image.DecodeConfig(bytes.NewReader(b))
+			if err != nil {
+				errs = append(errs, fmt.Errorf("docs/%s: %w", name, err))
 			}
 			files[name] = b
+			sizes[relative(dir(d.src), name)] = fmt.Sprintf(` width="%d" height="%d"`, c.Width, c.Height)
 		}
 		var b bytes.Buffer
 		if err := md.Renderer().Render(&b, d.body, d.tree); err != nil {
@@ -251,7 +260,7 @@ func (s *site) render() (map[string][]byte, error) {
 		if i+1 < len(order) {
 			next = order[i+1]
 		}
-		files[dir(d.src)+"index.html"] = s.page(d, tidy(b.String(), d.toc), prev, next)
+		files[dir(d.src)+"index.html"] = s.page(d, tidy(b.String(), sizes), prev, next)
 	}
 	files["index.html"] = s.overview()
 	return files, errors.Join(errs...)
@@ -385,7 +394,7 @@ func (codeRenderer) RegisterFuncs(r renderer.NodeRendererFuncRegisterer) {
 			if err != nil {
 				return ast.WalkStop, err
 			}
-			fmt.Fprintf(w, "<figure class=\"diagram scroll\" tabindex=\"0\">%s</figure>\n", svg)
+			fmt.Fprintf(w, "%s%s</figure>\n", diagramTag, svg)
 		case "bash", "sh":
 			fmt.Fprintf(w, "<div class=\"cmd\"><pre tabindex=\"0\"><code>%s</code></pre></div>\n", text)
 		default:
@@ -435,11 +444,36 @@ var headingTag = regexp.MustCompile(`<h([234]) id="([^"]+)">(.*?)</h[234]>`)
 
 // tidy adds what Markdown can't say: links on headings, and tables and
 // pictures that fit a small screen.
-func tidy(body string, toc []heading) string {
+func tidy(body string, sizes map[string]string) string {
+	// Tables and diagrams scroll sideways, so they take the keyboard's focus
+	// and need a name: that of their section.
+	section := "this page"
+	body = named.ReplaceAllStringFunc(body, func(m string) string {
+		switch m {
+		case "<table>":
+			return `<div class="table" tabindex="0" role="region" aria-label="Table: ` + section + `"><table>`
+		case diagramTag:
+			return `<figure class="diagram scroll" tabindex="0" role="group" aria-label="Diagram: ` + section + `">`
+		}
+		section = strings.TrimSpace(anyTag.ReplaceAllString(headingTag.FindStringSubmatch(m)[3], ""))
+		section = strings.ReplaceAll(section, `"`, "&quot;")
+		return m
+	})
 	body = headingTag.ReplaceAllString(body, `<h$1 id="$2">$3 <a class="here" href="#$2" aria-label="Link to this section">#</a></h$1>`)
-	body = strings.ReplaceAll(body, "<table>", `<div class="table" tabindex="0"><table>`)
 	body = strings.ReplaceAll(body, "</table>", "</table></div>")
-	return picture.ReplaceAllString(body, `<a class="shot" href="$1"><img loading="lazy" src="$1"$2></a>`)
+	// The size reserves the space, or a link to a section below a picture
+	// would miss it once the picture has loaded.
+	return picture.ReplaceAllStringFunc(body, func(m string) string {
+		p := picture.FindStringSubmatch(m)
+		return `<a class="shot" href="` + p[1] + `"><img loading="lazy" src="` + p[1] + `"` + sizes[p[1]] + p[2] + `></a>`
+	})
 }
+
+const diagramTag = `<figure class="diagram scroll">`
+
+var (
+	named  = regexp.MustCompile(headingTag.String() + `|<table>|` + diagramTag)
+	anyTag = regexp.MustCompile(`<[^>]*>`)
+)
 
 var picture = regexp.MustCompile(`<img src="([^"]+)"([^>]*)>`)
