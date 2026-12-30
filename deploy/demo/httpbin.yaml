@@ -2,7 +2,7 @@
 # "does it actually detect something" check). Only a v1 pod is deployed —
 # deploy/demo/broken-mesh.yaml references a v2 subset that will never exist,
 # which is exactly the orphaned-subset failure mode
-# docs/api/analyzer-catalog.md describes.
+# https://nirvanagit.github.io/talam/docs/api/analyzer-catalog/ describes.
 apiVersion: v1
 kind: Namespace
 metadata:

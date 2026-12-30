@@ -1,5 +1,7 @@
 # User guide
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/user-guide/)._
+
 **Related:** reads [`concepts/finding-and-incident.md`](concepts/finding-and-incident.md), [`concepts/remediation-flow.md`](concepts/remediation-flow.md), [`architecture/overview.md`](architecture/overview.md); leads to [`walkthroughs.md`](walkthroughs.md), [`configuration.md`](configuration.md), [`install.md`](install.md)
 
 This guide takes you from "what is talam?" to a setup you can work with every day.
@@ -30,14 +32,12 @@ talam reads that configuration, finds the fault, explains it in plain English, a
 Three parts, each with one job:
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph c1["Each cluster"]
         op["talam-operator<br/>starts the agent"] --> ag["talam-agent<br/>reads and checks,<br/>never changes anything"]
         mesh["Istio and Kubernetes<br/>configuration"] --> ag
     end
-    subgraph s["One cluster of your choice"]
-        srv["talam-server<br/>history, console, alerts"]
-    end
+    srv["talam-server<br/>in one cluster of your choice:<br/>history, console, alerts"]
     ag -- "problems and reports,<br/>encrypted" --> srv
     srv -- "explain this" --> llm["LLM"]
     srv --> you(["You"])

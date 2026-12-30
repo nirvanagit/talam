@@ -1,5 +1,7 @@
 # Changelog
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/changelog/)._
+
 All notable changes to talam are documented here. This project follows [semantic versioning](https://semver.org/).
 
 ## [Unreleased]
@@ -7,6 +9,10 @@ All notable changes to talam are documented here. This project follows [semantic
 ### Upgrade from v0.3.0
 
 Apply the new `talam-crds.yaml`, then the new `talam-install.yaml`. Agents restart with the new version by themselves, unless `spec.agentImage` is set. If you apply the files one by one, apply the operator's new `ClusterRole` before its new image.
+
+### Added
+
+- **The documentation is on the [website](https://nirvanagit.github.io/talam/docs/),** in the same design, with a menu and on small screens too. New there: a [REST API and metrics reference](api/rest-api.md). Links in the install files and in the operator's messages now lead to the website.
 
 ### Changed
 
@@ -163,7 +169,7 @@ Agents talk to talam-server over **Telltale**: one gRPC stream that the agent op
 
 ### Fixed
 
-- **A failed LLM call is tried again.** Before, an incident whose explanation failed kept the error until it resolved and came back, even after you added a working key. talam now retries up to 4 times over about 80 minutes, and at once when the ModelBinding or its key changes. See [retries](components/server/README.md#when-an-llm-call-fails).
+- **A failed LLM call is tried again.** Before, an incident whose explanation failed kept the error until it resolved and came back, even after you added a working key. talam now retries up to 4 times over about 80 minutes, and at once when the ModelBinding or its key changes. See [retries](cost-and-schedules.md#when-an-llm-call-fails).
 - **A reply from the LLM that was cut off is no longer used.** It could be stored as if it were a whole explanation. Replies may now be up to 8,192 tokens, because current models spend part of that on thinking.
 - **`mtls-mismatch` sees a `tls` setting without a mode.** Istio reads that as DISABLE; talam read it as not set.
 - **`missing-subset` finds the DestinationRules of external hosts.** Istio also looks for them in the namespace of the host's ServiceEntry, so talam reported subsets as missing that weren't.

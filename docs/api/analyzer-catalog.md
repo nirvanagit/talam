@@ -1,5 +1,7 @@
 # Analyzer catalog
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/api/analyzer-catalog/)._
+
 **Related:** reads [`../concepts/analyzer-interface.md`](../concepts/analyzer-interface.md); read by [`../components/agent/README.md`](../components/agent/README.md), [`crds.md`](crds.md)
 
 Ships with a focused set of high-signal Istio checks rather than broad shallow coverage — each one maps to a failure mode that's genuinely hard to spot by eye across dozens of CRDs. Each row is a concrete implementation of the [`Analyzer` interface](../concepts/analyzer-interface.md).

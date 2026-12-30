@@ -1,5 +1,7 @@
 # Known bad addresses
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/threatfox/)._
+
 **Related:** reads [ADR-0018](decisions/0018-known-bad-addresses.md), [ADR-0015](decisions/0015-traffic-watch.md), [`concepts/security-model.md`](concepts/security-model.md); read by [`alerts.md`](alerts.md), [`components/server/README.md`](components/server/README.md)
 
 [ThreatFox](https://threatfox.abuse.ch), by abuse.ch, is a public list of addresses that malware uses, for example to take orders from its owner. With your own key, talam-server downloads that list and tells you when a workload calls one of them.

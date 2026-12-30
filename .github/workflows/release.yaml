@@ -65,8 +65,8 @@ jobs:
           awk -v v="[$VERSION]" 'index($0, "## " v) == 1 {on=1; next} on && /^## \[/ {exit} on' \
             docs/changelog.md > notes.md
           # Links relative to docs/ don't work on the release page.
-          base="https://github.com/${{ github.repository }}/blob/$VERSION/docs/"
-          sed -E -i "s#\]\(([^):\#][^):]*)\)#](${base}\1)#g" notes.md
+          go -C tools/docsite run . -release-notes -ref "$VERSION" < notes.md > notes.abs.md
+          mv notes.abs.md notes.md
           test -s notes.md || { echo "no changelog section for $VERSION"; exit 1; }
 
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3

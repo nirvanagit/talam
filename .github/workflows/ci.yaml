@@ -36,6 +36,10 @@ jobs:
         run: go vet ./...
       - name: test
         run: go test -race ./...
+      - name: website builds, with no broken link in the documentation
+        run: |
+          (cd tools/docsite && go vet . && go test .)
+          make website
       - name: build (linux/amd64, linux/arm64)
         run: |
           make build-arch ARCH=amd64

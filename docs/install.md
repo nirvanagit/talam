@@ -1,5 +1,7 @@
 # Install a release
 
+_Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/install/)._
+
 Install a published talam release on an existing Kubernetes cluster that runs Istio. To try talam on a throwaway local cluster built from source, use [Getting Started](getting-started.md) instead.
 
 This page is for v0.2.0 and later. Agents, people and scripts all need credentials to talk to talam-server (step 2). To install v0.1.0 itself, follow [this page at v0.1.0](https://github.com/nirvanagit/talam/blob/v0.1.0/docs/install.md). To move from v0.1.0, see [Upgrade from v0.1.0](#upgrade-from-v010).
@@ -123,7 +125,7 @@ YAML
 
 talam-server can read only the Secret its Role names, `talam-llm-credentials`. If your `ModelBinding` uses another name, add it to `resourceNames` in the `talam-server` Role.
 
-talam-server picks up a `ModelBinding` within 30 seconds. Wait that long before the next step, so that the first incidents are explained right away. talam retries [explanations that failed](components/server/README.md#when-an-llm-call-fails).
+talam-server picks up a `ModelBinding` within 30 seconds. Wait that long before the next step, so that the first incidents are explained right away. talam retries [explanations that failed](cost-and-schedules.md#when-an-llm-call-fails).
 
 talam makes at most 100 LLM calls a day unless you choose another number, and can make them at set times only: see [Limit LLM costs](cost-and-schedules.md). This isn't in v0.2.1, which has no daily limit.
 

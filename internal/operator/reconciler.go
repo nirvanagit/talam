@@ -107,7 +107,7 @@ func (r *Reconciler) reconcileOne(ctx context.Context, ta *unstructured.Unstruct
 	tt.credentialsSecret, _, _ = unstructured.NestedString(ta.Object, "spec", "telltale", "credentialsSecret")
 	tt.serverName, _, _ = unstructured.NestedString(ta.Object, "spec", "telltale", "serverName")
 	if tt.address == "" || tt.credentialsSecret == "" {
-		err := fmt.Errorf("spec.telltale.address and spec.telltale.credentialsSecret are required: agents report over Telltale in releases after v0.1.0 (see docs/install.md#upgrade-from-v010)")
+		err := fmt.Errorf("spec.telltale.address and spec.telltale.credentialsSecret are required: agents report over Telltale in releases after v0.1.0 (see https://nirvanagit.github.io/talam/docs/install/#upgrade-from-v010)")
 		if serr := r.setStatusMessage(ctx, ta, err.Error()); serr != nil {
 			log.Warn("status update failed", "err", serr)
 		}
@@ -167,7 +167,7 @@ func ignoredFields(ta *unstructured.Unstructured) string {
 	if len(set) == 0 {
 		return ""
 	}
-	return "ignored, because it has no effect: " + strings.Join(set, ", ") + " (see docs/api/crds.md#talamagent)"
+	return "ignored, because it has no effect: " + strings.Join(set, ", ") + " (see https://nirvanagit.github.io/talam/docs/api/crds/#talamagent)"
 }
 
 // ownerRef makes the TalamAgent the owner of everything the operator

@@ -23,23 +23,11 @@ talam-server is the only component that talks to an LLM provider and the only pl
 | Known bad addresses | Off without the `talam-threatfox` Secret. Every 6 hours downloads ThreatFox's list with the user's key, and compares the outside calls from the traffic watch with it, in memory. Matches are events of the traffic watch; `GET /v1/security` says when the list was read ([ADR-0018](../../decisions/0018-known-bad-addresses.md), [setup](../../threatfox.md)). Flags: `-threatfox-key-file`, `-threatfox-url`, and `-threatfox-interval` or [`-threatfox-schedule`](../../cost-and-schedules.md#download-lists-at-set-times). |
 | Alerts | Every 10 seconds, compares what is wrong with what each destination in the `talam-alerts` Secret has been told, and sends the difference to Slack, PagerDuty, email or a webhook. Off without that Secret. Served at `GET /v1/alerts` and on the console's Alerts page ([ADR-0016](../../decisions/0016-alerts.md), [setup](../../alerts.md)). Flags: `-alerts-dir`, `-console-url` (for links), and `-test-alert NAME`, which sends a test and exits. |
 | REST API + console | HTTPS on port 8443, for `talamctl`, the systems that apply fixes, and the built-in console: incidents with their trace, proposals with approve/reject, per-cluster compliance, and vulnerable mesh versions. Served by talam-server itself as static files (`internal/server/ui`), no build step, under a strict Content-Security-Policy; the console never interprets displayed data as HTML ([ADR-0012](../../decisions/0012-fleet-console-and-investigation-trace.md)). Every request needs an API token or a console session, with roles and cluster scope from the `talam-api-tokens` Secret ([security model](../../concepts/security-model.md#rest-api-and-console)). |
-| Health and metrics | Plain HTTP on port 8081: `/healthz`, `/readyz` (true only on the leader), and Prometheus metrics at `/metrics` (`talam_server_leader`, `talam_incidents_open`, `talam_proposals_pending`, `talam_clusters_connected`, `talam_clusters_stale`, `talam_clusters_with_nack`, `talam_store_writable`, `talam_mesh_pods_affected`, `talam_mesh_pods_known_exploited`, `talam_mesh_pods_unassessed`, `talam_kubernetes_clusters_affected`, `talam_kubernetes_clusters_known_exploited`, `talam_kubernetes_clusters_unassessed`, `talam_vulnerability_sources_failing`, `talam_traffic_events_last_day`, `talam_traffic_proxies_unreachable`, `talam_known_bad_address_events_last_day`, `talam_threatfox_failing`, `talam_alert_destinations_failing`, `talam_alerts_waiting`, `talam_llm_calls_today`, `talam_llm_calls_per_day`, `talam_llm_incidents_waiting`). Counts only. |
+| Health and metrics | Plain HTTP on port 8081: `/healthz`, `/readyz` (true only on the leader), and [Prometheus metrics](../../api/rest-api.md#metrics) at `/metrics`. Counts only. |
 
 ## REST API
 
-| Endpoint | Role | |
-|---|---|---|
-| `GET /v1/whoami` | any | The caller's name, roles and clusters |
-| `POST`, `DELETE /v1/session` | none | Console sign-in and sign-out |
-| `GET /v1/incidents`, `/v1/incidents/{id}`, `/v1/incidents/{id}/trace` | viewer | `?cluster=` filters the list |
-| `GET /v1/proposals` | viewer | `?state=` and `?cluster=` filter |
-| `POST /v1/proposals/{id}/decision` | approver | `{"approve": true, "reason": "..."}` |
-| `POST /v1/proposals/{id}/claim`, `/outcome` | applier | See [remediation flow](../../concepts/remediation-flow.md#hand-off-to-the-system-that-applies-the-fix) |
-| `GET /v1/security` | viewer | Istio, Kubernetes and ingress-nginx versions per cluster, and the bulletins and CVEs that list them |
-| `GET /v1/blast-radius` | viewer | What each workload could reach if it were taken over |
-| `GET /v1/security/events` | viewer | Unusual traffic per cluster, newest first |
-| `GET /v1/alerts` | viewer | Where alerts go and whether they arrive, never an address or a key |
-| `GET /v1/clusters`, `/v1/compliance`, `/v1/policies`, `/v1/stats` | viewer | |
+The endpoints and their roles are in the [REST API reference](../../api/rest-api.md).
 
 ## LLM limits
 
@@ -53,20 +41,4 @@ Which provider/model backs the gateway is itself Kubernetes-native: talam-server
 
 ### When an LLM call fails
 
-If the explain or propose call fails for an open incident, talam-server tries it again. Each attempt can cost money, so the number is small and kept in the store:
-
-| What failed | Attempts in total |
-|---|---|
-| No reply: a refused key, a rate limit, an outage, a timeout | 5, waiting at least 1, 5, 15 and 60 minutes in between |
-| An explanation that can't be used: cut off, declined, empty or unreadable | 2 |
-| A proposal that can't be used: also one that fails validation | 1 |
-
-- **Every attempt counts towards the [daily limit](#llm-limits).** An incident that waits for the limit or the schedule hasn't failed, and keeps its attempts.
-- **Retries run one at a time.** If an incident gets no reply, the others wait for the next round 15 seconds later. During an outage that is one incident per round, so with many incidents the waits are longer.
-- **A provider may bill a call that timed out,** although talam never got the reply.
-- **A changed `ModelBinding` or key starts over at once,** with all attempts, or at the next run if there is a schedule. The binding is read every 30 seconds.
-- **A restart** gives each incident talam had given up on one more attempt, a minute after the start, because the restart may have brought a new key. An incident whose first explanation was cut short gets one too. If the first read of the `ModelBinding` after the restart fails, the next good one counts as a change, so those incidents get all their attempts.
-- **An attempt repeats the step from the latest scan.** With follow-up calls on, repeating an explanation can include up to 3 of those LLM calls. An attempt counts from its start, even if the server is killed during it.
-- **A resolved incident isn't retried.** If the problem comes back, it starts over.
-
-Every attempt is in the incident's trace. The server's log says when the next one is, or that talam has given up.
+It is tried again a limited number of times: see [When an LLM call fails](../../cost-and-schedules.md#when-an-llm-call-fails).
