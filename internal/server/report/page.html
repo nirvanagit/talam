@@ -60,6 +60,9 @@
 {{- end}}
 </table>
 {{- end}}
+{{- if .EvidenceIncomplete}}
+<p class="muted small">{{moreNote}}</p>
+{{- end}}
 </div>
 <div class="box">
 <h3>What the AI model says{{if .ExplainedBy}} <span class="muted small">({{.ExplainedBy}})</span>{{end}}</h3>
@@ -79,7 +82,7 @@
 {{- range .Fixes}}
 <div class="box">
 <h3 class="text">{{.Summary}}</h3>
-<p>Changes <span class="name">{{.Target}}</span>. Risk: {{.RiskTier}}.</p>
+<p>Proposal <span class="name">{{.ProposalID}}</span> changes <span class="name">{{.Target}}</span>. Risk: {{.RiskTier}}.</p>
 <p class="text">{{.Status}}{{if .GoneAt}} {{goneAt .}}{{end}}</p>
 <pre>{{patch .}}</pre>
 <p class="muted small">An AI model proposed this patch. talam changes nothing in a cluster by itself.</p>
@@ -93,6 +96,9 @@
 <ul>{{range .Prevention}}<li>{{.}}</li>{{end}}</ul>
 
 <h2>Timeline</h2>
+{{- if .TimelineIncomplete}}
+<p class="muted small">{{stepsNote}}</p>
+{{- end}}
 <table class="times">
 {{- range .Timeline}}
   <tr><td>{{time .At}}</td><td class="name">{{.Who}}</td><td class="text">{{.What}}</td></tr>

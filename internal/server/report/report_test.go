@@ -1,6 +1,7 @@
 package report
 
 import (
+	"html"
 	"regexp"
 	"slices"
 	"strings"
@@ -79,7 +80,7 @@ func TestHowLongItWasThere(t *testing.T) {
 		{"no trace", api.IncidentOpen, nil, false, nil, -1, 0, true},
 	} {
 		in := input(c.state, c.trace...)
-		in.TraceFull, in.OutOfDateSince = c.full, c.stale
+		in.TraceCut, in.OutOfDateSince = c.full, c.stale
 		r := Build(in)
 		if seconds(r) != c.seconds || len(r.Periods) != c.periods || r.PeriodsIncomplete != c.incomplete {
 			t.Errorf("%s: %d seconds, %+v, incomplete %v", c.name, seconds(r), r.Periods, r.PeriodsIncomplete)
@@ -205,6 +206,10 @@ func TestInlineMarkdown(t *testing.T) {
 		"1. not a list":                                 `1\. not a list`,
 		"two\nlines":                                    "two lines",
 		"a | b":                                         `a \| b`,
+		"see http://evil.example/x_y or www.evil.example": "see `http://evil.example/x_y` or `www.evil.example`",
+		"ask @org/team, a@evil.example, #12":              "ask `@org/team,` `a@evil.example,` `#12`",
+		"http://x.example`a` ":                            "`http://x.example` `a`",
+		"__init__":                                        `\_\_init\_\_`,
 	} {
 		if got := inline(in); got != want {
 			t.Errorf("inline(%q) = %q, want %q", in, got, want)
@@ -239,6 +244,76 @@ func TestDuration(t *testing.T) {
 	} {
 		if got := Duration(d); got != want {
 			t.Errorf("%s: %q, want %q", d, got, want)
+		}
+	}
+}
+
+// Each of these once made the report say something false.
+func TestWhatTheReportDoesNotClaim(t *testing.T) {
+	const opened, reopened, resolved = api.TraceIncidentOpened, api.TraceIncidentReopened, api.TraceIncidentResolved
+	outcome := func(min int, refused string) api.TraceEvent {
+		e := ev(min, api.TraceProposalOutcome)
+		e.Actor, e.Error = "argo", refused
+		e.Detail = map[string]any{"proposalId": "p"}
+		return e
+	}
+	decided := at(2)
+	for _, c := range []struct {
+		name      string
+		change    func(*Input)
+		state     api.IncidentState
+		trace     []api.TraceEvent
+		want, not []string
+	}{
+		{name: "check fails", state: api.IncidentOpen, trace: []api.TraceEvent{ev(0, opened)},
+			change: func(in *Input) { in.CheckFailing = true }, want: []string{"Unknown. It was there before", "Not known, because the check"}, not: []string{"Still there", "so far"}},
+		{name: "resolved, agent gone", state: api.IncidentResolved, trace: []api.TraceEvent{ev(0, opened), ev(1, resolved)},
+			change: func(in *Input) { at := at(5); in.OutOfDateSince = &at }, want: []string{"no scan after"}, not: []string{"newest scan", "until 20"}},
+		{name: "policy no longer reports", state: api.IncidentResolved, trace: []api.TraceEvent{ev(0, opened), ev(1, resolved)},
+			change: func(in *Input) { in.Incident.Findings[0].AnalyzerID = "policy/x" }, want: []string{"its exemptions may have changed", "What ended it"}, not: []string{"The problem is gone", "What fixed it"}},
+		{name: "old explanation", state: api.IncidentOpen, trace: []api.TraceEvent{ev(0, opened)},
+			change: func(in *Input) { in.Incident.Explanation = "v2 is missing"; in.ExplanationOld = true }, want: []string{"about an earlier scan"}},
+		{name: "refused outcome", state: api.IncidentResolved, trace: []api.TraceEvent{ev(0, opened), outcome(3, "claimed by bob (claim SECRET)"), ev(5, resolved)},
+			change: func(in *Input) {
+				in.Proposals = []api.RemediationProposal{{ID: "p", State: api.ProposalApproved, DecidedAt: &decided, DecidedBy: "ana"}}
+			}, want: []string{"argo also reported an outcome", "it can't say what fixed it"}, not: []string{"SECRET", "nobody told talam"}},
+		{name: "came back often, record cut", state: api.IncidentOpen, trace: []api.TraceEvent{ev(0, opened), ev(5, resolved), ev(6, reopened)},
+			change: func(in *Input) { in.TraceCut = true }, want: []string{"at least once", "Some steps are missing"}},
+		{name: "applied after a rejection", state: api.IncidentOpen, trace: []api.TraceEvent{ev(0, opened), outcome(3, "")},
+			change: func(in *Input) {
+				in.Proposals = []api.RemediationProposal{{ID: "p", State: api.ProposalApplied, UnapprovedApply: true, DecidedAt: &decided, DecidedBy: "ana", RejectReason: "breaks prod", AppliedBy: "argo"}}
+			}, want: []string{"Rejected by ana", "breaks prod", "not followed: argo reported"}},
+		{name: "gone a second time by itself", state: api.IncidentResolved, trace: []api.TraceEvent{ev(0, opened), outcome(3, ""), ev(5, resolved), ev(6, reopened), ev(9, resolved)},
+			change: func(in *Input) {
+				in.Proposals = []api.RemediationProposal{{ID: "p", State: api.ProposalApplied, DecidedAt: &decided, DecidedBy: "ana", AppliedBy: "argo"}}
+			}, want: []string{"the last time", "What fixed it, and who did it?"}},
+		{name: "agent's clock is ahead", state: api.IncidentResolved, trace: []api.TraceEvent{ev(0, opened), ev(5, resolved)},
+			change: func(in *Input) { in.Incident.FirstSeen = at(10) }, want: []string{"5 min 0 s"}},
+		{name: "the resource changed", state: api.IncidentOpen, trace: []api.TraceEvent{ev(0, opened)},
+			change: func(in *Input) {
+				in.Proposals = []api.RemediationProposal{{ID: "p", State: api.ProposalPending, Target: in.Incident.Findings[0].Resource, TargetResourceVersion: "6"}}
+			}, want: []string{"has changed since this patch"}},
+		{name: "more findings than kept", state: api.IncidentOpen, trace: []api.TraceEvent{ev(0, opened)},
+			change: func(in *Input) { in.FindingsCut = true }, want: []string{"There may be more"}},
+	} {
+		in := input(c.state, c.trace...)
+		c.change(&in)
+		r := Build(in)
+		page, err := HTML(r, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for format, out := range map[string]string{"page": html.UnescapeString(string(page)), "Markdown": string(Markdown(r))} {
+			for _, s := range c.want {
+				if !strings.Contains(out, s) {
+					t.Errorf("%s, %s: no %q", c.name, format, s)
+				}
+			}
+			for _, s := range c.not {
+				if strings.Contains(out, s) {
+					t.Errorf("%s, %s: says %q", c.name, format, s)
+				}
+			}
 		}
 	}
 }

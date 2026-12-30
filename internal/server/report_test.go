@@ -68,3 +68,41 @@ func TestIncidentReport(t *testing.T) {
 		t.Errorf("download headers: %v", h)
 	}
 }
+
+// Events that were dropped may be about when the problem came and went, so
+// the report must know, even if other events are removed later.
+func TestReportKnowsThatItsTraceWasCut(t *testing.T) {
+	s, _ := NewStore("")
+	id := ingest(s, "a", []mesh.Finding{finding("a", "x", "web", time.Now())})[0].ID
+	for range maxTraceEventsPerIncident + 1 {
+		s.Record(id, api.TraceEvent{Kind: api.TraceMCPCall})
+	}
+	for range maxMatchEvents + 1 {
+		s.Record(id, api.TraceEvent{Kind: api.TraceAlertMatched})
+	}
+	in, ok := s.reportInput(id, func(string) bool { return true })
+	if !ok || !in.TraceCut || len(in.Trace) >= maxTraceEventsPerIncident {
+		t.Errorf("cut %v with %d events", in.TraceCut, len(in.Trace))
+	}
+}
+
+func TestReportNoticesThatTheEvidenceChanged(t *testing.T) {
+	s, _ := NewStore("")
+	f := finding("a", "x", "web", time.Now())
+	f.RawEvidence = map[string]any{"subset": "v2"}
+	inc := ingest(s, "a", []mesh.Finding{f})[0]
+	s.SetExplanation(inc.ID, "v2 is missing", "")
+	s.setLLMAnswer(inc.ID, evidenceKey(inc.Findings))
+	old := func() bool {
+		in, _ := s.reportInput(inc.ID, func(string) bool { return true })
+		return in.ExplanationOld
+	}
+	if old() {
+		t.Error("the explanation is about the newest evidence")
+	}
+	f.RawEvidence, f.DetectedAt = map[string]any{"subset": "v3"}, f.DetectedAt.Add(time.Minute)
+	ingest(s, "a", []mesh.Finding{f})
+	if !old() {
+		t.Error("the evidence changed, and the report doesn't say so")
+	}
+}

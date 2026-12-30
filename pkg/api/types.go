@@ -615,20 +615,24 @@ type IncidentReport struct {
 	Effect string `json:"effect,omitempty"`
 
 	FirstSeen time.Time `json:"firstSeen"`
-	LastSeen  time.Time `json:"lastSeen"`
 	// Periods are the times during which scans found the problem, oldest
 	// first. PeriodsIncomplete is set when some may be missing.
 	Periods           []ReportPeriod `json:"periods"`
 	PeriodsIncomplete bool           `json:"periodsIncomplete,omitempty"`
 	// SecondsOpen is the sum of Periods, unset if some may be missing.
 	SecondsOpen *int64 `json:"secondsOpen,omitempty"`
-	// OutOfDateSince is set for an open incident when the cluster's agent
-	// no longer reports: the time of the last scan the server has.
+	// OutOfDateSince is set when the server knows of no newer scan than this,
+	// though one is due.
 	OutOfDateSince *time.Time `json:"outOfDateSince,omitempty"`
+	// CheckFailing is set when the check that found the problem ended in an
+	// error in the last scan, so that State may be out of date.
+	CheckFailing bool `json:"checkFailing,omitempty"`
 
-	// Evidence is what the last scan that found the problem measured, one
-	// entry per finding.
-	Evidence []map[string]any `json:"evidence"`
+	// Evidence is what a scan measured when it last found something new
+	// about the problem, one entry per finding. EvidenceIncomplete is set
+	// when there may be more.
+	Evidence           []map[string]any `json:"evidence"`
+	EvidenceIncomplete bool             `json:"evidenceIncomplete,omitempty"`
 	// Explanation is the LLM's, ExplainedBy which LLM. ExplanationNote says
 	// why there is none, or why it may not fit the newest scan.
 	Explanation     string `json:"explanation,omitempty"`
@@ -646,6 +650,8 @@ type IncidentReport struct {
 
 	Prevention []string      `json:"prevention"`
 	Timeline   []ReportEvent `json:"timeline"`
+	// TimelineIncomplete is set when talam has dropped some steps.
+	TimelineIncomplete bool `json:"timelineIncomplete,omitempty"`
 	// ToFillIn are the questions talam can't answer.
 	ToFillIn []string `json:"toFillIn"`
 }

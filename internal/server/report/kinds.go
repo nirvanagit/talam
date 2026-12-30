@@ -12,7 +12,7 @@ type kind struct {
 var kinds = map[string]kind{
 	"istio.virtualservice.missing-subset": {
 		"A route sends requests to a subset that Istio can't find",
-		"HTTP requests that take an affected route fail at once with 503 and never reach a pod. On TCP and TLS routes, the connection closes. Requests that take other routes aren't affected.",
+		"HTTP requests that are sent to this subset fail at once with 503 and never reach a pod. On TCP and TLS routes, the connection closes. If a route splits its traffic, only the share for this subset fails. Other routes aren't affected.",
 		[]string{
 			"Apply the DestinationRule that defines a subset before the VirtualService that uses it, and delete them in the opposite order.",
 			"Run istioctl analyze on the configuration before it is applied. It reports a subset that no DestinationRule defines, but not a DestinationRule that exists and doesn't apply to the client.",
@@ -20,7 +20,7 @@ var kinds = map[string]kind{
 	},
 	"istio.virtualservice.dangling-host": {
 		"A route sends requests to a host that doesn't exist",
-		"HTTP requests that take an affected route fail with 503. On TCP and TLS routes, the connection closes. Requests that take other routes aren't affected.",
+		"HTTP requests that are sent to this host fail with 503. On TCP and TLS routes, the connection closes. If a route splits its traffic, only the share for this host fails. Other routes aren't affected.",
 		[]string{
 			"When a Service is removed or renamed, change the routes to it first.",
 			"If the host is outside the cluster, add a ServiceEntry for it before the route.",
@@ -28,7 +28,7 @@ var kinds = map[string]kind{
 	},
 	"istio.virtualservice.host-conflict": {
 		"Two VirtualServices claim the same host, and Istio ignores one of them",
-		"Requests don't fail because of this. But for calls inside the mesh, the routes, retries and timeouts of the ignored VirtualService have no effect.",
+		"Requests don't fail because of this. But for calls to this host inside the mesh, the routes, retries and timeouts of the ignored VirtualService have no effect.",
 		[]string{
 			"Keep all routes for one host in one VirtualService, or split them with delegation.",
 			"Run istioctl analyze on the configuration before it is applied. It reports this conflict.",
@@ -36,7 +36,7 @@ var kinds = map[string]kind{
 	},
 	"istio.peerauth.mtls-mismatch": {
 		"Clients are told not to use the encryption that the server requires",
-		"Connections from clients that use this DestinationRule are reset. HTTP clients see a 503.",
+		"Connections to the ports below are reset if the client uses this setting. HTTP clients see a 503.",
 		[]string{
 			"Leave tls settings out of DestinationRules for workloads in the mesh. Istio then uses mutual TLS by itself.",
 			"Before you require mutual TLS (STRICT) for a workload, look for DestinationRules with a tls mode for its host, in other teams' namespaces too.",
@@ -67,7 +67,7 @@ var kinds = map[string]kind{
 		"An authorization rule written for HTTP applies to a TCP port",
 		"Istio can't check paths, methods or other HTTP attributes on these ports, so it refuses connections that the rule wasn't meant to refuse. Clients see the connection close right after it opens. On HTTP ports the rule works as intended.",
 		[]string{
-			"In rules that use HTTP attributes, name the HTTP ports they are for.",
+			"In a DENY rule that uses HTTP attributes, name the HTTP ports it is for. If ALLOW rules cover the workload, give its TCP ports an ALLOW rule of their own, without HTTP attributes.",
 			"Run istioctl analyze on the configuration before it is applied. It warns about a DENY rule like this, but not about an ALLOW rule.",
 		},
 	},

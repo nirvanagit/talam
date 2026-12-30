@@ -10,6 +10,7 @@ import (
 	"github.com/nirvanagit/talam/internal/server/diagnose"
 	"github.com/nirvanagit/talam/internal/server/report"
 	"github.com/nirvanagit/talam/pkg/api"
+	"github.com/nirvanagit/talam/pkg/policy"
 )
 
 // reportInput collects what the store knows about an incident, all at one
@@ -23,7 +24,13 @@ func (s *Store) reportInput(incidentID string, allowed func(cluster string) bool
 		return report.Input{}, false
 	}
 	trace := s.Traces[incidentID]
-	in := report.Input{Incident: *inc, Trace: slices.Clone(trace), TraceFull: len(trace) >= maxTraceEventsPerIncident}
+	in := report.Input{Incident: *inc, Trace: slices.Clone(trace),
+		// A store from before TracesCut shows a full trace only by its length.
+		TraceCut:    s.TracesCut[incidentID] || len(trace) >= maxTraceEventsPerIncident,
+		FindingsCut: len(latestFindings(inc.Findings)) >= maxFindingsPerIncident}
+	if a := s.LLMAnswers[incidentID]; a != nil {
+		in.ExplanationOld = a.Evidence != evidenceKey(latestFindings(inc.Findings))
+	}
 	for _, p := range s.Proposals {
 		if p.IncidentID == incidentID {
 			in.Proposals = append(in.Proposals, *p)
@@ -44,6 +51,16 @@ func (s *Store) reportInput(incidentID string, allowed func(cluster string) bool
 		}
 	}
 	return in, true
+}
+
+// policyFailing reports whether a cluster's agent last couldn't check a policy.
+func (s *Store) policyFailing(cluster, name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.Compliance[cluster]
+	return e != nil && slices.ContainsFunc(e.Report.Summaries, func(sum policy.PolicySummary) bool {
+		return sum.Policy == name && sum.Status == policy.StatusError
+	})
 }
 
 // handleGetReport puts what is known about an incident on one page to pass on
@@ -76,6 +93,7 @@ func (s *Server) handleGetReport(w http.ResponseWriter, r *http.Request) {
 		if outOfDate(c, scanned, in.Now) {
 			in.OutOfDateSince = &scanned
 		}
+		in.CheckFailing = slices.Contains(c.FailedAnalyzers, in.Incident.Findings[0].AnalyzerID)
 	}
 	if name, ok := strings.CutPrefix(in.Incident.Findings[0].AnalyzerID, policyAnalyzerPrefix); ok && s.Policies != nil {
 		for _, p := range s.Policies.SetFor(cluster).Policies {
@@ -83,6 +101,7 @@ func (s *Server) handleGetReport(w http.ResponseWriter, r *http.Request) {
 				in.Policy = &p
 			}
 		}
+		in.CheckFailing = s.Store.policyFailing(cluster, name)
 	}
 	rep := report.Build(in)
 	download := r.URL.Query().Get("download") != ""

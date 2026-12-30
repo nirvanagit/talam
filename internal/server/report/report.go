@@ -21,13 +21,21 @@ const policyPrefix = "policy/"
 // Input is everything a report is made from.
 type Input struct {
 	Incident api.Incident
-	// Trace is the incident's trace, oldest first. TraceFull is set when it
-	// has reached its size limit, so older events may have been dropped.
-	Trace     []api.TraceEvent
-	TraceFull bool
-	Proposals []api.RemediationProposal // for this incident
-	Alerts    []api.Diagnosis           // that name what is broken
-	// OutOfDateSince is set when the cluster's agent no longer reports.
+	// Trace is the incident's trace, oldest first. TraceCut is set when
+	// events may have been dropped from it.
+	Trace    []api.TraceEvent
+	TraceCut bool
+	// FindingsCut is set when the newest scan may have found more.
+	FindingsCut bool
+	// ExplanationOld is set when the explanation is about other evidence
+	// than the newest.
+	ExplanationOld bool
+	// CheckFailing is set when the check that raised the incident failed in
+	// the last scan.
+	CheckFailing bool
+	Proposals    []api.RemediationProposal // for this incident
+	Alerts       []api.Diagnosis           // that name what is broken
+	// OutOfDateSince is the last scan, set when a newer one is overdue.
 	OutOfDateSince *time.Time
 	// Policy is the one that raised the incident, if one did and it exists.
 	Policy *policy.Policy
@@ -42,12 +50,10 @@ func Build(in Input) api.IncidentReport {
 	inc := in.Incident
 	r := api.IncidentReport{
 		GeneratedAt: in.Now.UTC(), IncidentID: inc.ID, State: inc.State,
-		FirstSeen: inc.FirstSeen, LastSeen: inc.LastSeen,
+		FirstSeen: inc.FirstSeen, OutOfDateSince: in.OutOfDateSince, CheckFailing: in.CheckFailing,
+		EvidenceIncomplete: in.FindingsCut, TimelineIncomplete: in.TraceCut,
 		Periods: []api.ReportPeriod{}, Evidence: []map[string]any{}, Alerts: []api.ReportAlert{},
 		Fixes: []api.ReportFix{}, Prevention: []string{}, Timeline: []api.ReportEvent{},
-	}
-	if inc.State == api.IncidentOpen {
-		r.OutOfDateSince = in.OutOfDateSince
 	}
 	findings(&r, inc.Findings)
 	describe(&r, in.Policy)
@@ -58,9 +64,19 @@ func Build(in Input) api.IncidentReport {
 			Summary: cmp.Or(d.Annotations["summary"], d.Annotations["description"])})
 	}
 	slices.SortStableFunc(r.Alerts, func(a, b api.ReportAlert) int { return a.StartsAt.Compare(b.StartsAt) })
-	fixes(&r, in)
-	if n := len(r.Periods) - 1; n > 0 {
-		r.Prevention = append(r.Prevention, fmt.Sprintf("The problem came back %s after it was gone. Look for what brings it back, such as a deployment tool that applies the old configuration again.", times(n)))
+	explained := fixes(&r, in)
+	back := 0
+	for _, ev := range in.Trace {
+		if ev.Kind == api.TraceIncidentReopened {
+			back++
+		}
+	}
+	if back > 0 {
+		n := times(back)
+		if in.TraceCut {
+			n = "at least " + n
+		}
+		r.Prevention = append(r.Prevention, fmt.Sprintf("The problem came back %s after it was gone. Look for what brings it back, such as a deployment tool that applies the old configuration again.", n))
 	}
 	if in.Similar > 0 {
 		r.Prevention = append(r.Prevention, fmt.Sprintf("Look at the other open incidents of the same kind too. There %s.", isAre(in.Similar)))
@@ -70,12 +86,18 @@ func Build(in Input) api.IncidentReport {
 		"Who noticed it, and what did it cost them? talam doesn't count failed requests or affected users.",
 		"Which change caused it, who made it, and why did nothing stop it? talam sees the configuration, not who changed it.",
 	}
-	if inc.State == api.IncidentResolved && !slices.ContainsFunc(r.Fixes, func(f api.ReportFix) bool { return f.State == api.ProposalApplied }) {
+	switch {
+	case inc.State != api.IncidentResolved || explained:
+	case isPolicy(r):
+		r.ToFillIn = append(r.ToFillIn, "What ended it: a fix, an exemption, or a change of the policy? Who did it?")
+	default:
 		r.ToFillIn = append(r.ToFillIn, "What fixed it, and who did it?")
 	}
 	r.ToFillIn = append(r.ToFillIn, "What will you change so that it doesn't happen again? Give each task an owner and a date.")
 	return r
 }
+
+func isPolicy(r api.IncidentReport) bool { return strings.HasPrefix(r.AnalyzerID, policyPrefix) }
 
 // findings fills in what the newest scan that found the problem measured. An
 // incident also keeps findings of older scans, which may no longer be true.
@@ -140,11 +162,10 @@ func periods(r *api.IncidentReport, in Input) {
 				r.PeriodsIncomplete = true // the end of the last one is missing
 				r.Periods = r.Periods[:len(r.Periods)-1]
 			}
-			from := ev.At
 			if ev.Kind == api.TraceIncidentOpened {
-				from = in.Incident.FirstSeen
+				r.FirstSeen = ev.At // on the server's clock, as every other step
 			}
-			r.Periods = append(r.Periods, api.ReportPeriod{From: from})
+			r.Periods = append(r.Periods, api.ReportPeriod{From: ev.At})
 			open = true
 		case api.TraceIncidentResolved:
 			if !open {
@@ -156,7 +177,7 @@ func periods(r *api.IncidentReport, in Input) {
 			open = false
 		}
 	}
-	if in.TraceFull && len(r.Periods) > 0 {
+	if in.TraceCut && len(r.Periods) > 0 {
 		// The opening is always kept, but what followed it may be dropped, so
 		// the first end may belong to a later period.
 		r.PeriodsIncomplete = true
@@ -167,7 +188,7 @@ func periods(r *api.IncidentReport, in Input) {
 	if open != (r.State == api.IncidentOpen) || len(r.Periods) == 0 {
 		r.PeriodsIncomplete = true
 	}
-	if r.PeriodsIncomplete {
+	if r.PeriodsIncomplete || open && r.CheckFailing {
 		return
 	}
 	var total time.Duration
@@ -196,34 +217,54 @@ func explanation(r *api.IncidentReport, in Input) {
 				break
 			}
 		}
-		if inc.ExplanationPending {
-			r.ExplanationNote = "This explanation is about an earlier scan. The AI model hasn't been asked about the newest one."
+		if inc.ExplanationPending || in.ExplanationOld {
+			r.ExplanationNote = "This explanation is about an earlier scan. What was measured has changed since, and the AI model hasn't been asked again."
 		}
 	case inc.ExplainError != "":
 		r.ExplanationNote = "There is no explanation by an AI model: asking it failed."
 	case inc.State == api.IncidentResolved:
-		r.ExplanationNote = "There is no explanation by an AI model: the problem was gone before it was asked."
+		r.ExplanationNote = "There is no explanation by an AI model."
 	default:
 		r.ExplanationNote = "There is no explanation by an AI model yet."
 	}
 }
 
-func fixes(r *api.IncidentReport, in Input) {
+// fixes lists the proposed fixes. It returns whether one of them was applied
+// before the problem went away for the last time.
+func fixes(r *api.IncidentReport, in Input) (explained bool) {
 	ps := slices.Clone(in.Proposals)
 	slices.SortFunc(ps, func(a, b api.RemediationProposal) int { return a.CreatedAt.Compare(b.CreatedAt) })
-	applied := false
+	applied, refused := false, false
+	var lastGone *time.Time
+	for _, ev := range in.Trace {
+		if ev.Kind == api.TraceIncidentResolved {
+			at := ev.At
+			lastGone = &at
+		}
+	}
 	for _, p := range ps {
 		f := api.ReportFix{ProposalID: p.ID, Summary: p.Summary, Target: p.Target, RiskTier: p.RiskTier, Patch: p.Patch, State: p.State}
 		var reported time.Time
+		others := ""
 		for _, ev := range in.Trace {
-			if ev.Kind == api.TraceProposalOutcome && ev.Error == "" && ev.Detail["proposalId"] == p.ID {
+			if ev.Kind != api.TraceProposalOutcome || ev.Detail["proposalId"] != p.ID {
+				continue
+			}
+			if ev.Error == "" {
 				reported = ev.At
+			} else {
+				refused = true
+				others = " " + ev.Actor + " also reported an outcome, which talam didn't accept: see the timeline."
 			}
 		}
-		f.Status = status(p, reported)
+		f.Status = status(p, reported) + others
+		if undecided := p.State == api.ProposalPending || p.State == api.ProposalApproved; undecided && r.State == api.IncidentOpen && changed(p, in.Incident.Findings) {
+			f.Status += " The resource has changed since this patch was made, so it can't be applied as it is."
+		}
 		if p.State == api.ProposalApplied {
 			applied = true
 			f.GoneAt = gone(r.State, in.Trace, reported)
+			explained = explained || lastGone == nil || f.GoneAt != nil && f.GoneAt.Equal(*lastGone)
 		}
 		r.Fixes = append(r.Fixes, f)
 	}
@@ -241,9 +282,32 @@ func fixes(r *api.IncidentReport, in Input) {
 		}
 		r.FixNotes = append(r.FixNotes, note)
 	}
-	if r.State == api.IncidentResolved && !applied {
-		r.FixNotes = append(r.FixNotes, "The problem is gone, but nobody told talam how it was fixed.")
+	if r.State != api.IncidentResolved || explained {
+		return explained
 	}
+	note := "The problem is gone, but nobody told talam how it was fixed."
+	switch {
+	case isPolicy(*r):
+		note = "The policy no longer reports it. Nobody told talam why. It may be fixed, or the policy or its exemptions may have changed."
+	case refused:
+		note = "The problem is gone. An outcome was reported that talam didn't accept, so it can't say what fixed it."
+	case applied:
+		note = "The problem came back after that fix and is gone again. Nobody told talam how it was fixed the last time."
+	}
+	r.FixNotes = append(r.FixNotes, note)
+	return false
+}
+
+// changed reports whether the target has another version in the newest scan
+// than the one the patch insists on.
+func changed(p api.RemediationProposal, fs []mesh.Finding) bool {
+	for _, f := range slices.Backward(fs) {
+		if f.Resource == p.Target {
+			rv, _ := f.RawEvidence["resourceVersion"].(string)
+			return rv != "" && p.TargetResourceVersion != "" && rv != p.TargetResourceVersion
+		}
+	}
+	return false
 }
 
 // gone returns when a scan no longer found the problem: the first time after
@@ -285,7 +349,14 @@ func status(p api.RemediationProposal, reported time.Time) string {
 		return fmt.Sprintf("Approved %s. %s is applying it.", decided, p.ClaimedBy)
 	}
 	s := "Approved " + decided + "."
-	if p.UnapprovedApply {
+	switch {
+	case p.UnapprovedApply && p.DecidedAt != nil:
+		s = "Rejected " + decided + "."
+		if p.RejectReason != "" {
+			s += " Reason: \"" + p.RejectReason + "\"."
+		}
+		s += " That was not followed:"
+	case p.UnapprovedApply:
 		s = "It was never approved."
 	}
 	what := "applied it"
@@ -313,8 +384,8 @@ func timeline(r *api.IncidentReport, trace []api.TraceEvent) {
 		case api.TraceIncidentOpened, api.TraceIncidentReopened, api.TraceIncidentResolved,
 			api.TraceProposalCreated, api.TraceProposalDecided, api.TraceProposalClaimed, api.TraceClaimExpired, api.TraceAlertMatched:
 		case api.TraceProposalOutcome:
-			if ev.Error != "" {
-				what += " (" + ev.Error + ")"
+			if ev.Error != "" { // it names a claim ID, which doesn't belong here
+				what += ". talam didn't accept that"
 			}
 		case api.TraceLLMExplain:
 			what = "explained the problem"

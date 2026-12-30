@@ -17,7 +17,7 @@ We considered letting the LLM write the whole text. It would read better, but wo
 
 ### What talam doesn't know, it asks
 
-talam sees configuration. It doesn't count failed requests, know who was affected, or see who changed what. The report says so and leaves room for the answers. If the record of when a problem came and went is incomplete, because a trace keeps 100 events, the report gives no total time instead of a wrong one.
+talam sees configuration. It doesn't count failed requests, know who was affected, or see who changed what. The report says so and leaves room for the answers. If the record of when a problem came and went is incomplete, because a trace keeps 100 events, the report gives no total time instead of a wrong one. If the cluster hasn't been scanned lately, or the check fails, it says that it doesn't know the state. If the evidence changed after the LLM was asked, it says so next to the explanation.
 
 That a problem went away after a fix was applied doesn't prove that the fix was the reason, and an alert that names the same resource doesn't prove a cause. The report gives the times and leaves it there.
 
@@ -27,7 +27,7 @@ The report is made on request and never stored. The HTML version is one file wit
 
 ### Everything in it is untrusted
 
-Names, alerts and LLM output are escaped, in Markdown too: pasted into a wiki, text from a cluster must not become a link or an image. The HTML page has a Content-Security-Policy that allows only its own style, by hash, and carries it along in a downloaded copy.
+Names, alerts and LLM output are escaped, in Markdown too: pasted into a wiki, text from a cluster must not become a link, an image or a mention. An address in it is therefore set as code. The HTML page has a Content-Security-Policy that allows only its own style, by hash, and carries it along in a downloaded copy.
 
 ## Consequences
 

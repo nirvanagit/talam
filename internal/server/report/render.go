@@ -33,6 +33,8 @@ var PagePolicy = func() string {
 
 const (
 	scanNote  = "Times are those of talam's scans. The problem may have begun before the first scan that found it, and ended before the first that didn't."
+	moreNote  = "There may be more: talam keeps a limited number of findings for each incident."
+	stepsNote = "Some steps are missing: talam keeps a limited number for each incident."
 	alertNote = "These alerts from other monitoring name what is broken here. That alone doesn't prove that this caused them."
 	// maxFact bounds one measured value. All of it is in the trace.
 	maxFact = 4 << 10
@@ -44,6 +46,8 @@ var page = template.Must(template.New("page").Funcs(template.FuncMap{
 	"manyPeriods": manyPeriods,
 	"scanNote":    func() string { return scanNote },
 	"alertNote":   func() string { return alertNote },
+	"moreNote":    func() string { return moreNote },
+	"stepsNote":   func() string { return stepsNote },
 }).Parse(pageHTML))
 
 // HTML renders the report as one file that needs nothing else. toolbar adds
@@ -57,23 +61,36 @@ func HTML(r api.IncidentReport, toolbar bool) ([]byte, error) {
 // Sentences that both formats use.
 
 func now(r api.IncidentReport) string {
+	resolved := "Resolved: the newest scan doesn't find it."
+	if isPolicy(r) {
+		resolved = "Resolved: the policy no longer reports it."
+	}
 	switch {
+	case r.State == api.IncidentResolved && r.OutOfDateSince != nil:
+		return "It was resolved, but talam knows of no scan after " + Time(*r.OutOfDateSince) + "."
+	case r.State == api.IncidentResolved && r.CheckFailing:
+		return "It was resolved, but the check that found it fails now, so it could be back unnoticed."
 	case r.State == api.IncidentResolved:
-		return "Resolved: the newest scans don't find it."
+		return resolved
 	case r.OutOfDateSince != nil:
-		return "Unknown. The last scan that talam knows of, at " + Time(*r.OutOfDateSince) + ", found it. Nothing has arrived from the cluster since."
+		return "Unknown. It was there before, but talam knows of no scan after " + Time(*r.OutOfDateSince) + "."
+	case r.CheckFailing:
+		return "Unknown. It was there before, but the check that found it fails now."
 	}
 	return "Still there when this report was made."
 }
 
 func howLong(r api.IncidentReport) string {
 	if r.SecondsOpen == nil {
-		return "Not known: talam's record of when it came and went is incomplete. A scan last found it at " + Time(r.LastSeen) + "."
+		if !r.PeriodsIncomplete {
+			return "Not known, because the check that found it fails now."
+		}
+		return "Not known: talam's record of when it came and went is incomplete."
 	}
 	s := Duration(time.Duration(*r.SecondsOpen) * time.Second)
 	switch {
-	case r.OutOfDateSince != nil:
-		s += " until the last scan"
+	case r.State == api.IncidentOpen && r.OutOfDateSince != nil:
+		s += " until " + Time(*r.OutOfDateSince)
 	case r.State == api.IncidentOpen:
 		s += " so far"
 	}
@@ -142,7 +159,7 @@ func facts(evidence map[string]any) []fact {
 			f.Value = indented(evidence[name])
 		}
 		if len(f.Value) > maxFact {
-			f.Value = strings.ToValidUTF8(f.Value[:maxFact], "") + "\n[cut; the incident's trace has more]"
+			f.Value = strings.ToValidUTF8(f.Value[:maxFact], "") + "\n[cut]"
 		}
 		out = append(out, f)
 	}
@@ -247,6 +264,9 @@ func Markdown(r api.IncidentReport) []byte {
 		}
 		p("")
 	}
+	if r.EvidenceIncomplete {
+		p("%s\n", moreNote)
+	}
 	p("### What the AI model says\n")
 	if r.ExplanationNote != "" {
 		p("%s\n", r.ExplanationNote)
@@ -266,7 +286,7 @@ func Markdown(r api.IncidentReport) []byte {
 	}
 	for _, f := range r.Fixes {
 		p("### %s\n", inline(f.Summary))
-		p("Changes %s. Risk: %s.\n", code(f.Target), inline(string(f.RiskTier)))
+		p("Proposal %s changes %s. Risk: %s.\n", code(f.ProposalID), code(f.Target), inline(string(f.RiskTier)))
 		s := inline(f.Status)
 		if f.GoneAt != nil {
 			s += " " + goneAt(f)
@@ -284,6 +304,9 @@ func Markdown(r api.IncidentReport) []byte {
 		p("- %s", inline(s))
 	}
 	p("\n## Timeline\n")
+	if r.TimelineIncomplete {
+		p("%s\n", stepsNote)
+	}
 	for _, ev := range r.Timeline {
 		p("- %s, %s: %s", Time(ev.At), inline(ev.Who), inline(ev.What))
 	}
@@ -298,8 +321,10 @@ func Markdown(r api.IncidentReport) []byte {
 
 var (
 	codeSpan = regexp.MustCompile("`[^`]+`")
-	special  = regexp.MustCompile("[\\\\`*\\[\\]<|~&]|\\b_|_\\b|!\\[")
-	atStart  = regexp.MustCompile(`^(\s*)([-+=#>]|\d+([.)]))`)
+	special  = regexp.MustCompile("[\\\\`*\\[\\]<|~&]|\\b_+|_+\\b|__+|!\\[")
+	// Wikis and issue trackers make links and mentions of these by themselves.
+	linked  = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://\S+|www\.\S+|\S*@\S+|\S*#\d+`)
+	atStart = regexp.MustCompile(`^(\s*)([-+=#>]|\d+([.)]))`)
 )
 
 // inline makes text one line of Markdown that reads as it was written. Code
@@ -309,18 +334,40 @@ func inline(s string) string {
 	if strings.Count(s, "`")%2 != 0 {
 		return escape(s)
 	}
-	var b strings.Builder
-	end := 0
-	for _, m := range codeSpan.FindAllStringIndex(s, -1) {
-		b.WriteString(escape(s[end:m[0]]) + s[m[0]:m[1]])
-		end = m[1]
-	}
-	b.WriteString(escape(s[end:]))
-	return atStart.ReplaceAllStringFunc(b.String(), func(m string) string { return m[:len(m)-1] + `\` + m[len(m)-1:] })
+	b := spans(s, codeSpan, escape, func(s string) string { return s })
+	return atStart.ReplaceAllStringFunc(b, func(m string) string { return m[:len(m)-1] + `\` + m[len(m)-1:] })
 }
 
 func escape(s string) string {
-	return special.ReplaceAllStringFunc(s, func(m string) string { return `\` + m })
+	return spans(s, linked, func(s string) string {
+		return special.ReplaceAllStringFunc(s, func(m string) string {
+			var b strings.Builder
+			for _, c := range m {
+				b.WriteString(`\` + string(c))
+			}
+			return b.String()
+		})
+	}, func(s string) string { return code(s) })
+}
+
+// spans makes code spans of what re matches, with f, and applies rest to the
+// text around them. Two spans never touch: their backticks would mix.
+func spans(s string, re *regexp.Regexp, rest, f func(string) string) string {
+	var b strings.Builder
+	add := func(s string) {
+		if strings.HasSuffix(b.String(), "`") && strings.HasPrefix(s, "`") {
+			b.WriteString(" ")
+		}
+		b.WriteString(s)
+	}
+	end := 0
+	for _, m := range re.FindAllStringIndex(s, -1) {
+		add(rest(s[end:m[0]]))
+		add(f(s[m[0]:m[1]]))
+		end = m[1]
+	}
+	add(rest(s[end:]))
+	return b.String()
 }
 
 // quote is text of several lines, set apart as someone else's words.
@@ -347,6 +394,9 @@ func fence(s string, atLeast int) string {
 
 func code(v any) string {
 	s := strings.Join(strings.Fields(fmt.Sprint(v)), " ")
+	if s == "" {
+		s = `""`
+	}
 	f := fence(s, 1)
 	if len(f) > 1 {
 		return f + " " + s + " " + f

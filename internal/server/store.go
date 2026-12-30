@@ -59,6 +59,8 @@ type Store struct {
 	Compliance map[string]*ComplianceEntry `json:"compliance"`
 	// Traces is each incident's investigation trace (ADR-0012).
 	Traces map[string][]api.TraceEvent `json:"traces"`
+	// TracesCut has the incidents whose trace has lost events to its limit.
+	TracesCut map[string]bool `json:"tracesCut"`
 	// Inventories is which mesh versions each cluster last reported, and
 	// Advisory what the vulnerability sources last said (ADR-0013).
 	Inventories map[string]*InventoryEntry `json:"inventories"`
@@ -158,6 +160,9 @@ func (s *Store) initMaps() {
 	}
 	if s.Traces == nil {
 		s.Traces = map[string][]api.TraceEvent{}
+	}
+	if s.TracesCut == nil {
+		s.TracesCut = map[string]bool{}
 	}
 	if s.Traffic == nil {
 		s.Traffic = map[string]*traffic.State{}
@@ -875,6 +880,7 @@ func (s *Store) traceLocked(incidentID string, ev api.TraceEvent) {
 	events := append(s.Traces[incidentID], ev)
 	for len(events) > maxTraceEventsPerIncident {
 		events = evictOne(events)
+		s.TracesCut[incidentID] = true
 	}
 	if ev.Kind == api.TraceAlertMatched {
 		events = keepNewest(events, ev.Kind, maxMatchEvents)
