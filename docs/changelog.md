@@ -6,7 +6,7 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ## [v0.3.0] — 2026-12-30
 
-**Know about an attack sooner, and see how far it could get.** talam now shows what each workload could reach if it were taken over, records unusual traffic, lists the Kubernetes vulnerabilities your clusters have, and sends urgent problems to Slack, PagerDuty, email or a webhook.
+**Know about an attack sooner, and see how far it could get.** talam now shows what each workload could reach if it were taken over, records unusual traffic, lists the Kubernetes vulnerabilities your clusters have, and sends urgent problems to Slack, PagerDuty, email or a webhook. It also limits how often it calls the LLM.
 
 Still a preview: there is no single sign-on, rate limiting, backup or retention yet.
 
@@ -15,13 +15,21 @@ Still a preview: there is no single sign-on, rate limiting, backup or retention 
 Apply this release's `talam-crds.yaml`, then its `talam-install.yaml`. That also gives the operator and agents the new read permissions (`nodes` and `networkpolicies`). Agents restart with the new version by themselves, unless `spec.agentImage` is set. Incidents, decisions, history and credentials are kept, and nothing needs new credentials.
 
 - **On without any setting:** the Blast radius page, and the check for Kubernetes vulnerabilities. For the second, talam-server also calls `kubernetes.io` and `epss.empiricalsecurity.com`. It sends nothing about your clusters.
-- **Off until you turn them on:** alerts, the traffic watch and ThreatFox.
+- **At most 100 LLM calls a day,** for all clusters together. An incident needs 2, or up to 5 with follow-ups, so a large fleet may need [a higher limit](cost-and-schedules.md#set-a-limit).
+- **Off until you turn them on:** alerts, the traffic watch, ThreatFox and schedules.
 - **Four new policy checks** arrive only if you apply the new `baseline-policies.yaml`. They open no incidents by default.
-- **To go back to v0.2.1,** apply its two files again. Incidents and decisions are kept, but what the traffic watch learned is lost.
+- **To go back to v0.2.1,** apply its two files again. Incidents and decisions are kept, but what the traffic watch learned and the day's count of LLM calls are lost. v0.2.1 has no limit, so it asks the LLM about every waiting incident. Remove `spec.scan` from each `TalamAgent` first.
 - **From v0.2.0 or v0.1.0:** you can go straight to this version. From v0.1.0, follow [the upgrade steps](install.md#upgrade-from-v010).
+### Changed
+
+- **talam-server makes at most 100 LLM calls a day** ([guide](cost-and-schedules.md), [ADR-0019](decisions/0019-llm-limits-and-schedules.md)). Until now nothing limited the total. Set `spec.callsPerDay` in the `ModelBinding` to change it; with many clusters you may need more. Incidents over the limit are still shown at once, and explained the next day. Until talam-server has read the `ModelBinding`, or found that there is none, it now asks the LLM nothing; if it may not read `ModelBinding` objects, that means never.
+- **An incident that returns with the same evidence keeps its explanation** instead of costing another LLM call.
 
 ### Added
 
+- **Explanations at set times** ([guide](cost-and-schedules.md#ask-the-llm-on-a-schedule)). With `spec.schedule` in the `ModelBinding`, such as `"0 6 * * *"`, talam asks the LLM about all new incidents together. The console shows today's calls, how many incidents wait and the next run; three new metrics do too.
+- **Scans and downloads at set times.** `spec.scan.schedule` in a `TalamAgent`, and talam-server's `-advisories-schedule` and `-threatfox-schedule`, take an interval or a cron expression. The defaults stay as they were: scans every 30 seconds, downloads every 6 hours. `scanInterval` is deprecated; it never had an effect.
+- **Before you set a scan schedule,** upgrade the server, or it shows that cluster as out of date. The agent must be new too: if `spec.agentImage` names an older one, it doesn't start with a schedule.
 - **Calls to addresses that attackers use** ([setup](threatfox.md), [ADR-0018](decisions/0018-known-bad-addresses.md)). Give talam-server your own [ThreatFox](https://threatfox.abuse.ch) key, and it compares every outside call it knows of with ThreatFox's list of malware addresses. A match shows on the Security page, and one that is surely an attacker's own is an alert. The list is downloaded whole; no address is sent, and nothing is blocked. Off by default. It needs the traffic watch below, and an optional Istio setting lets it check encrypted calls too. To use it, apply the new `talam-install.yaml`, which mounts the `talam-threatfox` Secret. Alert destinations have a new setting for it, `threats`, on by default.
 - **Kubernetes' own vulnerabilities, and how likely an attack is** ([ADR-0017](decisions/0017-more-vulnerability-sources.md)). The Security page now also shows which clusters run a version of Kubernetes, a node or ingress-nginx that the Kubernetes project's CVE feed lists. Next to every vulnerability is its [EPSS](https://www.first.org/epss/) score: FIRST's estimate of the chance that someone, somewhere, attacks it in the next 30 days. Kubernetes CVEs on CISA's exploited list send the same alert as Istio's.
 - **Turn those sources off** by leaving `-advisories-kubernetes-url=` and `-advisories-epss-url=` empty. Of a node, the agent reports only the version.

@@ -47,6 +47,7 @@ async function j(url, opts) {
 
 // Who is signed in: {name, roles, clusters}, or null.
 let me = null;
+let llm = {}; // stats.llm: how much the LLM is used
 let selectedIncident = null;
 let activeTab = 'incidents';
 // Last-rendered keys: views whose data hasn't changed aren't rebuilt, so an
@@ -82,10 +83,19 @@ function renderIncidents(incidents) {
         h('span', { class: 'muted' }, fmtTime(inc.lastSeen))),
       f && h('div', { class: 'res' }, `${f.cluster} · ${ref(f.resource)} · ${f.analyzerId}`),
       h('div', { class: 'exp' },
-        inc.explanation ? inc.explanation
+        inc.explanation ? [inc.explanationPending && h('div', { class: 'muted' }, 'This explanation is about an earlier report. ' + llmWait(inc)), inc.explanation]
+          : inc.explanationPending ? h('span', { class: 'muted' }, 'Not explained yet. ' + llmWait(inc))
           : inc.explainError ? h('span', { class: 'err' }, 'explain failed: ' + inc.explainError)
             : h('span', { class: 'muted' }, 'explaining…')));
   }));
+}
+
+// llmWait says why an incident hasn't been given to the LLM (ADR-0019).
+function llmWait(inc) {
+  if (inc.state !== 'Open') return 'The problem was gone before the LLM was asked.';
+  if (llm.held) return "talam can't read the LLM's limits, so it asks nothing. The server's log says why.";
+  if (llm.callsPerDay === 0) return 'LLM calls are turned off (callsPerDay is 0).';
+  return llm.nextRun ? `The LLM is asked from ${fmtTime(llm.nextRun)}.` : 'The LLM is asked shortly.';
 }
 
 const traceLabels = {
@@ -359,7 +369,8 @@ function renderSecurity(sec) {
     h('div', { class: 'top' },
       h('strong', null, c.cluster),
       !c.connected && badge('stale', 'agent not connected'),
-      c.outOfDateSince && badge('stale', 'versions as of ' + fmtTime(c.outOfDateSince))),
+      c.outOfDateSince && badge('stale', 'versions as of ' + fmtTime(c.outOfDateSince)),
+      nextScan(c)),
     !c.reported
       ? h('div', { class: 'muted' }, "Not reported: this cluster's agent hasn't said which mesh versions run. It may be older than this feature.")
       : !c.versions.length
@@ -497,6 +508,9 @@ function reachTargets(w) {
     targets.length < w.open + w.limited + w.unknown && h('div', { class: 'muted' }, 'Only some are listed; the counts are complete.'))];
 }
 
+// nextScan is shown only for a cluster that scans on a schedule.
+const nextScan = (c) => c.connected && c.nextScanAt && h('span', { class: 'muted' }, 'next scan ' + fmtTime(c.nextScanAt));
+
 function renderReach(clusters) {
   fill('#reach', [
     h('div', { class: 'muted' }, 'Worked out from Kubernetes NetworkPolicies and Istio policies, assuming an attacker who can skip the pod\'s own proxy. '
@@ -505,7 +519,8 @@ function renderReach(clusters) {
       h('div', { class: 'top' },
         h('strong', null, c.cluster),
         !c.connected && badge('stale', 'agent not connected'),
-        c.outOfDateSince && badge('stale', 'as of ' + fmtTime(c.outOfDateSince))),
+        c.outOfDateSince && badge('stale', 'as of ' + fmtTime(c.outOfDateSince)),
+        nextScan(c)),
       !c.reported
         ? h('div', { class: 'muted' }, "Not reported: this cluster's agent hasn't said what its workloads can reach. It may be older than this feature.")
         : !c.workloads.length
@@ -568,7 +583,11 @@ async function refresh() {
       j('/v1/security/events'), j('/v1/alerts'),
     ]);
     if (at !== signedInSince) return;
-    $('#provider').textContent = 'LLM: ' + (stats.llmProvider || 'unresolved');
+    llm = stats.llm;
+    $('#provider').textContent = 'LLM: ' + (stats.llmProvider || 'unresolved')
+      + (llm.held ? ' · on hold' : ` · ${llm.callsToday} of ${llm.callsPerDay} calls today`)
+      + (llm.waiting > 0 ? ` · ${llm.waiting} waiting` : '')
+      + (llm.nextRun ? ` · next run ${fmtTime(llm.nextRun)}` : '');
     const nonCompliant = compliance.reduce((n, c) => n + (c.report.summaries || []).filter((s) => s.status === 'NonCompliant').length, 0);
     fill('#stats', [
       ['Open incidents', stats.openIncidents],
@@ -579,7 +598,7 @@ async function refresh() {
       ['Failing policies', nonCompliant],
       ['Vulnerable clusters', security.clusters.filter((c) => [...c.versions, ...c.kubernetes].some((v) => v.verdict === 'Affected')).length],
     ].map(([l, n]) => h('div', { class: 'stat' }, h('div', { class: 'n' }, n ?? 0), h('div', { class: 'l' }, l))));
-    if (changed('incidents', [incidents, selectedIncident])) renderIncidents(incidents);
+    if (changed('incidents', [incidents, selectedIncident, llm.held, llm.callsPerDay, llm.nextRun])) renderIncidents(incidents);
     if (changed('proposals', proposals)) renderProposals(proposals);
     if (changed('compliance', compliance)) renderCompliance(compliance);
     if (changed('policies', policies)) renderPolicies(policies);

@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"time"
 
+	"github.com/nirvanagit/talam/internal/schedule"
 	"github.com/nirvanagit/talam/internal/version"
 )
 
@@ -95,25 +96,25 @@ type Watcher struct {
 	// mirror. Without an address, Kubernetes and EPSS aren't read at all.
 	IstioIndex, IstioFiles, KEV, Kubernetes, EPSS string
 
-	Interval time.Duration // between checks
+	Schedule schedule.Schedule
 	Retry    time.Duration // after a failure; 15m
 	Client   *http.Client
 }
 
-// Run checks at once and then every Interval, sooner after a failure.
+// Run checks at once and then on Schedule, sooner after a failure.
 func (w *Watcher) Run(ctx context.Context) {
 	if w.Retry == 0 {
 		w.Retry = 15 * time.Minute
 	}
 	for {
-		wait := w.Interval
-		if !w.Check(ctx) {
-			wait = min(w.Retry, w.Interval)
+		ok := w.Check(ctx)
+		now := time.Now()
+		next := w.Schedule.Next(now)
+		if retry := now.Add(w.Retry); !ok && retry.Before(next) {
+			next = retry
 		}
-		select {
-		case <-ctx.Done():
+		if !schedule.Wait(ctx, next) {
 			return
-		case <-time.After(wait):
 		}
 	}
 }

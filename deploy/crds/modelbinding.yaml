@@ -55,6 +55,25 @@ spec:
                 baseURL:
                   type: string
                   description: Required for openai-compatible; ignored otherwise.
+                callsPerDay:
+                  type: integer
+                  minimum: 0
+                  maximum: 1000000000
+                  description: >-
+                    Most LLM calls talam-server makes in a calendar day, for
+                    the whole fleet (ADR-0019). Default 100, or the server's
+                    -llm-calls-per-day. 0 makes none.
+                schedule:
+                  type: string
+                  maxLength: 200
+                  description: >-
+                    When talam-server asks the LLM about new incidents: a cron
+                    expression, such as "0 6 * * *" for once a day. Without
+                    it, at once.
+                timeZone:
+                  type: string
+                  maxLength: 64
+                  description: Time zone of schedule and of callsPerDay's day, such as Europe/Berlin. Default UTC.
                 apiKeySecretRef:
                   type: object
                   description: Secret (same namespace) holding the provider credential.

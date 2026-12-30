@@ -25,6 +25,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nirvanagit/talam/internal/schedule"
 	"github.com/nirvanagit/talam/internal/version"
 )
 
@@ -121,7 +122,7 @@ type Reader struct {
 	// KeyFile holds the user's ThreatFox key. It is read before each
 	// download. While it is missing or empty, nothing is downloaded.
 	KeyFile  string
-	Interval time.Duration
+	Schedule schedule.Schedule
 	Log      *slog.Logger
 	// OnList is called with each new list.
 	OnList func(*List)
@@ -146,18 +147,19 @@ const (
 	retryAfter = 15 * time.Minute
 )
 
-// Run downloads the list at once and then every Interval. A key that is
+// Run downloads the list at once and then on Schedule, sooner after a failure. A key that is
 // added, changed or removed is noticed within a minute.
 func (r *Reader) Run(ctx context.Context) {
 	last, next := "", time.Time{}
 	for {
 		key, err := r.key()
-		if now := time.Now(); key != last || err != nil || now.After(next) {
+		// Without the monotonic clock, which stops while the machine sleeps.
+		if now := time.Now().Round(0); key != last || err != nil || !now.Before(next) {
 			last = key
-			if r.Check(ctx, key, err) {
-				next = now.Add(r.Interval)
-			} else {
-				next = now.Add(min(retryAfter, r.Interval))
+			ok := r.Check(ctx, key, err)
+			next = r.Schedule.Next(now)
+			if retry := now.Add(retryAfter); !ok && retry.Before(next) {
+				next = retry
 			}
 		}
 		select {

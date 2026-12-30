@@ -195,7 +195,7 @@ func TestRoundSkipsWhatWasExplainedMeanwhile(t *testing.T) {
 	s, o, news := retrySetup(t, "", p, "x", "y")
 	ctx := context.Background()
 	o.Handle(ctx, news)
-	due := s.dueLLMRetries(later(1))
+	due := s.dueLLMRetries(llm.Limits{}, later(1))
 	if len(due) != 2 {
 		t.Fatalf("due = %+v", due)
 	}

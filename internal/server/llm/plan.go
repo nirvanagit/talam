@@ -47,6 +47,10 @@ func (g *Gateway) PlanToolCall(ctx context.Context, inc api.Incident, namespaces
 		return nil, err
 	}
 	provider := g.ProviderFunc()
+	// The day's last calls are for the explanation and the proposal.
+	if err := g.spend(provider, 2); err != nil {
+		return nil, err
+	}
 	started := time.Now()
 	var out string
 	defer func() {

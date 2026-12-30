@@ -21,7 +21,7 @@ One agent per cluster (not per namespace) keeps the footprint low while still gi
 
 ## Scan cadence
 
-Configurable per analyzer via `Trigger()` — cheap checks like "subset has zero endpoints" run on watch events (near-real-time); expensive checks like full xDS-config-vs-intent diffing run on a longer interval (default 5 min).
+The agent runs every analyzer when it starts and then every 30 seconds, or on [`TalamAgent.spec.scan.schedule`](../../cost-and-schedules.md#scan-less-often). A scan that couldn't read the cluster is tried again after a minute at most. Running cheap analyzers on watch events, as `Trigger()` is meant for, isn't built yet.
 
 ## Deployed by
 

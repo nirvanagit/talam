@@ -78,6 +78,10 @@ type Store struct {
 	Clusters map[string]*ClusterRecord `json:"clusters"`
 	// LLMRetries holds the LLM steps that are running or failed, by incident ID.
 	LLMRetries map[string]*LLMRetry `json:"llmRetries"`
+	// LLMUsage counts today's calls, and LLMAnswers says what evidence each
+	// incident's explanation is about, by incident ID (ADR-0019).
+	LLMUsage   LLMUsage              `json:"llmUsage"`
+	LLMAnswers map[string]*llmAnswer `json:"llmAnswers"`
 	// llmProvider counts the changes of LLM provider since the start.
 	llmProvider int
 	seq         int
@@ -172,6 +176,9 @@ func (s *Store) initMaps() {
 	}
 	if s.LLMRetries == nil {
 		s.LLMRetries = map[string]*LLMRetry{}
+	}
+	if s.LLMAnswers == nil {
+		s.LLMAnswers = map[string]*llmAnswer{}
 	}
 }
 
@@ -420,6 +427,7 @@ func (s *Store) SetExplanation(incidentID, explanation, explainErr string) {
 	if inc, ok := s.Incidents[incidentID]; ok {
 		inc.Explanation = explanation
 		inc.ExplainError = explainErr
+		inc.ExplanationPending = false
 		s.persistLocked()
 	}
 }
@@ -778,6 +786,7 @@ type Stats struct {
 	AppliedProposals  int            `json:"appliedProposals"`
 	Clusters          []string       `json:"clusters"`
 	LLMProvider       string         `json:"llmProvider"`
+	LLM               api.LLMStatus  `json:"llm"`
 	// TelltaleCertNotAfter is when the certificate served to agents expires.
 	TelltaleCertNotAfter *time.Time `json:"telltaleCertNotAfter,omitempty"`
 }

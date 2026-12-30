@@ -45,7 +45,7 @@ talam is in active development. Here's what's planned.
 - Istio only
 - One active server at a time, with a JSON file store on one volume; no backup or retention until the Postgres store
 - No single sign-on, rate limiting or token expiry
-- `TalamAgent.spec.scanInterval` has no effect; agents scan every 30 seconds
+- `TalamAgent.spec.scanInterval` has no effect; agents scan every 30 seconds. The next release adds `spec.scan.schedule` instead ([guide](cost-and-schedules.md))
 
 ---
 
@@ -58,6 +58,7 @@ talam is in active development. Here's what's planned.
 - ✅ Alerts in Slack, PagerDuty and email, or through a webhook ([ADR-0016](decisions/0016-alerts.md))
 - ✅ Kubernetes and ingress-nginx vulnerabilities, and how likely each is to be attacked ([ADR-0017](decisions/0017-more-vulnerability-sources.md))
 - ✅ Calls to addresses on ThreatFox's list, with the user's own key ([ADR-0018](decisions/0018-known-bad-addresses.md))
+- ✅ A daily limit on LLM calls, and schedules for them, for scans and for downloads ([ADR-0019](decisions/0019-llm-limits-and-schedules.md))
 - ✅ Four policy checks for containment ([catalog](api/policy-catalog.md))
 
 **Known limitations:** those of v0.2, and the traffic watch doesn't cover ambient mode.

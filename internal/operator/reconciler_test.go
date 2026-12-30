@@ -406,3 +406,44 @@ func TestTelemetryIsOffUnlessTurnedOn(t *testing.T) {
 		}
 	}
 }
+
+func TestScanScheduleReachesTheAgent(t *testing.T) {
+	ctx := context.Background()
+	rec, core := newTestReconciler(t)
+	ta := newTestTalamAgent("kind-local")
+	if _, err := rec.Dynamic.Resource(gvrTalamAgent).Create(ctx, ta, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	// What an object from an older release holds, which must change nothing.
+	_ = unstructured.SetNestedField(ta.Object, "5m", "spec", "scanInterval")
+	if err := rec.reconcileOne(ctx, ta); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range deployment(t, core).Containers[0].Args {
+		if strings.Contains(a, "scan") || strings.Contains(a, "schedule") {
+			t.Errorf("without a schedule: %s", a)
+		}
+	}
+	_ = unstructured.SetNestedStringMap(ta.Object, map[string]string{"schedule": "0 6 * * 1-5", "timeZone": "Europe/Berlin"}, "spec", "scan")
+	if err := rec.reconcileOne(ctx, ta); err != nil {
+		t.Fatal(err)
+	}
+	good := deployment(t, core).Containers[0].Args
+	if !slices.Contains(good, "-scan-schedule=0 6 * * 1-5") || !slices.Contains(good, "-schedule-time-zone=Europe/Berlin") {
+		t.Errorf("args = %q", good)
+	}
+	// A mistake is reported, and the running agent left as it is.
+	for _, bad := range []map[string]string{{"schedule": "at noon"}, {"schedule": "1s"}, {"timeZone": "Europe/Berlin"}} {
+		_ = unstructured.SetNestedStringMap(ta.Object, bad, "spec", "scan")
+		if err := rec.reconcileOne(ctx, ta); err == nil {
+			t.Errorf("%v was accepted", bad)
+		}
+		got, _ := rec.Dynamic.Resource(gvrTalamAgent).Get(ctx, "kind-local", metav1.GetOptions{})
+		if msg, _, _ := unstructured.NestedString(got.Object, "status", "message"); !strings.Contains(msg, "spec.scan") {
+			t.Errorf("%v: status.message = %q", bad, msg)
+		}
+		if !slices.Equal(deployment(t, core).Containers[0].Args, good) {
+			t.Errorf("%v changed the running agent", bad)
+		}
+	}
+}

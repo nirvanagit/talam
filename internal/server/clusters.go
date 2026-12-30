@@ -19,6 +19,8 @@ type ClusterRecord struct {
 	// report is acknowledged without being applied again.
 	FindingsVersion   string    `json:"findingsVersion,omitempty"`
 	FindingsAppliedAt time.Time `json:"findingsAppliedAt,omitempty"`
+	// NextScanAt is when an agent with a schedule scans next; zero without one.
+	NextScanAt time.Time `json:"nextScanAt,omitzero"`
 	// ComplianceVersion is the last compliance report applied (one that
 	// evaluated the policy set the server held), set only by such a report.
 	ComplianceVersion string    `json:"complianceVersion,omitempty"`
@@ -52,6 +54,25 @@ func (s *Store) ClusterSeen(cluster string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.clusterLocked(cluster).LastSeen = time.Now().UTC()
+}
+
+// SetNextScan records when a cluster's agent scans next; zero if it has no
+// schedule. Like LastSeen it isn't persisted on its own: a connected agent
+// says it again within minutes.
+func (s *Store) SetNextScan(cluster string, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clusterLocked(cluster).NextScanAt = at
+}
+
+// outOfDate says whether a report from a scan at scannedAt no longer shows
+// the cluster as it is: its agent is gone, or a newer scan is overdue.
+func outOfDate(c api.ClusterStatus, scannedAt, now time.Time) bool {
+	due := scannedAt
+	if c.NextScanAt != nil && c.NextScanAt.After(due) {
+		due = *c.NextScanAt
+	}
+	return !c.Connected || now.Sub(due) > reportMaxAge
 }
 
 // ClusterDisconnected records the end of a cluster's stream.
@@ -114,6 +135,10 @@ func (s *Store) ClusterStatuses(connected map[string]time.Time, registered []str
 			if !rec.FindingsAppliedAt.IsZero() {
 				t := rec.FindingsAppliedAt
 				st.FindingsAppliedAt = &t
+			}
+			if !rec.NextScanAt.IsZero() {
+				t := rec.NextScanAt
+				st.NextScanAt = &t
 			}
 			st.PolicySetSent, st.PolicySetAcked, st.LastNack = rec.PolicySetSent, rec.PolicySetAcked, rec.LastNack
 		}

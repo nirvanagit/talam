@@ -51,6 +51,17 @@ func NewCollector(client dynamic.Interface, clusterName string) *Collector {
 	return &Collector{client: client, cluster: clusterName}
 }
 
+// Proxies lists only the mesh's proxies, as in a snapshot.
+func (c *Collector) Proxies(ctx context.Context) ([]mesh.Proxy, error) {
+	var out []mesh.Proxy
+	err := c.each(ctx, gvrPods, func(u *unstructured.Unstructured) {
+		if p, ok := proxy(u, meshComponents(u)); ok {
+			out = append(out, p)
+		}
+	})
+	return out, err
+}
+
 // Snapshot lists all relevant resources and projects them into a snapshot.
 func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 	snap := &mesh.MeshSnapshot{

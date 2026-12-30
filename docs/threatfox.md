@@ -81,4 +81,4 @@ To turn it off, delete the Secret. What was recorded stays.
 
 ## A mirror
 
-`-threatfox-url` is the address of the zipped CSV. `{key}` in it stands for your key; an address without `{key}` needs none. The file must have the columns of ThreatFox's full export, and both IP addresses and domains; talam refuses anything else rather than show a clean result. `-threatfox-interval` is how often to read it, 5 minutes or more. The metric `talam_threatfox_failing` is 1 while the last try failed.
+`-threatfox-url` is the address of the zipped CSV. `{key}` in it stands for your key; an address without `{key}` needs none. The file must have the columns of ThreatFox's full export, and both IP addresses and domains; talam refuses anything else rather than show a clean result. `-threatfox-interval` is how often to read it, 5 minutes or more; [`-threatfox-schedule`](cost-and-schedules.md#download-lists-at-set-times) sets times instead. The metric `talam_threatfox_failing` is 1 while the last try failed.

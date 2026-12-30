@@ -8,6 +8,7 @@ package operator
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -28,6 +29,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/nirvanagit/talam/api/v1alpha1"
+	"github.com/nirvanagit/talam/internal/schedule"
 	"github.com/nirvanagit/talam/internal/version"
 )
 
@@ -108,6 +110,14 @@ func (r *Reconciler) reconcileOne(ctx context.Context, ta *unstructured.Unstruct
 		return err
 	}
 
+	scans, err := scanArgs(ta)
+	if err != nil {
+		if serr := r.setStatusMessage(ctx, ta, err.Error()); serr != nil {
+			log.Warn("status update failed", "err", serr)
+		}
+		return err // the agent would refuse it too, and not start
+	}
+
 	owner := ownerRef(ta)
 	if err := r.ensureRBAC(ctx, name, owner); err != nil {
 		return fmt.Errorf("rbac: %w", err)
@@ -116,7 +126,7 @@ func (r *Reconciler) reconcileOne(ctx context.Context, ta *unstructured.Unstruct
 	if err != nil {
 		return fmt.Errorf("listing MCPServers: %w", err)
 	}
-	dep, err := r.ensureDeployment(ctx, name, clusterName, agentImage, tt, append(toolArgs(ta), telemetryArgs(ta)...), credentials, owner)
+	dep, err := r.ensureDeployment(ctx, name, clusterName, agentImage, tt, slices.Concat(toolArgs(ta), telemetryArgs(ta), scans), credentials, owner)
 	if err != nil {
 		return fmt.Errorf("deployment: %w", err)
 	}
@@ -259,6 +269,27 @@ func telemetryArgs(ta *unstructured.Unstructured) []string {
 		return []string{"-telemetry"}
 	}
 	return nil
+}
+
+// scanArgs turns TalamAgent.spec.scan into agent flags; none without a
+// schedule, so an agent from before the flags still starts.
+func scanArgs(ta *unstructured.Unstructured) ([]string, error) {
+	text, _, _ := unstructured.NestedString(ta.Object, "spec", "scan", "schedule")
+	zone, _, _ := unstructured.NestedString(ta.Object, "spec", "scan", "timeZone")
+	if text == "" {
+		if zone != "" {
+			return nil, errors.New("spec.scan.timeZone needs a spec.scan.schedule")
+		}
+		return nil, nil
+	}
+	if _, err := schedule.Parse(text, zone, schedule.MinScan); err != nil {
+		return nil, fmt.Errorf("spec.scan: %w", err)
+	}
+	args := []string{"-scan-schedule=" + text}
+	if zone != "" {
+		args = append(args, "-schedule-time-zone="+zone)
+	}
+	return args, nil
 }
 
 var secretKey = regexp.MustCompile(`^[-._a-zA-Z0-9]+$`)

@@ -57,7 +57,22 @@ spec:
                   default: istio
                 scanInterval:
                   type: string
-                  default: 5m
+                  description: "Deprecated: it has never had an effect. Use scan.schedule."
+                scan:
+                  type: object
+                  description: When the agent scans the cluster. Without a schedule, every 30 seconds (ADR-0019).
+                  properties:
+                    schedule:
+                      type: string
+                      maxLength: 200
+                      description: >-
+                        An interval of at least 10s, such as 10m, or a cron
+                        expression, such as "0 6 * * 1-5". The agent also
+                        scans when it starts.
+                    timeZone:
+                      type: string
+                      maxLength: 64
+                      description: Time zone of a cron expression, such as Europe/Berlin. Default UTC.
                 agentImage:
                   type: string
                 analyzers:

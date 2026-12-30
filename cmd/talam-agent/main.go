@@ -26,6 +26,7 @@ import (
 	collectistio "github.com/nirvanagit/talam/internal/collect/istio"
 	ipolicy "github.com/nirvanagit/talam/internal/policy"
 	policyistio "github.com/nirvanagit/talam/internal/policy/istio"
+	"github.com/nirvanagit/talam/internal/schedule"
 	"github.com/nirvanagit/talam/internal/version"
 	"github.com/nirvanagit/talam/pkg/mesh"
 )
@@ -37,7 +38,9 @@ func main() {
 	telltaleServerName := flag.String("telltale-server-name", "", "name to verify on the server's certificate (default: the address's host)")
 	kubeconfig := flag.String("kubeconfig", "", "path to kubeconfig (defaults to in-cluster, falls back to $KUBECONFIG)")
 	name := flag.String("talamagent", "", "name of the TalamAgent whose status shows the connection state; empty disables that")
-	scanInterval := flag.Duration("scan-interval", 30*time.Second, "how often to scan; docs default 5m, shorter locally for fast demo feedback")
+	scanInterval := flag.Duration("scan-interval", 30*time.Second, "how often to scan without a -scan-schedule")
+	scanSchedule := flag.String("scan-schedule", "", "when to scan instead: an interval (10m) or a cron expression (\"0 6 * * *\"); it also scans at start (ADR-0019)")
+	timeZone := flag.String("schedule-time-zone", "", "time zone of a cron expression, such as Europe/Berlin (default UTC)")
 	toolsOn := flag.Bool("tools", true, "answer talam-server's read-only tool calls (ADR-0010)")
 	toolsNamespaces := flag.String("tools-namespaces", "", "comma-separated namespaces the tools may look in (default: every namespace this cluster's findings are about)")
 	toolsFollowUps := flag.Bool("tools-llm-follow-ups", false, "allow a few tool calls per incident chosen by the server's LLM")
@@ -53,6 +56,19 @@ func main() {
 	if *cluster == "" || *telltaleAddr == "" {
 		log.Error("-cluster and -telltale-address are required")
 		os.Exit(2)
+	}
+
+	if *scanInterval <= 0 {
+		log.Error("-scan-interval must be above zero", "got", *scanInterval)
+		os.Exit(2)
+	}
+	scans := schedule.Every(*scanInterval)
+	if *scanSchedule != "" {
+		var err error
+		if scans, err = schedule.Parse(*scanSchedule, *timeZone, schedule.MinScan); err != nil {
+			log.Error("-scan-schedule can't be used", "err", err)
+			os.Exit(2)
+		}
 	}
 
 	cfg, err := loadKubeConfig(*kubeconfig)
@@ -111,7 +127,8 @@ func main() {
 		Compliance: compliance,
 		Inventory:  client,
 		Reach:      client,
-		Interval:   *scanInterval,
+		Schedule:   scans,
+		Announce:   *scanSchedule != "",
 		Log:        log,
 	}
 	var reader *traffic.Reader
@@ -122,12 +139,12 @@ func main() {
 		}
 		reader = &traffic.Reader{Sink: client, Interval: *telemetryInterval, Log: log}
 		client.Traffic = true
-		engine.Proxies = reader.SetProxies
+		engine.Proxies, engine.ListProxies = reader.SetProxies, collector.Proxies
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	log.Info("talam-agent starting", "version", version.Version, "cluster", *cluster, "telltale", *telltaleAddr, "scanInterval", *scanInterval)
+	log.Info("talam-agent starting", "version", version.Version, "cluster", *cluster, "telltale", *telltaleAddr, "scans", scans.String())
 	go client.Run(ctx)
 	if reader != nil {
 		go reader.Run(ctx)
