@@ -21,6 +21,10 @@ type ClusterRecord struct {
 	FindingsAppliedAt time.Time `json:"findingsAppliedAt,omitempty"`
 	// NextScanAt is when an agent with a schedule scans next; zero without one.
 	NextScanAt time.Time `json:"nextScanAt,omitzero"`
+	// FindingsScannedAt is when the agent looked at the cluster for its last
+	// report, also one without changes, and FailedAnalyzers what didn't run.
+	FindingsScannedAt time.Time `json:"findingsScannedAt,omitzero"`
+	FailedAnalyzers   []string  `json:"failedAnalyzers,omitempty"`
 	// ComplianceVersion is the last compliance report applied (one that
 	// evaluated the policy set the server held), set only by such a report.
 	ComplianceVersion string    `json:"complianceVersion,omitempty"`
@@ -56,13 +60,14 @@ func (s *Store) ClusterSeen(cluster string) {
 	s.clusterLocked(cluster).LastSeen = time.Now().UTC()
 }
 
-// SetNextScan records when a cluster's agent scans next; zero if it has no
-// schedule. Like LastSeen it isn't persisted on its own: a connected agent
+// SetScan records when a cluster's agent last scanned, which analyzers failed
+// then, and when it scans next; zero if it has no schedule. Like LastSeen it isn't persisted on its own: a connected agent
 // says it again within minutes.
-func (s *Store) SetNextScan(cluster string, at time.Time) {
+func (s *Store) SetScan(cluster string, at time.Time, failed []string, next time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.clusterLocked(cluster).NextScanAt = at
+	rec := s.clusterLocked(cluster)
+	rec.FindingsScannedAt, rec.FailedAnalyzers, rec.NextScanAt = at, failed, next
 }
 
 // outOfDate says whether a report from a scan at scannedAt no longer shows
@@ -136,6 +141,11 @@ func (s *Store) ClusterStatuses(connected map[string]time.Time, registered []str
 				t := rec.FindingsAppliedAt
 				st.FindingsAppliedAt = &t
 			}
+			if !rec.FindingsScannedAt.IsZero() {
+				t := rec.FindingsScannedAt
+				st.FindingsScannedAt = &t
+			}
+			st.FailedAnalyzers = rec.FailedAnalyzers
 			if !rec.NextScanAt.IsZero() {
 				t := rec.NextScanAt
 				st.NextScanAt = &t

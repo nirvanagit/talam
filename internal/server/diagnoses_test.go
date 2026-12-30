@@ -142,11 +142,17 @@ type alertLab struct {
 	now    time.Time
 	online bool
 	next   *time.Time
+	scan   *time.Time // the last one, if not now
+	failed []string
+	onAsk  func()
 }
 
 func (*alertLab) Name() string { return "lab" }
 func (l *alertLab) Complete(_ context.Context, _, user string) (string, error) {
 	l.asked = append(l.asked, user)
+	if l.onAsk != nil {
+		l.onAsk()
+	}
 	return fmt.Sprintf("answer %d", len(l.asked)), l.fail
 }
 
@@ -164,12 +170,20 @@ func newAlertLab(t *testing.T) *alertLab {
 
 func (l *alertLab) cluster() api.ClusterStatus {
 	at := l.now
-	return api.ClusterStatus{Cluster: "a", Connected: l.online, FindingsAppliedAt: &at, NextScanAt: l.next}
+	if l.scan != nil {
+		at = *l.scan
+	}
+	return api.ClusterStatus{Cluster: "a", Connected: l.online, FindingsAppliedAt: &at, FindingsScannedAt: &at, FailedAnalyzers: l.failed, NextScanAt: l.next}
 }
 
 func (l *alertLab) send(status, service string) string {
-	return l.s.ReceiveAlert(l.cluster(), "am", diagnose.Alert{Status: status, StartsAt: l.now,
+	return l.sendAt(l.now, status, service)
+}
+
+func (l *alertLab) sendAt(startsAt time.Time, status, service string) string {
+	id, _ := l.s.ReceiveAlert(l.cluster(), "am", diagnose.Alert{Status: status, StartsAt: startsAt,
 		Labels: map[string]string{"alertname": "A", "namespace": "demo", "service": service}}, l.now)
+	return id
 }
 
 // after moves the clock and runs a round, as RunDiagnoses does.
@@ -203,14 +217,16 @@ func TestNothingFoundNeedsAScanFromAfterTheAlert(t *testing.T) {
 	l.want(id, api.DiagnosisLikely, "answer 1", 1)
 
 	// With a schedule, talam waits for the scan it announced.
-	first, second := l.now.Add(6*time.Hour), l.now.Add(30*time.Hour)
+	last, first, second := l.now, l.now.Add(6*time.Hour), l.now.Add(30*time.Hour)
+	l.scan = &last
+	l.now = l.now.Add(time.Minute)
 	l.next = &first
 	id = l.send("firing", "other")
 	ingest(l.s, "a", nil)
 	l.s.Incidents = map[string]*api.Incident{}
 	l.after(5 * time.Hour)
 	l.want(id, api.DiagnosisChecking, "", 1)
-	l.next = &second
+	l.next, l.scan = &second, &first
 	l.after(2 * time.Hour)
 	l.want(id, api.DiagnosisNothing, "", 1)
 
@@ -219,6 +235,86 @@ func TestNothingFoundNeedsAScanFromAfterTheAlert(t *testing.T) {
 	id = l.send("firing", "third")
 	l.after(time.Hour)
 	l.want(id, api.DiagnosisUnknown, "", 1)
+}
+
+// The agent is connected, but can't read the cluster or hasn't said so yet.
+func TestNothingFoundSaysWhatWasLookedAt(t *testing.T) {
+	l := newAlertLab(t)
+	old := l.now.Add(-time.Hour)
+	l.scan = &old
+	id := l.send("firing", "web")
+	l.after(time.Hour)
+	l.want(id, api.DiagnosisChecking, "", 0)
+	l.scan, l.failed = nil, []string{"istio.x"}
+	l.after(time.Second)
+	if d := l.want(id, api.DiagnosisNothing, "", 0); !strings.Contains(d.Reason, "istio.x") {
+		t.Error(d.Reason)
+	}
+
+	l.scan = &old
+	id = l.send("firing", "forgotten")
+	l.after(diagnoseMaxAge + time.Hour)
+	l.want(id, api.DiagnosisUnknown, "", 0)
+}
+
+// A sender that gives no time, or a wrong one, repeats an alert. That isn't a
+// new firing each time.
+func TestRepeatsWithoutAUsableTimeAreOneFiring(t *testing.T) {
+	for name, at := range map[string]time.Time{"none": {}, "future": time.Now().AddDate(1, 0, 0)} {
+		l := newAlertLab(t)
+		l.fail = errors.New("boom")
+		ingest(l.s, "a", []mesh.Finding{finding("a", "x", "web", l.now)})
+		for range 60 {
+			l.sendAt(at, "firing", "web")
+			l.after(2 * time.Minute)
+		}
+		if len(l.asked) != maxDiagnoseCalls {
+			t.Errorf("%s: %d calls", name, len(l.asked))
+		}
+	}
+}
+
+func TestPodsOfOneWorkloadShareAnAnswer(t *testing.T) {
+	l := newAlertLab(t)
+	ingest(l.s, "a", []mesh.Finding{finding("a", "x", "web", l.now)})
+	for i := range 20 {
+		l.s.ReceiveAlert(l.cluster(), "am", diagnose.Alert{Status: "firing", StartsAt: l.now, Labels: map[string]string{
+			"alertname": "A", "namespace": "demo", "pod": fmt.Sprintf("web-7d9f8b6c5d-x2x%c%c", "bcdf"[i/5], "ghjkl"[i%5])}}, l.now)
+	}
+	for range 30 {
+		l.after(time.Minute)
+	}
+	if len(l.asked) != 1 {
+		t.Errorf("%d calls", len(l.asked))
+	}
+	for _, d := range l.s.ListDiagnoses() {
+		if d.Answer != "answer 1" {
+			t.Errorf("%+v", d)
+		}
+	}
+	// Nor do they push the rest out of the incident's trace.
+	events, _ := l.s.Trace(l.s.ListIncidents("a")[0].ID)
+	n := 0
+	for _, ev := range events {
+		if ev.Kind == api.TraceAlertMatched {
+			n++
+		}
+	}
+	if n != maxMatchEvents || events[len(events)-1].Kind != api.TraceLLMDiagnose {
+		t.Errorf("%d alerts in the trace, last is %s", n, events[len(events)-1].Kind)
+	}
+}
+
+func TestAnAnswerPaidForIsKept(t *testing.T) {
+	l := newAlertLab(t)
+	ingest(l.s, "a", []mesh.Finding{finding("a", "x", "web", l.now)})
+	id := l.send("firing", "web")
+	l.now = l.now.Add(time.Minute)
+	l.s.MatchDiagnoses([]api.ClusterStatus{l.cluster()}, l.now)
+	ctx, stop := context.WithCancel(context.Background())
+	l.onAsk = stop // the server is told to stop as the answer arrives
+	l.srv.askRound(ctx, l.now)
+	l.want(id, api.DiagnosisLikely, "answer 1", 1)
 }
 
 func TestAnAlertIsAskedAboutOnce(t *testing.T) {
@@ -287,6 +383,20 @@ func TestAlertsLeaveHalfOfTheCallsForIncidents(t *testing.T) {
 	}
 	if len(l.asked) != 5 || l.s.LLMCallsLeft(l.limits, l.now) != 5 {
 		t.Fatalf("%d calls, %d left", len(l.asked), l.s.LLMCallsLeft(l.limits, l.now))
+	}
+	for limit, want := range map[int]int{1: 0, 3: 1, 101: 50} {
+		l := newAlertLab(t)
+		l.limits.CallsPerDay = limit
+		ingest(l.s, "a", []mesh.Finding{finding("a", "x", "web", l.now)})
+		for i := range 60 {
+			l.send("firing", fmt.Sprint("web-", i))
+		}
+		for range 70 {
+			l.after(time.Second * 50)
+		}
+		if len(l.asked) != want {
+			t.Errorf("limit %d: alerts used %d calls, want %d", limit, len(l.asked), want)
+		}
 	}
 	noted := 0
 	for _, d := range l.s.ListDiagnoses() {
@@ -361,6 +471,14 @@ func TestDiagnosesAreBounded(t *testing.T) {
 	}
 	if _, ok := l.s.Diagnosis(over); ok {
 		t.Error("the one that is over must go first")
+	}
+	// Those that still fire stay, or they would be asked about again.
+	if _, full := l.s.ReceiveAlert(l.cluster(), "am", diagnose.Alert{Status: "firing", Labels: map[string]string{"namespace": "new"}}, l.now); !full {
+		t.Error("a new alert pushed out one that still fires")
+	}
+	l.send("resolved", "s7")
+	if id := l.send("firing", "new"); id == "" || len(l.s.ListDiagnoses()) != maxDiagnoses {
+		t.Error("no room after one ended")
 	}
 }
 

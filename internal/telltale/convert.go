@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -181,6 +182,18 @@ type AnalyzerStates map[string]pb.AnalyzerStatus_State
 // Ran reports whether the analyzer ran to completion: the only state in
 // which its missing findings mean "resolved".
 func (a AnalyzerStates) Ran(id string) bool { return a[id] == pb.AnalyzerStatus_STATE_RAN }
+
+// Failed lists the analyzers that ended in an error.
+func (a AnalyzerStates) Failed() []string {
+	var out []string
+	for id, state := range a {
+		if state == pb.AnalyzerStatus_STATE_ERROR {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
 
 // FindingsFromProto validates a findings report and converts it, stamping
 // every finding with cluster, the identity the server authenticated. An

@@ -591,11 +591,14 @@ func (s *session) applyFindings(r *pb.FindingsReport) error {
 	var news []api.Incident
 	var applied bool
 	if err := s.apply(func() {
-		var next time.Time
+		var scanned, next time.Time
+		if at := r.GetScannedAt(); at.IsValid() {
+			scanned = at.AsTime()
+		}
 		if at := r.GetNextScanAt(); at.IsValid() { // a wrong one would break the JSON
 			next = at.AsTime()
 		}
-		s.t.Store.SetNextScan(s.rs.cluster, next)
+		s.t.Store.SetScan(s.rs.cluster, scanned, states.Failed(), next)
 		news, applied = s.t.Store.IngestFindings(s.rs.cluster, r.GetVersion(), findings, states.Ran)
 	}); err != nil {
 		return err

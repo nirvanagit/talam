@@ -34,20 +34,24 @@ Add the entry to the `talam-api-tokens` Secret under the name `alertmanager`, [a
 route:
   receiver: team          # what you have today
   routes:
-    - receiver: talam
+    - receiver: talam     # first, before any routes you have
       matchers: [ 'severity="critical"' ]
-      continue: true      # the alert still reaches your team
+      continue: true      # go on to the routes below
+    - receiver: team      # needed: once a route matches, the default above isn't used
 receivers:
   - name: team
   - name: talam
     webhook_configs:
       - url: https://talam-server.talam-system.svc:8443/v1/diagnoses?cluster=prod-eu
+        max_alerts: 300   # talam reads no more in one request
         http_config:
           authorization:
             credentials_file: /etc/talam-webhook/token
           tls_config:
             ca_file: /etc/talam-webhook/ca.crt
 ```
+
+Check that critical alerts still reach your team: `amtool config routes test --config.file=alertmanager.yml severity=critical` must print both receivers.
 
 `cluster` is the cluster's name in talam, as `talamctl clusters` shows it. Leave it out if your alerts have a `cluster` label with the same name.
 
@@ -68,7 +72,7 @@ receivers:
 }
 ```
 
-Send it again with `"status": "resolved"` and the same labels when the alert is over.
+Send it again with `"status": "resolved"` and the same labels when the alert is over. Keep `startsAt` the same while it lasts.
 
 ## Labels that talam reads
 
@@ -97,19 +101,19 @@ An alerting rule that sums over everything loses these labels. This one keeps th
 | Likely cause found | An open problem is about something the alert names |
 | Possible causes | There are problems in the same namespace, or in `istio-system`, which can affect every workload |
 | Nothing found | A scan since the alert shows no problem that fits. Look elsewhere, such as at the application |
-| Checking | The next scan isn't in yet. This takes under a minute, unless the cluster has a [scan schedule](cost-and-schedules.md#scan-less-often) |
-| Could not check | The cluster's agent isn't connected, or the alert ended too soon |
+| Checking | No problem found so far, but the agent hasn't confirmed a scan from after the alert. This takes up to 6 minutes, or until the next scan if the cluster has a [schedule](cost-and-schedules.md#scan-less-often) |
+| Could not check | The cluster's agent isn't connected, or the alert ended or wasn't repeated before talam knew |
 
 - **talam keeps looking** while the alert fires, for up to 24 hours after it was last sent. A problem that shows up later is added. One that is fixed stays listed, as resolved.
-- **"Nothing found" isn't "all is well".** It covers [what talam's analyzers check](api/analyzer-catalog.md), and nothing else.
+- **"Nothing found" isn't "all is well".** It covers [what talam's analyzers check](api/analyzer-catalog.md), and nothing else. Some checks wait before they report: a Service without ready pods counts as a problem only after a grace period, so it can show up some minutes after the alert.
 - **Policy violations aren't listed.** They say what you require, not what is broken.
-- **talam keeps the 300 newest diagnoses.**
+- **talam keeps 300 diagnoses.** The alerts that ended longest ago go first. If 300 alerts still fire, new ones are skipped.
 
 If a problem is found, its incident has the evidence, the explanation and, if there is one, the proposed fix.
 
 ## What it costs
 
-The matching is done in code and is free. If it finds something, talam asks the LLM once whether that explains the alert. It asks a second time if more problems show up, and never more often while the alert fires. The same alert with the same problems gets the earlier answer.
+The matching is done in code and is free. If it finds something, talam asks the LLM once whether that explains the alert. It asks a second time if more problems show up, and never more often while the alert fires. The same alert with the same problems gets the earlier answer, also if another pod of the same workload raised it.
 
 - **Alerts may use at most half of the [daily limit](cost-and-schedules.md).** The rest stays for incidents. So an alert storm can't use up the day's calls.
 - **With an LLM schedule,** alerts aren't sent to the LLM at all. An answer the next morning helps nobody.
@@ -122,9 +126,10 @@ In both cases you still see the problems that were found.
 
 | Answer to the sender | Why |
 |---|---|
-| `202` | Received. `skipped` in the answer lists alerts that name no namespace, workload or Service |
+| `202` | Received. `skipped` in the answer lists alerts that talam can't look into, with the reason |
 | `401`, `403` | The token is wrong, or lacks the `alerter` role |
 | `400` | The request isn't in the format above |
+| `413` | The request is over 1 MiB. Alertmanager doesn't try again; lower `max_alerts` |
 | `422` | talam doesn't know the cluster, or the token may not use it. Set `?cluster=` |
 | `503` | talam couldn't save the alert. Alertmanager tries again |
 

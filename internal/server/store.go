@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -875,7 +876,26 @@ func (s *Store) traceLocked(incidentID string, ev api.TraceEvent) {
 	for len(events) > maxTraceEventsPerIncident {
 		events = evictOne(events)
 	}
+	if ev.Kind == api.TraceAlertMatched {
+		events = keepNewest(events, ev.Kind, maxMatchEvents)
+	}
 	s.Traces[incidentID] = events
+}
+
+// keepNewest removes all but the newest n events of a kind.
+func keepNewest(events []api.TraceEvent, kind api.TraceEventKind, n int) []api.TraceEvent {
+	for _, ev := range events {
+		if ev.Kind == kind {
+			n--
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(events), func(ev api.TraceEvent) bool {
+		if ev.Kind != kind || n >= 0 {
+			return false
+		}
+		n++
+		return true
+	})
 }
 
 // auditKinds are the trace events that make up the audit trail: who

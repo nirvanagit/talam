@@ -316,6 +316,11 @@ type ClusterStatus struct {
 	LLMFollowUps      bool       `json:"llmFollowUps,omitempty"`
 	FindingsVersion   string     `json:"findingsVersion,omitempty"`
 	FindingsAppliedAt *time.Time `json:"findingsAppliedAt,omitempty"`
+	// FindingsScannedAt is when the agent looked at the cluster for its last
+	// report. It confirms every 5 minutes that nothing changed.
+	FindingsScannedAt *time.Time `json:"findingsScannedAt,omitempty"`
+	// FailedAnalyzers ended in an error in that scan.
+	FailedAnalyzers []string `json:"failedAnalyzers,omitempty"`
 	// NextScanAt is when the agent scans next, if its cluster set a schedule
 	// (ADR-0019). Without one it scans every 30 seconds.
 	NextScanAt     *time.Time `json:"nextScanAt,omitempty"`

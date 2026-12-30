@@ -25,7 +25,7 @@ We considered letting the LLM use the agent's tools for alerts that match nothin
 
 ### "Nothing found" needs a scan from after the alert
 
-Before that, the state is "checking". If the agent isn't connected, it is "could not check". The wrong "nothing found" would send people away from the real cause.
+The agent sends the time of its scan with each report, and every 5 minutes if nothing changed. talam compares it with the time of the alert. Before that, the state is "checking". An agent that is connected but can't read its cluster therefore never leads to "nothing found". If the agent isn't connected, it is "could not check". The wrong "nothing found" would send people away from the real cause.
 
 ### One format
 
@@ -37,7 +37,7 @@ The new role `alerter` is the only one that doesn't include reading. Its token i
 
 ### Half of the LLM's daily calls at most
 
-An alert storm must not use up the calls that explain incidents. One firing of an alert causes at most two calls, and all alerts together stop at half of the daily limit. With an LLM schedule, alerts cause none.
+An alert storm must not use up the calls that explain incidents. One firing of an alert causes at most two calls, and all alerts together stop at half of the daily limit. Pods of one workload that raise the same alert share one answer. An alert that still fires is never dropped from the list of 300, because its count would be lost; new ones are refused instead. With an LLM schedule, alerts cause none.
 
 ### An unknown cluster is an error, an alert about nothing isn't
 
@@ -50,5 +50,5 @@ If none of the alerts can be assigned to a cluster, a setting is wrong. The answ
 - Labels and annotations of alerts now go to the LLM provider, if something was found.
 - Diagnoses aren't sent anywhere. Sending them to the destinations of [ADR-0016](0016-alerts.md) is a possible next step.
 - talam doesn't watch whether alerts still arrive.
-- Whoever has an `alerter` token can fill the list of 300 diagnoses with made-up alerts and use up alerts' half of the calls. It can't open or change an incident; an alert that names one adds a line to its trace.
+- Whoever has an `alerter` token can fill the list of 300 diagnoses with made-up alerts, so that real ones are refused for up to a day, and use up alerts' half of the calls. It can't open or change an incident; an alert that names one adds a line to its trace, which keeps the newest five.
 - An older server ignores the stored diagnoses and drops them.

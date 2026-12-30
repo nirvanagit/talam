@@ -28,6 +28,9 @@ const (
 	// Alertmanager repeats one every 4 hours unless told otherwise.
 	diagnoseMaxAge = 24 * time.Hour
 	maxDiagnoses   = 300
+	// maxMatchEvents is how many alerts an incident's trace names. Each pod
+	// can raise its own, and they must not push out what the LLM was told.
+	maxMatchEvents = 5
 	maxMatches     = 10
 	// maxDiagnoseCalls is how often the LLM is asked about one firing of an
 	// alert, and maxAskedMatches about how many incidents.
@@ -38,11 +41,8 @@ const (
 // diagnosis is a Diagnosis and what the server needs to go on with it.
 type diagnosis struct {
 	api.Diagnosis
-	// NextScan is when the cluster's agent was going to scan next when the
-	// alert came, if it has a schedule. Once the agent names another time, it
-	// has scanned.
-	NextScan time.Time `json:"nextScan,omitzero"`
-	// Settled is true once a scan from after the alert is in.
+	// Settled is true once enough time has passed to ask the LLM, or to say
+	// that nothing was found.
 	Settled bool `json:"settled,omitempty"`
 	// Calls counts the LLM calls for this firing, and NotBefore is when the
 	// next may be made.
@@ -59,9 +59,10 @@ func (d *diagnosis) active(now time.Time) bool {
 }
 
 // ReceiveAlert starts, repeats or ends the diagnosis of an alert, and returns
-// its ID, or "" for the end of an alert that isn't known.
-func (s *Store) ReceiveAlert(cluster api.ClusterStatus, from string, a diagnose.Alert, now time.Time) string {
-	id := a.ID(cluster.Cluster)
+// its ID, or "" for the end of an alert that isn't known. full means that
+// there is no room for a new one.
+func (s *Store) ReceiveAlert(cluster api.ClusterStatus, from string, a diagnose.Alert, now time.Time) (id string, full bool) {
+	id = a.ID(cluster.Cluster)
 	a = a.Bounded()
 	now = now.UTC()
 	s.mu.Lock()
@@ -69,7 +70,7 @@ func (s *Store) ReceiveAlert(cluster api.ClusterStatus, from string, a diagnose.
 	d := s.Diagnoses[id]
 	if a.Status == "resolved" {
 		if d == nil {
-			return ""
+			return "", false
 		}
 		if d.ResolvedAt == nil {
 			d.ResolvedAt = &now
@@ -78,12 +79,20 @@ func (s *Store) ReceiveAlert(cluster api.ClusterStatus, from string, a diagnose.
 			}
 		}
 		d.LastHeard = now
-		return id
+		return id, false
 	}
-	if a.StartsAt.IsZero() {
+	if a.StartsAt.IsZero() || a.StartsAt.After(now) {
+		// No usable time. Taking now for each repeat would make each a new
+		// firing, with calls of its own.
 		a.StartsAt = now
+		if d != nil && d.ResolvedAt == nil {
+			a.StartsAt = d.StartsAt
+		}
 	}
 	if d == nil {
+		if len(s.Diagnoses) >= maxDiagnoses && !s.dropDiagnosisLocked(now) {
+			return "", true
+		}
 		d = &diagnosis{Diagnosis: api.Diagnosis{ID: id, Cluster: cluster.Cluster}}
 		s.Diagnoses[id] = d
 	}
@@ -92,35 +101,28 @@ func (s *Store) ReceiveAlert(cluster api.ClusterStatus, from string, a diagnose.
 		d.StartsAt, d.ReceivedAt, d.ResolvedAt = a.StartsAt.UTC(), now, nil
 		d.State, d.Reason, d.Matches = api.DiagnosisChecking, "", nil
 		d.Answer, d.AnswerNote, d.Calls, d.Settled, d.NotBefore = "", "", 0, false, time.Time{}
-		d.NextScan = time.Time{}
-		if cluster.NextScanAt != nil {
-			d.NextScan = *cluster.NextScanAt
-		}
 	}
 	d.Alert = cmp.Or(a.Name(), "(no name)")
 	d.Labels, d.Annotations, d.From, d.LastHeard = a.Labels, a.Annotations, from, now
-	for len(s.Diagnoses) > maxDiagnoses {
-		s.dropDiagnosisLocked(id)
-	}
 	s.matchLocked(d, cluster, now)
-	return id
+	return id, false
 }
 
-// dropDiagnosisLocked forgets the one heard of longest ago, those that are over first.
-func (s *Store) dropDiagnosisLocked(except string) {
+// dropDiagnosisLocked forgets the alert that ended longest ago and reports
+// whether there was one. One that still fires is kept: forgetting how often
+// the LLM was asked about it would let it ask again.
+func (s *Store) dropDiagnosisLocked(now time.Time) bool {
 	var drop *diagnosis
-	for id, d := range s.Diagnoses {
-		if id == except {
-			continue
-		}
-		if drop == nil || (d.ResolvedAt != nil) != (drop.ResolvedAt != nil) && d.ResolvedAt != nil ||
-			(d.ResolvedAt != nil) == (drop.ResolvedAt != nil) && d.LastHeard.Before(drop.LastHeard) {
+	for _, d := range s.Diagnoses {
+		if !d.active(now) && (drop == nil || d.LastHeard.Before(drop.LastHeard)) {
 			drop = d
 		}
 	}
-	if drop != nil {
-		delete(s.Diagnoses, drop.ID)
+	if drop == nil {
+		return false
 	}
+	delete(s.Diagnoses, drop.ID)
+	return true
 }
 
 // SaveAlerts writes what ReceiveAlert changed.
@@ -148,6 +150,8 @@ func (s *Store) MatchDiagnoses(clusters []api.ClusterStatus, now time.Time) {
 				c = api.ClusterStatus{Cluster: d.Cluster}
 			}
 			changed = s.matchLocked(d, c, now) || changed
+		} else if d.State == api.DiagnosisChecking {
+			d.State, d.Reason, changed = api.DiagnosisUnknown, "The alert wasn't sent again for a day, so talam stopped looking.", true
 		}
 	}
 	if changed {
@@ -201,9 +205,13 @@ func (s *Store) matchLocked(d *diagnosis, c api.ClusterStatus, now time.Time) bo
 			})
 		}
 	}
-	settled := d.Settled || c.Connected && c.FindingsAppliedAt != nil && now.Sub(d.ReceivedAt) >= diagnoseSettle &&
-		(c.NextScanAt == nil || !c.NextScanAt.Equal(d.NextScan))
-	state, reason := conclude(matches, c, settled)
+	// An agent that scans every 30 seconds reports a new problem at once, but
+	// says only every 5 minutes that nothing changed. So a match needn't wait
+	// for its word, and "nothing" must.
+	scanned := c.FindingsScannedAt != nil && c.FindingsScannedAt.After(d.ReceivedAt)
+	settled := d.Settled || c.Connected && now.Sub(d.ReceivedAt) >= diagnoseSettle &&
+		(scanned || c.NextScanAt == nil && len(matches) > 0)
+	state, reason := conclude(matches, c, settled, now)
 	if state == d.State && reason == d.Reason && settled == d.Settled && slices.Equal(matches, d.Matches) {
 		return false
 	}
@@ -217,7 +225,7 @@ func severityRank(s mesh.Severity) int {
 
 // conclude says what the matches mean. "Found nothing" needs a scan from
 // after the alert; without one, talam says that it doesn't know.
-func conclude(matches []api.DiagnosisMatch, c api.ClusterStatus, settled bool) (api.DiagnosisState, string) {
+func conclude(matches []api.DiagnosisMatch, c api.ClusterStatus, settled bool, now time.Time) (api.DiagnosisState, string) {
 	offline := ""
 	if !c.Connected {
 		offline = " The cluster's agent isn't connected, so this is from its last report."
@@ -230,14 +238,21 @@ func conclude(matches []api.DiagnosisMatch, c api.ClusterStatus, settled bool) (
 	case !c.Connected:
 		return api.DiagnosisUnknown, "The cluster's agent isn't connected, so talam can't look."
 	case settled:
-		return api.DiagnosisNothing, "talam checked the mesh configuration and found no problem that fits. The cause may be something it doesn't check, such as the application itself."
+		return api.DiagnosisNothing, "talam checked the mesh configuration and found no problem that fits. The cause may be something it doesn't check, such as the application itself." + failedNote(c.FailedAnalyzers)
 	case c.FindingsAppliedAt == nil:
 		return api.DiagnosisUnknown, "The cluster's agent hasn't reported a scan yet."
-	case c.NextScanAt != nil:
+	case c.NextScanAt != nil && c.NextScanAt.After(now):
 		return api.DiagnosisChecking, "Nothing found so far. This cluster is scanned on a schedule, and talam waits for the next scan at " + c.NextScanAt.UTC().Format("2006-01-02 15:04 MST") + "."
 	default:
-		return api.DiagnosisChecking, "Nothing found so far. talam waits for the next scan, which takes less than a minute."
+		return api.DiagnosisChecking, "Nothing found so far. talam waits until the agent confirms a scan from after the alert, which takes up to 6 minutes."
 	}
+}
+
+func failedNote(analyzers []string) string {
+	if len(analyzers) == 0 {
+		return ""
+	}
+	return " These checks failed to run: " + strings.Join(analyzers, ", ") + "."
 }
 
 // Diagnosis returns one diagnosis with its incidents as they are now.
@@ -302,6 +317,12 @@ func (s *Store) nextQuestion(note string, now time.Time) (question, bool) {
 			d.AnswerNote, changed = n, true
 		}
 	}
+	answers := map[string]string{}
+	for _, d := range s.Diagnoses {
+		if d.AnswerKey != "" {
+			answers[d.AnswerKey] = d.LastAnswer
+		}
+	}
 	for _, d := range s.Diagnoses {
 		if !d.active(now) || !d.Settled || len(d.Matches) == 0 {
 			continue
@@ -315,7 +336,10 @@ func (s *Store) nextQuestion(note string, now time.Time) (question, bool) {
 			asked = append(asked, inc.ID+" "+evidenceKey(inc.Findings))
 		}
 		slices.Sort(asked) // the order may change without anything new
-		q.key = strings.Join(asked, "\n")
+		q.key = diagnose.Subject(d.Labels) + "\n" + strings.Join(asked, "\n")
+		if answer, ok := answers[q.key]; ok && q.key != d.AnswerKey { // another pod of the same workload
+			d.AnswerKey, d.LastAnswer = q.key, answer
+		}
 		switch {
 		case q.key == d.AnswerKey:
 			if d.Answer != d.LastAnswer {
@@ -373,7 +397,7 @@ func (s *Store) answered(q question, answer string, err error) {
 	if d == nil {
 		return
 	}
-	notMade := errors.Is(err, llm.ErrLimit) || errors.Is(err, context.Canceled)
+	notMade := errors.Is(err, llm.ErrLimit) // any other failure may have cost money
 	if notMade && d.ReceivedAt.Equal(q.d.ReceivedAt) {
 		d.Calls = max(0, d.Calls-1)
 	}
@@ -417,7 +441,7 @@ func (s *Server) askRound(ctx context.Context, now time.Time) {
 	l, known := s.Orchestrator.limits()
 	// Alerts may use half of the day's calls. The rest is for incidents,
 	// whose explanations also help with the next alert.
-	leave := l.CallsPerDay / 2
+	leave := l.CallsPerDay - l.CallsPerDay/2
 	note := ""
 	switch {
 	case !known:
@@ -435,8 +459,8 @@ func (s *Server) askRound(ctx context.Context, now time.Time) {
 	}
 	s.Store.asking(q.d.ID, now)
 	answer, err := s.Orchestrator.Gateway.Diagnose(ctx, q.d, q.problems, leave)
-	if ctx.Err() != nil {
-		err = context.Canceled // shutting down, not a failure of the LLM
+	if err != nil && ctx.Err() != nil {
+		err = errors.New("the server was stopped before the answer came")
 	}
 	if err != nil {
 		s.Log.Warn("the LLM wasn't able to look at an alert", "diagnosis", q.d.ID, "alert", q.d.Alert, "err", err)
@@ -504,11 +528,14 @@ func (s *Server) handleIncomingAlerts(w http.ResponseWriter, r *http.Request) {
 			skip(a, why)
 			continue
 		}
-		if t := diagnose.TargetOf(a.Labels); len(t.Namespaces) == 0 && len(t.Names) == 0 {
+		if diagnose.TargetOf(a.Labels).Empty() {
 			skip(a, "its labels name no namespace, workload or Service")
 			continue
 		}
-		if id := s.Store.ReceiveAlert(c, from.Name, a, now); id != "" && !slices.Contains(out.Accepted, id) {
+		id, full := s.Store.ReceiveAlert(c, from.Name, a, now)
+		if full {
+			skip(a, fmt.Sprintf("talam is already looking into %d alerts that still fire", maxDiagnoses))
+		} else if id != "" && !slices.Contains(out.Accepted, id) {
 			out.Accepted = append(out.Accepted, id)
 		}
 	}

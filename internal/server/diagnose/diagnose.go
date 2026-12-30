@@ -86,16 +86,24 @@ func (a Alert) ID(cluster string) string {
 // Name is the alert's name, or "" if it has none.
 func (a Alert) Name() string { return a.Labels["alertname"] }
 
+// side is a group of labels that belong together: a request's destination
+// service is in the destination's namespace, not in the caller's.
+type side struct{ namespaces, names []string }
+
 var (
-	namespaceLabels = []string{
-		"namespace", "exported_namespace", "kubernetes_namespace",
-		"destination_service_namespace", "destination_workload_namespace", "source_workload_namespace",
-	}
-	nameLabels = []string{
-		"service", "exported_service", "service_name", "app", "workload", "deployment", "statefulset", "daemonset",
-		"destination_service_name", "destination_workload", "destination_app", "destination_canonical_service",
-		"source_workload", "source_app", "source_canonical_service",
-		"destination_service", "host",
+	sides = []side{
+		{
+			[]string{"namespace", "exported_namespace", "kubernetes_namespace"},
+			[]string{"service", "exported_service", "service_name", "app", "workload", "deployment", "statefulset", "daemonset", "host"},
+		},
+		{
+			[]string{"destination_service_namespace", "destination_workload_namespace"},
+			[]string{"destination_service_name", "destination_workload", "destination_app", "destination_canonical_service", "destination_service"},
+		},
+		{
+			[]string{"source_workload_namespace"},
+			[]string{"source_workload", "source_app", "source_canonical_service"},
+		},
 	}
 	podLabels = []string{"pod", "exported_pod", "kubernetes_pod_name", "pod_name"}
 	known     = knownLabels()
@@ -103,44 +111,95 @@ var (
 
 func knownLabels() map[string]bool {
 	out := map[string]bool{"alertname": true, "cluster": true, "severity": true}
-	for _, l := range slices.Concat(namespaceLabels, nameLabels, podLabels) {
+	for _, s := range sides {
+		for _, l := range slices.Concat(s.namespaces, s.names) {
+			out[l] = true
+		}
+	}
+	for _, l := range podLabels {
 		out[l] = true
 	}
 	return out
 }
 
+// Named is a workload or Service that an alert names.
+type Named struct {
+	Name       string
+	Namespaces []string // it is in one of these; empty if the alert doesn't say
+}
+
 // Target is what an alert is about, as far as its labels say.
 type Target struct {
 	Namespaces []string
-	Names      []string // of workloads and Services
+	Names      []Named
+	Hosts      []string // as written, perhaps outside the cluster
 }
 
+// Empty reports whether the labels say nothing about where the trouble is.
+func (t Target) Empty() bool { return len(t.Namespaces) == 0 && len(t.Names) == 0 }
+
 // TargetOf reads the labels that Kubernetes and Istio metrics carry.
-func TargetOf(labels map[string]string) Target {
+func TargetOf(labels map[string]string) Target { return targetOf(labels, true) }
+
+// Subject identifies what an alert is about without the names of single pods.
+// Ten pods of one Deployment that raise the same alert have the same subject.
+func Subject(labels map[string]string) string {
+	b, _ := json.Marshal([]any{labels["alertname"], targetOf(labels, false)})
+	return string(b)
+}
+
+func targetOf(labels map[string]string, pods bool) Target {
 	var t Target
-	add := func(list *[]string, v string) {
-		if v != "" && v != "unknown" && !slices.Contains(*list, v) { // Istio's metrics say "unknown"
+	value := func(l string) string {
+		if labels[l] == "unknown" { // as Istio's metrics say
+			return ""
+		}
+		return labels[l]
+	}
+	addTo := func(list *[]string, v string) {
+		if v != "" && !slices.Contains(*list, v) {
 			*list = append(*list, v)
 		}
 	}
-	for _, l := range namespaceLabels {
-		add(&t.Namespaces, labels[l])
+	namespaces := make([][]string, len(sides))
+	for i, s := range sides {
+		for _, l := range s.namespaces {
+			addTo(&namespaces[i], value(l))
+			addTo(&t.Namespaces, value(l))
+		}
 	}
-	for _, l := range nameLabels {
-		// For a request it can't route, Istio puts the address that was called
-		// here: api.shop:8000.
-		host, _, _ := strings.Cut(labels[l], ":")
-		if name, ns, ok := splitHost(host); ok {
-			add(&t.Names, name)
-			add(&t.Namespaces, ns)
-		} else {
-			add(&t.Names, host)
+	all := slices.Clone(t.Namespaces)
+	add := func(name string, in []string) {
+		if len(in) == 0 {
+			in = all
+		}
+		if name != "" && !slices.ContainsFunc(t.Names, func(n Named) bool { return n.Name == name && slices.Equal(n.Namespaces, in) }) {
+			t.Names = append(t.Names, Named{name, in})
+		}
+	}
+	for i, s := range sides {
+		for _, l := range s.names {
+			// For a request it can't route, Istio puts the address that was
+			// called here: api.shop:8000.
+			host, _, _ := strings.Cut(value(l), ":")
+			if strings.Contains(host, ".") {
+				addTo(&t.Hosts, host)
+			}
+			if name, ns, ok := splitHost(host); ok {
+				add(name, []string{ns})
+				addTo(&t.Namespaces, ns)
+			} else {
+				add(host, namespaces[i])
+			}
 		}
 	}
 	for _, l := range podLabels {
-		for _, n := range podOwners(labels[l]) {
-			add(&t.Names, n)
+		pod := value(l)
+		owner := podOwner(pod)
+		if pods || owner == "" {
+			add(pod, namespaces[0])
 		}
+		add(owner, namespaces[0])
 	}
 	return t
 }
@@ -156,20 +215,16 @@ func splitHost(host string) (name, namespace string, ok bool) {
 }
 
 // podName splits the names Kubernetes makes up: <deployment>-<hash>-<id>,
-// <daemonset>-<id> and <statefulset>-<number>.
-var (
-	deploymentPod = regexp.MustCompile(`^(.+)-[a-z0-9]{6,10}-[a-z0-9]{5}$`)
-	otherPod      = regexp.MustCompile(`^(.+)-([a-z0-9]{5}|[0-9]+)$`)
-)
+// <daemonset>-<id> and <statefulset>-<number>. The made-up parts have no
+// vowels, among others, so a name such as payment-redis isn't split.
+var podName = regexp.MustCompile(`^(.+?)(-[bcdfghjklmnpqrstvwxz2456789]{6,10}-[bcdfghjklmnpqrstvwxz2456789]{5}|-[bcdfghjklmnpqrstvwxz2456789]{5}|-[0-9]+)$`)
 
-// podOwners returns the pod's name and the one its owner probably has.
-func podOwners(pod string) []string {
-	for _, re := range []*regexp.Regexp{deploymentPod, otherPod} {
-		if m := re.FindStringSubmatch(pod); m != nil {
-			return []string{pod, m[1]}
-		}
+// podOwner returns the name that the pod's owner probably has, or "".
+func podOwner(pod string) string {
+	if m := podName.FindStringSubmatch(pod); m != nil {
+		return m[1]
 	}
-	return []string{pod}
+	return ""
 }
 
 // How closely a problem fits an alert, best first.
@@ -191,57 +246,65 @@ func (h How) Rank() int { return slices.Index([]How{HowNamed, HowNamespace, HowM
 // Match says whether a finding could explain an alert about t.
 func (t Target) Match(f mesh.Finding) (How, bool) {
 	refs := append([]mesh.ResourceRef{f.Resource}, f.RelatedRefs...)
-	for _, r := range refs {
-		if slices.Contains(t.Names, r.Name) && t.in(r.Namespace) {
+	for _, n := range t.Names {
+		if slices.ContainsFunc(refs, func(r mesh.ResourceRef) bool { return n.Name == r.Name && n.in(r.Namespace) }) ||
+			n.inEvidence(f.RawEvidence, slices.ContainsFunc(refs, func(r mesh.ResourceRef) bool { return slices.Contains(n.Namespaces, r.Namespace) })) {
 			return HowNamed, true
 		}
 	}
-	inNamespace := slices.ContainsFunc(refs, func(r mesh.ResourceRef) bool { return slices.Contains(t.Namespaces, r.Namespace) })
-	if t.inEvidence(f.RawEvidence, inNamespace) {
+	if anyString(f.RawEvidence, func(v string) bool { return slices.Contains(t.Hosts, v) }) {
 		return HowNamed, true
 	}
 	if f.Severity == mesh.SeverityInfo {
 		return "", false
 	}
-	if inNamespace {
+	if slices.ContainsFunc(refs, func(r mesh.ResourceRef) bool { return slices.Contains(t.Namespaces, r.Namespace) }) {
 		return HowNamespace, true
 	}
-	if len(t.Namespaces) > 0 && f.Resource.Namespace == istiostate.DefaultRootNamespace {
+	if f.Resource.Namespace == istiostate.DefaultRootNamespace {
 		return HowMeshWide, true
 	}
 	return "", false
 }
 
-// in reports whether ns is one of the alert's. An alert without a namespace
-// fits any: its names still have to match.
-func (t Target) in(ns string) bool {
-	return len(t.Namespaces) == 0 || slices.Contains(t.Namespaces, ns)
+// in reports whether n can be in ns. Without a namespace in the alert it can
+// be in any: its name still has to match.
+func (n Named) in(ns string) bool {
+	return len(n.Namespaces) == 0 || slices.Contains(n.Namespaces, ns)
 }
 
-// inEvidence looks for one of the alert's names as a host in the evidence,
-// such as the destination of a route: reviews.shop.svc.cluster.local, or just
-// reviews if the finding is in the alert's namespace.
-func (t Target) inEvidence(v any, inNamespace bool) bool {
+// inEvidence looks for n as a host in the evidence, such as the destination
+// of a route: reviews.shop.svc.cluster.local, or just reviews if the finding
+// is in n's namespace.
+func (n Named) inEvidence(evidence any, inNamespace bool) bool {
+	return anyString(evidence, func(v string) bool {
+		if inNamespace && v == n.Name {
+			return true
+		}
+		rest, ok := strings.CutPrefix(v, n.Name+".")
+		if !ok {
+			return false
+		}
+		ns, after, _ := strings.Cut(rest, ".")
+		if len(n.Namespaces) == 0 { // reviews.com is no Service
+			return after == "svc" || strings.HasPrefix(after, "svc.")
+		}
+		return slices.Contains(n.Namespaces, ns) && (after == "" || after == "svc" || strings.HasPrefix(after, "svc."))
+	})
+}
+
+func anyString(v any, ok func(string) bool) bool {
 	switch v := v.(type) {
 	case string:
-		for _, name := range t.Names {
-			if inNamespace && v == name {
-				return true
-			}
-			for _, ns := range t.Namespaces {
-				if v == name+"."+ns || strings.HasPrefix(v, name+"."+ns+".svc") {
-					return true
-				}
-			}
-		}
+		return ok(v)
 	case map[string]any:
 		for _, x := range v {
-			if t.inEvidence(x, inNamespace) {
+			if anyString(x, ok) {
 				return true
 			}
 		}
 	case []any:
-		return slices.ContainsFunc(v, func(x any) bool { return t.inEvidence(x, inNamespace) })
+		return slices.ContainsFunc(v, func(x any) bool { return anyString(x, ok) })
 	}
 	return false
 }
