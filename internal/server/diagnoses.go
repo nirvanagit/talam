@@ -83,6 +83,9 @@ func (s *Store) ReceiveAlert(cluster api.ClusterStatus, from string, a diagnose.
 		d.LastHeard = now
 		return id, false
 	}
+	if a.StartsAt.Unix() <= 0 { // none; a year before 0 couldn't even be saved
+		a.StartsAt = time.Time{}
+	}
 	sent := a.StartsAt
 	if a.StartsAt.IsZero() || a.StartsAt.After(now) {
 		// No usable time. Taking now for each repeat would make each a new
@@ -101,11 +104,10 @@ func (s *Store) ReceiveAlert(cluster api.ClusterStatus, from string, a diagnose.
 	}
 	// It is back if its end was heard, or missed.
 	if d.ReceivedAt.IsZero() || d.ResolvedAt != nil || a.StartsAt.After(d.LastHeard) && !sent.Equal(d.SentStart) {
-		d.StartsAt, d.ReceivedAt, d.ResolvedAt = a.StartsAt.UTC(), now, nil
+		d.StartsAt, d.ReceivedAt, d.ResolvedAt, d.SentStart = a.StartsAt.UTC(), now, nil, sent
 		d.State, d.Reason, d.Matches = api.DiagnosisChecking, "", nil
 		d.Answer, d.AnswerNote, d.Calls, d.Settled, d.NotBefore = "", "", 0, false, time.Time{}
 	}
-	d.SentStart = sent
 	d.Alert = cmp.Or(a.Name(), "(no name)")
 	d.Labels, d.Annotations, d.From, d.LastHeard = a.Labels, a.Annotations, from, now
 	s.matchLocked(d, cluster, now)
@@ -245,8 +247,8 @@ func conclude(matches []api.DiagnosisMatch, c api.ClusterStatus, settled bool, n
 		return api.DiagnosisNothing, "talam checked the mesh configuration and found no problem that fits. The cause may be something it doesn't check, such as the application itself." + failedNote(c.FailedAnalyzers)
 	case c.FindingsAppliedAt == nil:
 		return api.DiagnosisUnknown, "The cluster's agent hasn't reported a scan yet."
-	case c.FindingsScannedAt != nil && outOfDate(c, *c.FindingsScannedAt, now):
-		return api.DiagnosisUnknown, "The cluster's agent is connected, but hasn't been able to scan since " + c.FindingsScannedAt.UTC().Format("2006-01-02 15:04 MST") + ". Its log says why."
+	case outOfDate(c, *cmp.Or(c.FindingsScannedAt, c.FindingsAppliedAt), now):
+		return api.DiagnosisUnknown, "The cluster's agent is connected, but hasn't been able to scan since " + cmp.Or(c.FindingsScannedAt, c.FindingsAppliedAt).UTC().Format("2006-01-02 15:04 MST") + ". Its log says why."
 	case c.NextScanAt != nil && c.NextScanAt.After(now):
 		return api.DiagnosisChecking, "Nothing found so far. This cluster is scanned on a schedule, and talam waits for the next scan at " + c.NextScanAt.UTC().Format("2006-01-02 15:04 MST") + "."
 	default:

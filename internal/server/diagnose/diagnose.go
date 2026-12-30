@@ -140,7 +140,8 @@ type Target struct {
 func (t Target) Empty() bool { return len(t.Namespaces) == 0 && len(t.Names) == 0 }
 
 // perPod are labels that differ between the pods of one workload. On an alert
-// that names no pod they can be what it is about, such as a node.
+// that names no pod they can be what it is about, such as a node. For an exporter's pod the answer may
+// have been written about another node; asking for each pod costs too much.
 var perPod = []string{"instance", "node", "nodename", "pod_ip", "host_ip", "uid", "id", "container_id"}
 
 // Subject identifies an alert by its labels, with each pod's owner in place of

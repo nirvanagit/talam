@@ -280,6 +280,28 @@ func TestRepeatsWithoutAUsableTimeAreOneFiring(t *testing.T) {
 	}
 }
 
+func TestANewFiringFromAClockThatIsAhead(t *testing.T) {
+	l := newAlertLab(t)
+	id := l.send("firing", "web") // its end is never heard
+	first, _ := l.s.Diagnosis(id)
+	l.now = l.now.Add(time.Hour)
+	again := l.now.Add(20 * time.Second)
+	l.sendAt(again, "firing", "web")
+	l.now = l.now.Add(5 * time.Minute)
+	l.sendAt(again, "firing", "web")
+	if d, _ := l.s.Diagnosis(id); !d.StartsAt.After(first.StartsAt) {
+		t.Errorf("still the firing of %s", d.StartsAt)
+	}
+}
+
+func TestAStrangeStartDoesNotStopTheStore(t *testing.T) {
+	l := newAlertLab(t)
+	l.sendAt(time.Date(0, 1, 1, 0, 0, 0, 0, time.FixedZone("", 5*3600)), "firing", "web")
+	if err := l.s.SaveAlerts(); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestPodsOfOneWorkloadShareAnAnswer(t *testing.T) {
 	l := newAlertLab(t)
 	ingest(l.s, "a", []mesh.Finding{finding("a", "x", "web", l.now)})
