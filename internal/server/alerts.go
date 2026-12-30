@@ -166,6 +166,7 @@ var trafficTitles = map[traffic.Kind]string{
 	traffic.KindPlaintext:  "sent unencrypted calls, which it did not do before",
 	traffic.KindDenied:     "got many 401 or 403 answers",
 	traffic.KindNotFound:   "got many 404 answers",
+	traffic.KindKnownBad:   "called an address that ThreatFox lists as used by attackers",
 }
 
 // trafficAlerts returns an alert for each recent unusual traffic event.
@@ -175,7 +176,7 @@ func (s *Store) trafficAlerts(now time.Time) []alerts.Alert {
 	var out []alerts.Alert
 	for cluster, st := range s.Traffic {
 		for _, e := range st.Events {
-			if now.Sub(e.FirstSeen) > alerts.TrafficMaxAge {
+			if now.Sub(e.At()) > alerts.TrafficMaxAge {
 				continue
 			}
 			who := "An unknown caller"
@@ -190,8 +191,12 @@ func (s *Store) trafficAlerts(now time.Time) []alerts.Alert {
 			if what == "" {
 				what = "did something unusual"
 			}
+			kind, severity := alerts.KindTraffic, alerts.Warning
+			if e.Urgent() {
+				kind, severity = alerts.KindThreat, alerts.Critical
+			}
 			out = append(out, alerts.Alert{
-				Key: trafficKey + cluster + "/" + e.ID, Kind: alerts.KindTraffic, Severity: alerts.Warning,
+				Key: trafficKey + cluster + "/" + e.ID, Kind: kind, Severity: severity,
 				Title:      fmt.Sprintf("%s %s, in cluster %s", who, what, cluster),
 				PlainTitle: "A workload " + what,
 				Cluster:    cluster, Rule: string(e.Kind), Targets: e.Targets, Path: "#security",

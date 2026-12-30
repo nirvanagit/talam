@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/nirvanagit/talam/internal/apiauth"
 	"github.com/nirvanagit/talam/internal/server/advisories"
 	"github.com/nirvanagit/talam/internal/server/alerts"
+	"github.com/nirvanagit/talam/internal/server/threatfox"
 	"github.com/nirvanagit/talam/internal/server/traffic"
 	"github.com/nirvanagit/talam/pkg/api"
 	"github.com/nirvanagit/talam/pkg/mesh"
@@ -69,6 +71,51 @@ func TestAlertSnapshot(t *testing.T) {
 		{ID: "traffic-2", Kind: traffic.KindNewOutside, FirstSeen: now, LastSeen: now, SourceNamespace: "shop", SourceWorkload: "web", Targets: []string{"x.example"}}}}
 	if snap = s.AlertSnapshot(now); keys(snap) != "traffic/c1/traffic-2" || snap.Resolved(snap.Open[0]) {
 		t.Errorf("open = %+v", snap.Open)
+	}
+}
+
+func TestAlertsAboutKnownBadAddresses(t *testing.T) {
+	store, _ := NewStore("")
+	now := time.Now().UTC()
+	edge := func(from, host string) traffic.Edge {
+		return traffic.Edge{TrafficEdge: mesh.TrafficEdge{TrafficPair: mesh.TrafficPair{SourceNamespace: "shop", SourceWorkload: from, Outside: host, Encryption: mesh.EncryptionUnknown}},
+			FirstSeen: now.Add(-72 * time.Hour), LastSeen: now.Add(-48 * time.Hour)}
+	}
+	store.Traffic["c1"] = &traffic.State{Edges: []traffic.Edge{edge("web", "c2.example"), edge("job", "maybe.example")}}
+	list, err := threatfox.Parse(strings.NewReader("# ioc_id,ioc_value,ioc_type,threat_type,confidence_level,is_compromised,malware_printable\n7,c2.example,domain,botnet_cc,100,False,Bad Bot\n8,maybe.example,domain,botnet_cc,50,False,\n9,192.0.2.1:1,ip:port,botnet_cc,100,False,\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.SetThreats(list)
+
+	// Alerts go by when it was noticed, not by when the call was made.
+	got := store.trafficAlerts(now)
+	if len(got) != 2 {
+		t.Fatalf("alerts = %+v", got)
+	}
+	web, job := got[0], got[1]
+	if web.Kind != alerts.KindThreat || web.Severity != alerts.Critical || !strings.Contains(web.Title, "shop/web called an address that ThreatFox lists") || strings.Contains(web.PlainTitle, "web") {
+		t.Errorf("web = %+v", web)
+	}
+	if job.Kind != alerts.KindTraffic || job.Severity != alerts.Warning {
+		t.Errorf("job = %+v", job)
+	}
+	if old := store.trafficAlerts(now.Add(25 * time.Hour)); len(old) != 0 {
+		t.Errorf("a day later: %+v", old)
+	}
+
+	s := &Server{Store: store}
+	if snap := s.AlertSnapshot(now); snap.Resolved(web) {
+		t.Error("a call that was made can't be resolved")
+	}
+	ev := store.TrafficStatuses([]api.ClusterStatus{{Cluster: "c1"}}, 0, now)[0].Events
+	i := slices.IndexFunc(ev, func(e api.TrafficEvent) bool { return e.SourceWorkload == "web" })
+	if want := (api.TrafficThreat{Target: "c2.example", Use: "botnet_cc", Malware: "Bad Bot", Confidence: 100, URL: "https://threatfox.abuse.ch/ioc/7/"}); !ev[i].Urgent || len(ev[i].Threats) != 1 || ev[i].Threats[0] != want {
+		t.Errorf("event = %+v", ev[i])
+	}
+	store.SetThreats(nil)
+	if len(store.trafficAlerts(now)) != 2 {
+		t.Error("turning it off dropped what was recorded")
 	}
 }
 

@@ -251,6 +251,17 @@ type SecurityStatus struct {
 	Bulletins []SecurityBulletin `json:"bulletins"`
 	// KubernetesCVEs are from the Kubernetes project's feed (ADR-0017).
 	KubernetesCVEs []KubernetesCVE `json:"kubernetesCves"`
+	// ThreatFox is the list of known bad addresses (ADR-0018).
+	ThreatFox ThreatList `json:"threatFox"`
+}
+
+// ThreatList is a list of addresses that attackers use.
+type ThreatList struct {
+	On        bool       `json:"on"` // off until someone adds a key
+	Listed    int        `json:"listed,omitempty"`
+	CheckedAt *time.Time `json:"checkedAt,omitempty"`
+	ReadAt    *time.Time `json:"readAt,omitempty"`
+	Error     string     `json:"error,omitempty"`
 }
 
 // SecuritySource is one published list and when it was last read.
@@ -422,8 +433,8 @@ type TrafficStatus struct {
 // TrafficEvent is something unusual one caller did.
 type TrafficEvent struct {
 	ID string `json:"id"`
-	// Kind is "new-caller", "new-outside", "plaintext", "denied" or
-	// "not-found".
+	// Kind is "new-caller", "new-outside", "plaintext", "denied",
+	// "not-found" or "known-bad".
 	Kind            string    `json:"kind"`
 	FirstSeen       time.Time `json:"firstSeen"`
 	LastSeen        time.Time `json:"lastSeen"`
@@ -437,6 +448,25 @@ type TrafficEvent struct {
 	Count           uint64   `json:"count,omitempty"`
 	// Wide is true when one caller reached 5 or more new destinations.
 	Wide bool `json:"wide,omitempty"`
+	// Threats is set for "known-bad": what ThreatFox says about the
+	// addresses (ADR-0018). Urgent is true if one of them is, with some
+	// certainty, an attacker's own.
+	Threats []TrafficThreat `json:"threats,omitempty"`
+	Urgent  bool            `json:"urgent,omitempty"`
+}
+
+// TrafficThreat is one address on ThreatFox's list that a workload called.
+type TrafficThreat struct {
+	Target  string `json:"target"`
+	Use     string `json:"use,omitempty"` // such as "botnet_cc"
+	Malware string `json:"malware,omitempty"`
+	// Confidence is 0 to 100, as the person who reported it judged.
+	Confidence int `json:"confidence"`
+	// Compromised is true for someone's real address that attackers took
+	// over, which can also get ordinary calls.
+	Compromised bool   `json:"compromised,omitempty"`
+	Listed      string `json:"listed,omitempty"` // the day it was first seen
+	URL         string `json:"url"`
 }
 
 // AlertDestination is one place alerts go (ADR-0016). It never holds the

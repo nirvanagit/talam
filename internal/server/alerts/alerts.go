@@ -25,8 +25,14 @@ const (
 	// KindTraffic: an unusual traffic event (ADR-0015). It happened and is
 	// over, so it is never resolved.
 	KindTraffic Kind = "unusual-traffic"
-	kindTest    Kind = "test"
+	// KindThreat: a workload called an address that attackers use (ADR-0018).
+	// It too happened and is never resolved.
+	KindThreat Kind = "known-bad-address"
+	kindTest   Kind = "test"
 )
+
+// happened reports whether an alert is about something that is already over.
+func (k Kind) happened() bool { return k == KindTraffic || k == KindThreat }
 
 // Severities, from most to least urgent.
 const (
@@ -210,7 +216,7 @@ func (d *Destination) Update(c Config, snap Snapshot, now time.Time) bool {
 			// may still have it open, so that one is seen through.
 			delete(d.Deliveries, key)
 			changed = true
-		case dl.Alert.Kind == KindTraffic:
+		case dl.Alert.Kind.happened():
 			// An event that left Open never returns: it is a day old, or was
 			// dropped to stay in bounds. A summary may still have to tell it.
 			if !open[key] && !(c.daily && !dl.Told && now.Sub(dl.OpenedAt) < 2*TrafficMaxAge) {
@@ -294,7 +300,7 @@ func (d *Destination) Due(c Config, size int, now time.Time) []Message {
 			if c.daily || !now.Before(dl.Next) {
 				items = append(items, dl.item())
 			}
-		case dl.Alert.Kind != KindTraffic && dl.GoneAt.IsZero():
+		case !dl.Alert.Kind.happened() && dl.GoneAt.IsZero():
 			known = append(known, dl.item())
 		}
 	}
@@ -341,7 +347,7 @@ func (m Message) split() (fresh, resolved []Item) {
 // anything reports whether a summary would have something in it.
 func (d *Destination) anything(now time.Time) bool {
 	for _, dl := range d.Deliveries {
-		if dl.due(now) || (dl.Alert.Kind != KindTraffic && dl.GoneAt.IsZero()) {
+		if dl.due(now) || (!dl.Alert.Kind.happened() && dl.GoneAt.IsZero()) {
 			return true
 		}
 	}

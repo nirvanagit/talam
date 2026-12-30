@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nirvanagit/talam/internal/server/advisories"
+	"github.com/nirvanagit/talam/internal/server/threatfox"
 	"github.com/nirvanagit/talam/pkg/api"
 	"github.com/nirvanagit/talam/pkg/mesh"
 )
@@ -250,5 +251,18 @@ func kubernetesCVEs(st advisories.State, affected map[string][]string, unreadabl
 func (s *Server) handleSecurity(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	clusters := slices.DeleteFunc(s.clusterStatuses(), func(c api.ClusterStatus) bool { return !p.InCluster(c.Cluster) })
-	writeJSON(w, http.StatusOK, securityStatus(s.Store.Advisories(), s.WatchingAdvisories, time.Now(), clusters, s.Store.inventories()))
+	out := securityStatus(s.Store.Advisories(), s.WatchingAdvisories, time.Now(), clusters, s.Store.inventories())
+	out.ThreatFox = threatList(s.ThreatFox.Status())
+	writeJSON(w, http.StatusOK, out)
+}
+
+func threatList(st threatfox.Status) api.ThreatList {
+	out := api.ThreatList{On: st.On, Listed: st.List.Len(), Error: st.Error}
+	if st.On {
+		out.CheckedAt = &st.CheckedAt
+	}
+	if st.List != nil {
+		out.ReadAt = &st.List.ReadAt
+	}
+	return out
 }

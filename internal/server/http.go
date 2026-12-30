@@ -13,6 +13,7 @@ import (
 	"github.com/nirvanagit/talam/internal/apiauth"
 	"github.com/nirvanagit/talam/internal/server/alerts"
 	"github.com/nirvanagit/talam/internal/server/llm"
+	"github.com/nirvanagit/talam/internal/server/threatfox"
 	"github.com/nirvanagit/talam/internal/telltale"
 	"github.com/nirvanagit/talam/pkg/api"
 )
@@ -37,7 +38,10 @@ type Server struct {
 	WatchingAdvisories bool
 	// Notifier sends alerts (ADR-0016); nil when there is none.
 	Notifier *alerts.Notifier
-	Log      *slog.Logger
+	// ThreatFox reads the list of known bad addresses (ADR-0018); nil when
+	// there is none.
+	ThreatFox *threatfox.Reader
+	Log       *slog.Logger
 }
 
 func (s *Server) Routes() http.Handler {

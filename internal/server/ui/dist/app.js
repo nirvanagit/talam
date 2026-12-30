@@ -411,6 +411,7 @@ function renderSecurity(sec) {
 const eventText = {
   'new-caller': 'New caller', 'new-outside': 'New outside address', 'plaintext': 'Unencrypted calls',
   'denied': 'Many refused calls', 'not-found': 'Many calls to missing pages',
+  'known-bad': 'Known bad address',
 };
 const eventHelp = {
   'new-caller': 'called something in the cluster it never called before',
@@ -418,26 +419,46 @@ const eventHelp = {
   'plaintext': 'sent calls without mutual TLS, which it did not do before',
   'denied': 'got many 401 or 403 answers',
   'not-found': 'got many 404 answers, as when someone looks for pages that might exist',
+  'known-bad': 'called an address that ThreatFox lists as used by attackers',
 };
+
+const threatUses = {
+  'botnet_cc': 'controls infected machines', 'payload_delivery': 'spreads malware', 'payload': 'malware itself', 'cc_skimming': 'steals card details',
+};
+
+function threat(t) {
+  return h('div', { class: 'mt-s' },
+    h('div', { class: 'res' }, t.target),
+    h('div', null, [t.malware, threatUses[t.use] || t.use].filter(Boolean).join(': ')),
+    h('div', { class: 'muted' }, `ThreatFox is ${t.confidence}% confident`, t.listed && `, listed since ${t.listed}`, '. ',
+      t.url.startsWith('https://threatfox.abuse.ch/ioc/') && h('a', { href: t.url, target: '_blank', rel: 'noopener noreferrer' }, 'Its report')),
+    t.compromised && h('div', { class: 'muted' }, 'It belongs to someone whose server was taken over, so the call may be an ordinary one.'));
+}
 
 function trafficEvent(e) {
   const name = e.sourceWorkload ? `${e.sourceNamespace}/${e.sourceWorkload}`
     : e.sourcePrincipal ? 'Caller that hid its name' : 'Unknown caller';
   return h('tr', null,
-    h('td', { class: 'nowrap' }, badge(e.kind === 'new-caller' && !e.wide ? 'Info' : 'Warning', eventText[e.kind] || e.kind)),
+    h('td', { class: 'nowrap' }, badge(e.urgent ? 'Critical' : e.kind === 'new-caller' && !e.wide ? 'Info' : 'Warning', eventText[e.kind] || e.kind)),
     h('td', null, h('strong', null, name), ' ' + (eventHelp[e.kind] || ''),
       e.wide && h('div', null, 'It reached many new destinations, as when something is looking around.'),
       h('div', { class: 'muted' }, e.sourcePrincipal ? 'Certificate it showed, as reported by the called proxy: ' + e.sourcePrincipal
         : e.sourceWorkload ? 'The name is not proven by a certificate.' : 'It sent no certificate, or came from outside the cluster.')),
-    h('td', { class: 'res' }, e.targets.slice(0, 5).map((t) => h('div', null, t)),
+    e.threats ? h('td', null, e.threats.slice(0, 5).map(threat),
+      e.threats.length > 5 && h('details', null, h('summary', null, `${e.threats.length - 5} more`), e.threats.slice(5).map(threat)))
+    : h('td', { class: 'res' }, e.targets.slice(0, 5).map((t) => h('div', null, t)),
       e.targets.length > 5 && h('details', null, h('summary', null, `${e.targets.length - 5} more`), e.targets.slice(5).map((t) => h('div', null, t)))),
     h('td', null, e.count || ''),
     h('td', { class: 'nowrap' }, fmtTime(e.firstSeen), e.lastSeen !== e.firstSeen && h('div', { class: 'muted' }, 'last ' + fmtTime(e.lastSeen))));
 }
 
-function renderTraffic(list) {
+function renderTraffic(list, fox) {
   fill('#security-events', [
     h('div', { class: 'muted' }, 'Recorded from the request counts of Envoy proxies. talam blocks nothing: decide yourself whether a call is expected.'),
+    h('div', { class: fox.error ? 'err' : 'muted' }, !fox.on
+      ? "Known bad addresses: off. With your own ThreatFox key, talam compares outside calls with ThreatFox's list, without sending any address."
+      : ['ThreatFox by abuse.ch: ', fox.readAt ? `${fox.listed} addresses, last read ${fmtTime(fox.readAt)}` : 'not read yet',
+        fox.error && `. The last try (${fmtTime(fox.checkedAt)}) failed: ${fox.error}`]),
     ...list.map((c) => h('div', { class: 'row mt-s' },
       h('div', { class: 'top' },
         h('strong', null, c.cluster),
@@ -564,7 +585,7 @@ async function refresh() {
     if (changed('policies', policies)) renderPolicies(policies);
     if (changed('security', security)) renderSecurity(security);
     if (reach && changed('reach', reach)) renderReach(reach);
-    if (changed('traffic', traffic)) renderTraffic(traffic);
+    if (changed('traffic', [traffic, security.threatFox])) renderTraffic(traffic, security.threatFox);
     if (changed('alerts', alerts)) renderAlerts(alerts);
     await renderIncidentDetail();
   } catch (e) {

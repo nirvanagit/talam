@@ -254,6 +254,9 @@ func (c Config) sends() []string {
 	if *c.Exploited {
 		out = append(out, "exploited vulnerabilities")
 	}
+	if *c.Threats {
+		out = append(out, "calls to known bad addresses")
+	}
 	if c.Traffic {
 		out = append(out, "unusual traffic")
 	}

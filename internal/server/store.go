@@ -19,6 +19,7 @@ import (
 
 	"github.com/nirvanagit/talam/internal/server/advisories"
 	"github.com/nirvanagit/talam/internal/server/alerts"
+	"github.com/nirvanagit/talam/internal/server/threatfox"
 	"github.com/nirvanagit/talam/internal/server/traffic"
 	"github.com/nirvanagit/talam/pkg/api"
 	"github.com/nirvanagit/talam/pkg/mesh"
@@ -65,6 +66,9 @@ type Store struct {
 	Reaches map[string]*ReachEntry `json:"reaches"`
 	// Traffic is each cluster's known calls and unusual ones (ADR-0015).
 	Traffic map[string]*traffic.State `json:"traffic"`
+	// threats is ThreatFox's list, nil if there is none (ADR-0018). It isn't
+	// saved: it is large, and not talam's to pass on.
+	threats *threatfox.List
 	// Alerts is what each alert destination has been told (ADR-0016).
 	Alerts alerts.State `json:"alerts"`
 	// trafficSaved is when each cluster's counts were last written.

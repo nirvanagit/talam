@@ -42,7 +42,7 @@ spec:
 
 `tools` limits the read-only [tools](../components/agent/tools.md) the agent serves to talam-server. The agent enforces it, not the server.
 
-`telemetry.enabled` lets the agent read request counts from the mesh's Envoy proxies, so talam-server can record [unusual traffic](../decisions/0015-traffic-watch.md). A map of who calls whom then leaves the cluster, to talam-server only. If NetworkPolicies restrict traffic to your pods, allow the agent's pod to reach port 15090.
+`telemetry.enabled` lets the agent read request counts from the mesh's Envoy proxies, so talam-server can record [unusual traffic](../decisions/0015-traffic-watch.md). It is also what [known bad addresses](../threatfox.md) are found in. A map of who calls whom then leaves the cluster, to talam-server only. If NetworkPolicies restrict traffic to your pods, allow the agent's pod to reach port 15090.
 
 The operator writes `status.agentHealthy` and `status.message`. The agent writes these conditions:
 

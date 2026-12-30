@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"strings"
 	"time"
 
 	networkingv1 "k8s.io/api/networking/v1"
@@ -246,8 +247,22 @@ type TrafficPair struct {
 	DestinationWorkload  string `json:"destinationWorkload,omitempty"`
 	// Outside is set instead of a destination workload for calls to
 	// something that isn't a known workload: a host, an address or "unknown".
+	// Behind it can be the address it went to: see OutsideAt.
 	Outside    string     `json:"outside,omitempty"`
 	Encryption Encryption `json:"encryption"`
+}
+
+// OutsideAt is an Outside with the address the call went to, for example
+// "unknown (203.0.113.7:443)". Istio counts that address only if someone
+// asks it to (ADR-0018).
+func OutsideAt(host, address string) string { return host + " (" + address + ")" }
+
+// SplitOutside undoes OutsideAt. address is "" if there is none.
+func SplitOutside(outside string) (host, address string) {
+	if host, rest, ok := strings.Cut(outside, " ("); ok && strings.HasSuffix(rest, ")") {
+		return host, strings.TrimSuffix(rest, ")")
+	}
+	return outside, ""
 }
 
 // Reporter is the workload whose proxy counted the pair, as namespace/name:

@@ -100,6 +100,90 @@ func TestParse(t *testing.T) {
 	}
 }
 
+// With a label of its own, Istio says where an unknown call went (ADR-0018).
+func TestParseReadsOutsideAddresses(t *testing.T) {
+	tcp := func(address string) string {
+		return `istio_tcp_connections_opened_total{reporter="source",destination_workload="unknown",destination_service="unknown",destination_service_name="PassthroughCluster",` + addressLabel + `="` + address + `"} 4` + "\n"
+	}
+	for address, want := range map[string]string{
+		"203.0.113.7:443": "unknown (203.0.113.7:443)", "[2001:db8::1]:443": "unknown ([2001:db8::1]:443)",
+		"": "unknown", "unknown": "unknown", "evil.example:443": "unknown", "203.0.113.7": "unknown",
+		"[fe80::1%" + strings.Repeat("x", 2000) + "]:443": "unknown", "[fe80::1%a (203.0.113.7:443)]:443": "unknown",
+	} {
+		if pair, n, _ := one(t, tcp(address), web); pair.Outside != want || n.Connections != 4 {
+			t.Errorf("%q: %+v", address, pair)
+		}
+	}
+	http := line(1, `reporter="source",destination_workload="unknown",destination_service="x.example (198.51.100.1:80)",destination_service_name="PassthroughCluster",`+addressLabel+`="203.0.113.7:80"`)
+	if pair, _, _ := one(t, http, web); pair.Outside != "x.example (203.0.113.7:80)" {
+		t.Errorf("made-up host: %+v", pair)
+	}
+
+	// Many addresses leave room for the rest and lose no call.
+	text := ""
+	for i := range 700 {
+		text += tcp(fmt.Sprintf("203.0.%d.%d:443", i/250, i%250))
+	}
+	text += line(1, `reporter="source",destination_workload="legacy",destination_workload_namespace="shop"`)
+	got, cut, err := parse(strings.NewReader(text), web, nil)
+	if err != nil || !cut || len(got) != maxAddresses+2 {
+		t.Fatalf("%d pairs, cut %t, %v", len(got), cut, err)
+	}
+	total, rest := uint64(0), uint64(0)
+	for k, n := range got {
+		total += n.Connections
+		if k.Outside == "unknown" {
+			rest = n.Connections
+		}
+	}
+	if total != 2800 || rest != 4*(700-maxAddresses) {
+		t.Errorf("counted %d, %d without an address", total, rest)
+	}
+	// Those already known keep their place, however many new ones come first.
+	more := ""
+	for i := range 700 {
+		more += tcp(fmt.Sprintf("198.51.%d.%d:443", i/250, i%250))
+	}
+	again, _, _ := parse(strings.NewReader(more+text), web, got)
+	for k := range got {
+		if _, ok := again[k]; !ok {
+			t.Fatalf("%+v lost its place", k)
+		}
+	}
+}
+
+// A pod that calls new addresses all the time keeps its other calls.
+func TestNewAddressesDoNotPileUp(t *testing.T) {
+	last := map[key]mesh.TrafficCounts{}
+	for round := range 20 {
+		text := ""
+		for i := range 300 { // the newest are listed first
+			text += line(1, fmt.Sprintf(`reporter="source",destination_workload="unknown",destination_service_name="PassthroughCluster",%s="10.%d.%d.%d:443"`, addressLabel, 200-round, i/250, i%250))
+		}
+		for k := range last {
+			if _, address := mesh.SplitOutside(k.Outside); address != "" {
+				text += line(1, fmt.Sprintf(`reporter="source",destination_workload="unknown",destination_service_name="PassthroughCluster",%s="%s"`, addressLabel, address))
+			}
+		}
+		for i := range 50 {
+			text += line(1, fmt.Sprintf(`reporter="destination",source_workload="caller-%d",source_workload_namespace="shop"`, i))
+		}
+		got, _, err := parse(strings.NewReader(text), web, last)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != maxAddresses+50 && len(got) != maxAddresses+51 {
+			t.Fatalf("round %d: %d pairs", round, len(got))
+		}
+		for k := range last {
+			if _, ok := got[k]; !ok {
+				t.Fatalf("round %d: lost %+v", round, k)
+			}
+		}
+		last = got
+	}
+}
+
 func TestParseRefusesGarbage(t *testing.T) {
 	for _, s := range []string{
 		`istio_requests_total{a="b} 1`, `istio_requests_total{a="b"} x`, `istio_requests_total{a="b"} -1`, `istio_requests_total{a="b"}`,

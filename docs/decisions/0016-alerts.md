@@ -32,7 +32,7 @@ Every 10 seconds the server compares what is wrong now with what each destinatio
 
 ### Quiet by default
 
-Without a destination nothing is sent. A new one gets critical incidents and vulnerabilities on CISA's exploited list. Less urgent incidents and unusual traffic have to be asked for.
+Without a destination nothing is sent. A new one gets critical incidents and vulnerabilities on CISA's exploited list. Less urgent incidents and unusual traffic have to be asked for. [ADR-0018](0018-known-bad-addresses.md) adds calls to an attacker's address to the defaults.
 
 ### One Secret, not a CRD
 

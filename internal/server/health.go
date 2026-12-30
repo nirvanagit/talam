@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/nirvanagit/talam/internal/server/advisories"
+	"github.com/nirvanagit/talam/internal/server/threatfox"
+	"github.com/nirvanagit/talam/internal/server/traffic"
 	"github.com/nirvanagit/talam/pkg/api"
 )
 
@@ -17,6 +19,9 @@ import (
 // standby that serves nothing else. It exposes counts only: no cluster,
 // resource or person's name, because the port isn't authenticated.
 type Health struct {
+	// ThreatFox may be nil. Set it before SetLeading.
+	ThreatFox *threatfox.Reader
+
 	mu       sync.RWMutex
 	store    *Store
 	telltale *Telltale
@@ -119,17 +124,26 @@ func (h *Health) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 		gauge("talam_kubernetes_clusters_known_exploited", "Clusters running a Kubernetes or ingress-nginx version with a vulnerability on CISA's exploited list. Includes providers' builds, which may have the fix and send no alert.", int64(kubeExploited))
 		gauge("talam_kubernetes_clusters_unassessed", "Clusters with a Kubernetes or ingress-nginx version that couldn't be checked.", int64(kubeUnknown))
 		gauge("talam_vulnerability_sources_failing", "Vulnerability sources whose last read failed.", int64(failing))
-		events, unreachable := 0, 0
+		events, unreachable, bad := 0, 0, 0
 		now := time.Now()
 		for _, t := range store.TrafficStatuses(store.ClusterStatuses(connected, nil), 0, now) {
 			unreachable += t.Unreachable
 			for _, e := range t.Events {
 				if now.Sub(e.LastSeen) < 24*time.Hour {
 					events++
+					if e.Kind == string(traffic.KindKnownBad) {
+						bad++
+					}
 				}
 			}
 		}
 		gauge("talam_traffic_events_last_day", "Unusual traffic events seen in the last 24 hours.", int64(events))
+		gauge("talam_known_bad_address_events_last_day", "Unusual traffic events about an address on ThreatFox's list, seen in the last 24 hours.", int64(bad))
+		foxFailing := int64(0)
+		if h.ThreatFox.Status().Error != "" {
+			foxFailing = 1
+		}
+		gauge("talam_threatfox_failing", "1 if the last read of ThreatFox's list failed.", foxFailing)
 		gauge("talam_traffic_proxies_unreachable", "Proxies whose traffic counts couldn't be read.", int64(unreachable))
 		failingDest, waiting := store.alertCounts(now)
 		gauge("talam_alert_destinations_failing", "Alert destinations that refused or missed the last message, or whose settings are wrong.", int64(failingDest))
