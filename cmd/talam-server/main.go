@@ -35,6 +35,7 @@ import (
 	"github.com/nirvanagit/talam/internal/server/alerts"
 	"github.com/nirvanagit/talam/internal/server/enrich"
 	"github.com/nirvanagit/talam/internal/server/llm"
+	"github.com/nirvanagit/talam/internal/server/threatfox"
 	"github.com/nirvanagit/talam/internal/telltale"
 	"github.com/nirvanagit/talam/internal/version"
 	"github.com/nirvanagit/talam/pkg/api"
@@ -61,6 +62,9 @@ func main() {
 	istioFiles := flag.String("advisories-istio-files-url", advisories.DefaultIstioFiles, "directory the listed bulletins are read from")
 	kevURL := flag.String("advisories-kev-url", advisories.DefaultKEV, "CISA's known exploited vulnerabilities, JSON")
 	kubeCVEURL := flag.String("advisories-kubernetes-url", advisories.DefaultKubernetes, "the Kubernetes project's CVE feed, JSON (ADR-0017); empty turns it off")
+	threatFoxKey := flag.String("threatfox-key-file", "/etc/talam/threatfox/key", "file with your ThreatFox key (ADR-0018). With one, calls to the outside are compared with ThreatFox's list; no address is sent. Without one, it is off")
+	threatFoxURL := flag.String("threatfox-url", threatfox.DefaultURL, "ThreatFox's full list, zipped CSV; {key} stands for the key, and a mirror without {key} needs none")
+	threatFoxInterval := flag.Duration("threatfox-interval", 6*time.Hour, "how often to read it")
 	epssURL := flag.String("advisories-epss-url", advisories.DefaultEPSS, "FIRST's EPSS scores of all CVEs, gzipped CSV (ADR-0017); empty turns them off")
 	trafficLearning := flag.Duration("traffic-learning", 7*24*time.Hour, "how long a cluster's calls are learned before a new one is recorded as unusual (ADR-0015)")
 	alertsDir := flag.String("alerts-dir", "/etc/talam/alerts", "directory with one file per alert destination (ADR-0016); re-read when it changes; without it no alert is sent")
@@ -189,6 +193,13 @@ func main() {
 		go watcher.Run(ctx)
 	}
 
+	if *threatFoxInterval < 5*time.Minute {
+		log.Error("-threatfox-interval must be at least 5m", "got", *threatFoxInterval)
+		os.Exit(1)
+	}
+	srv.ThreatFox = &threatfox.Reader{URL: *threatFoxURL, KeyFile: *threatFoxKey, Interval: *threatFoxInterval, Log: log, OnList: store.SetThreats}
+	go srv.ThreatFox.Run(ctx)
+
 	// The REST API and console are HTTPS only: callers send bearer tokens.
 	if *restTLS == "" {
 		*restTLS = *telltaleTLS
@@ -262,6 +273,7 @@ func main() {
 		}
 	}()
 
+	health.ThreatFox = srv.ThreatFox
 	health.SetLeading(store, tt)
 
 	<-ctx.Done()

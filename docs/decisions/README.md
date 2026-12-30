@@ -23,6 +23,7 @@ ADRs capture *why*, not *what* — the "what" lives in [`architecture/`](../arch
 | [ADR-0015](0015-traffic-watch.md) | Unusual traffic is found from Envoy's own counters and recorded, never blocked | Accepted | [agent](../components/agent/README.md), [server](../components/server/README.md), [security-model](../concepts/security-model.md) |
 | [ADR-0016](0016-alerts.md) | The server decides once what deserves an alert, and small senders deliver it | Accepted | [server](../components/server/README.md), [security-model](../concepts/security-model.md) |
 | [ADR-0017](0017-more-vulnerability-sources.md) | Kubernetes' CVE feed and EPSS scores join the vulnerability watch | Accepted | [server](../components/server/README.md), [agent](../components/agent/README.md), [security-model](../concepts/security-model.md); extends [ADR-0013](0013-vulnerability-watch.md) |
+| [ADR-0018](0018-known-bad-addresses.md) | Outside calls are compared with ThreatFox's list, on the server and with the user's own key | Accepted | [server](../components/server/README.md), [agent](../components/agent/README.md), [security-model](../concepts/security-model.md); extends [ADR-0015](0015-traffic-watch.md) |
 
 ## Template
 

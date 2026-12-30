@@ -1,6 +1,6 @@
 # ADR-0015: Unusual traffic is found from Envoy's own counters and recorded, never blocked
 
-**Status:** Accepted and implemented for sidecars and gateways. Ambient mode (ztunnel and waypoints) isn't covered yet.
+**Status:** Accepted and implemented for sidecars and gateways. [ADR-0018](0018-known-bad-addresses.md) adds known bad addresses. Ambient mode (ztunnel and waypoints) isn't covered yet.
 **Related:** reads [ADR-0002](0002-deterministic-analyzers-then-llm.md), [ADR-0003](0003-human-in-the-loop-remediation.md), [ADR-0010](0010-telltale-agent-server-protocol.md), [ADR-0013](0013-vulnerability-watch.md); affects [`../components/agent/README.md`](../components/agent/README.md), [`../components/server/README.md`](../components/server/README.md), [`../api/crds.md`](../api/crds.md#talamagent), [`../concepts/security-model.md`](../concepts/security-model.md)
 
 ## Context

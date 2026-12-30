@@ -12,6 +12,7 @@ This page is for v0.2.0 and later. Agents, people and scripts all need credentia
 - A default StorageClass, for talam-server's 1 GiB volume (or set `storageClassName` on the `talam-server-data` PersistentVolumeClaim)
 - An Anthropic API key for the LLM explanations, stored in a Kubernetes Secret (step 3)
 - Optional: outbound HTTPS from talam-server to `api.github.com` and `raw.githubusercontent.com`, to check your Istio versions against published vulnerabilities ([ADR-0013](decisions/0013-vulnerability-watch.md)), and after v0.2.1 also to `kubernetes.io` and `epss.empiricalsecurity.com`, for Kubernetes' vulnerabilities and the chance of an attack ([ADR-0017](decisions/0017-more-vulnerability-sources.md)). Without it the console's Security page shows that the sources can't be read; use `-advisories=false` to turn it off, or point the `-advisories-*-url` flags at a mirror.
+- Optional, after v0.2.1: your own ThreatFox key and outbound HTTPS to `threatfox-api.abuse.ch`, to find calls to [addresses that attackers use](threatfox.md).
 - `talamctl` from the same release, to create the Telltale credentials (step 2)
 
 ## 1. Install talam

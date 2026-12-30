@@ -79,6 +79,7 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 - [ ] Traffic counts in ambient mode (ztunnel and waypoints)
 - [ ] Mark an event as expected
 - [x] Kubernetes and ingress-nginx versions, and how likely each vulnerability is to be attacked ([ADR-0017](decisions/0017-more-vulnerability-sources.md))
+- [x] Calls to addresses on ThreatFox's list, with the user's own key ([ADR-0018](decisions/0018-known-bad-addresses.md))
 - [ ] Other images (OSV.dev)
 
 ### Policies and Compliance ([ADR-0011](decisions/0011-mesh-policies-and-compliance.md))

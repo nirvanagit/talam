@@ -71,6 +71,9 @@ spec:
             - name: alerts
               mountPath: /etc/talam/alerts
               readOnly: true
+            - name: threatfox
+              mountPath: /etc/talam/threatfox
+              readOnly: true
           readinessProbe:
             httpGet: { path: /readyz, port: health }
             periodSeconds: 3
@@ -110,6 +113,13 @@ spec:
         - name: alerts
           secret:
             secretName: talam-alerts
+            optional: true
+            defaultMode: 0440
+        # Your own ThreatFox key (ADR-0018), under "key". Without it, calls
+        # aren't compared with ThreatFox's list.
+        - name: threatfox
+          secret:
+            secretName: talam-threatfox
             optional: true
             defaultMode: 0440
 ---

@@ -52,6 +52,19 @@ type Event struct {
 	// Wide is set when one caller reached many new destinations, as when
 	// something is looking around.
 	Wide bool `json:"wide,omitempty"`
+	// Matches is set for KindKnownBad: what the list says about Targets.
+	Matches []Match `json:"matches,omitempty"`
+	// RecordedAt is set if the event is about calls that may be older: an
+	// address can be listed after it was called.
+	RecordedAt time.Time `json:"recordedAt,omitzero"`
+}
+
+// At is when talam noticed the event.
+func (e Event) At() time.Time {
+	if !e.RecordedAt.IsZero() {
+		return e.RecordedAt
+	}
+	return e.FirstSeen
 }
 
 // Edge is a call the cluster is known to make.
@@ -59,6 +72,9 @@ type Edge struct {
 	mesh.TrafficEdge
 	FirstSeen time.Time `json:"firstSeen"`
 	LastSeen  time.Time `json:"lastSeen"`
+	// Flag is what was recorded about the address being on a list, so that
+	// it is recorded once.
+	Flag int `json:"flag,omitempty"`
 }
 
 // State is what is known about one cluster's traffic.
@@ -200,8 +216,11 @@ type ident struct {
 	principal string
 }
 
+// It is also without the address behind an outside host: many change all the
+// time, so a new one alone says nothing.
 func callOf(p mesh.TrafficPair) call {
-	return call{p.SourceNamespace, p.SourceWorkload, p.DestinationNamespace, p.DestinationWorkload, p.Outside}
+	host, _ := mesh.SplitOutside(p.Outside)
+	return call{p.SourceNamespace, p.SourceWorkload, p.DestinationNamespace, p.DestinationWorkload, host}
 }
 
 // record adds to the caller's recent event of this kind, or starts one.
@@ -233,13 +252,18 @@ func (st *State) record(kind Kind, p mesh.TrafficPair, count uint64, now time.Ti
 		SourceNamespace: p.SourceNamespace, SourceWorkload: p.SourceWorkload, SourcePrincipal: p.SourcePrincipal,
 		Targets: []string{target}, Count: count,
 	})
+	st.trim(now)
+}
+
+// trim drops events over the limit.
+func (st *State) trim(now time.Time) {
 	for len(st.Events) > maxEvents {
 		most := heaviest(st.Events)
 		// The oldest that could be a made-up caller of that workload goes
 		// first: one with a single target, inside the cluster. Otherwise
 		// making up callers would push out what the workload did itself.
 		i := slices.IndexFunc(st.Events, func(e Event) bool {
-			return e.reporter() == most && e.Kind != KindNewOutside && len(e.Targets) == 1
+			return e.reporter() == most && !e.outside() && len(e.Targets) == 1
 		})
 		if i < 0 {
 			i = slices.IndexFunc(st.Events, func(e Event) bool { return e.reporter() == most })
@@ -296,11 +320,13 @@ func (st *State) forget(reported map[mesh.TrafficPair]bool, now time.Time) {
 // reporter is the workload whose proxy the event came from, or the first of
 // them.
 func (e Event) reporter() string {
-	if e.Kind == KindNewOutside {
+	if e.outside() {
 		return e.SourceNamespace + "/" + e.SourceWorkload
 	}
 	return e.Targets[0]
 }
+
+func (e Event) outside() bool { return e.Kind == KindNewOutside || e.Kind == KindKnownBad }
 
 // heaviest returns the reporter with the most events. Dropping from that one
 // keeps a workload that makes things up from pushing out what others report.

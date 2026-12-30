@@ -1,10 +1,12 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"time"
 
+	"github.com/nirvanagit/talam/internal/server/threatfox"
 	"github.com/nirvanagit/talam/internal/server/traffic"
 	"github.com/nirvanagit/talam/internal/telltale"
 	"github.com/nirvanagit/talam/pkg/api"
@@ -26,11 +28,28 @@ func (s *Store) ApplyTraffic(cluster string, r telltale.Traffic, learning time.D
 		s.Traffic[cluster] = st
 	}
 	before := st.Seq
-	if st.Apply(r, now, learning) || now.Sub(s.trafficSaved[cluster]) > trafficSaveInterval {
+	changed := st.Apply(r, now, learning)
+	if st.MatchThreats(s.threats, now) || changed || now.Sub(s.trafficSaved[cluster]) > trafficSaveInterval {
 		s.trafficSaved[cluster] = now
 		s.persistLocked()
 	}
 	return st.Seq - before
+}
+
+// SetThreats replaces the list of known bad addresses, nil for none, and
+// checks every call that is already known against it.
+func (s *Store) SetThreats(list *threatfox.List) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.threats = list
+	changed := false
+	now := time.Now().UTC()
+	for _, st := range s.Traffic {
+		changed = st.MatchThreats(list, now) || changed
+	}
+	if changed {
+		s.persistLocked()
+	}
 }
 
 // TrafficOff records that a cluster's agent doesn't report traffic now.
@@ -64,11 +83,16 @@ func (s *Store) TrafficStatuses(clusters []api.ClusterStatus, learning time.Dura
 				ts.KnownCalls, ts.Proxies, ts.Unreachable, ts.Truncated = len(st.Edges), st.Proxies, st.Unreachable, st.Truncated
 			}
 			for _, e := range slices.Backward(st.Events) {
-				ts.Events = append(ts.Events, api.TrafficEvent{
+				ev := api.TrafficEvent{
 					ID: e.ID, Kind: string(e.Kind), FirstSeen: e.FirstSeen, LastSeen: e.LastSeen,
 					SourceNamespace: e.SourceNamespace, SourceWorkload: e.SourceWorkload, SourcePrincipal: e.SourcePrincipal,
-					Targets: slices.Clone(e.Targets), Count: e.Count, Wide: e.Wide,
-				})
+					Targets: slices.Clone(e.Targets), Count: e.Count, Wide: e.Wide, Urgent: e.Urgent(),
+				}
+				for _, m := range e.Matches {
+					ev.Threats = append(ev.Threats, api.TrafficThreat{Target: m.Target, Use: m.Use, Malware: m.Malware, Confidence: m.Confidence,
+						Compromised: m.Compromised, Listed: m.Listed, URL: fmt.Sprintf("https://threatfox.abuse.ch/ioc/%d/", m.ID)})
+				}
+				ts.Events = append(ts.Events, ev)
 			}
 			slices.SortStableFunc(ts.Events, func(a, b api.TrafficEvent) int { return b.LastSeen.Compare(a.LastSeen) })
 		}

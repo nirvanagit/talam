@@ -50,7 +50,8 @@ kubectl -n talam-system create secret generic talam-alerts \
 | `type` | required | `slack`, `pagerduty`, `email` or `webhook` |
 | `incidents` | `critical` | The least urgent incidents to send: `critical`, `warning`, `info` or `none` |
 | `exploited` | `true` | A cluster runs a version of Istio, Kubernetes or ingress-nginx with a vulnerability on [CISA's exploited list](decisions/0013-vulnerability-watch.md). Not for a provider's build of Kubernetes, such as GKE's `v1.33.4-gke.1200`: it may already have the fix, so only the console shows it |
-| `traffic` | `false` | [Unusual traffic](decisions/0015-traffic-watch.md). Expect ordinary releases to cause some |
+| `threats` | `true` | A workload called an [address that attackers use](threatfox.md). Nothing is sent unless you add a ThreatFox key |
+| `traffic` | `false` | Other [unusual traffic](decisions/0015-traffic-watch.md). Expect ordinary releases to cause some |
 | `clusters` | all | A list of cluster names, for example `[prod-eu, prod-us]` |
 | `when` | `immediately`; email: `daily 08:00` | `immediately`, or `daily HH:MM` in UTC for one summary a day. Not for PagerDuty |
 | `hideNames` | `false` | `true` leaves out the names of clusters, namespaces, resources and policies, and the addresses that were called |
@@ -75,7 +76,7 @@ routingKey: 0123456789abcdef0123456789abcdef
 
 talam opens a PagerDuty alert and resolves it when the problem is over. For an account in the EU region, also set `url: https://events.eu.pagerduty.com/v2/enqueue`.
 
-Unusual traffic is never resolved by talam, because it is an event that has already happened. Close those by hand.
+Unusual traffic and calls to known bad addresses are never resolved by talam, because they are events that have already happened. Close those by hand.
 
 ## Email
 
@@ -126,7 +127,7 @@ talam sends a `POST` with JSON:
 ```
 
 - `status` is `open` or `resolved`. A resolved alert has the same `id`, and a `resolvedAt`.
-- `kind` is `incident`, `exploited-vulnerability`, `unusual-traffic` or `test`.
+- `kind` is `incident`, `exploited-vulnerability`, `known-bad-address`, `unusual-traffic` or `test`.
 - A daily summary has the type `talam.summary`, and `data.stillOpen` lists what you already know.
 - Answer with any `2xx` status within 15 seconds. talam follows no redirect.
 - The same alert can arrive twice, for example if your answer was lost. Use the alert's `id`, `status` and `openedAt` to recognize it.
@@ -135,7 +136,7 @@ talam sends a `POST` with JSON:
 
 ## When a destination is down
 
-talam tries again after 1, 2 and 5 minutes, then every 15 minutes, or later if the destination says so. A problem that ended in the meantime is sent once, as resolved, unless the destination is PagerDuty and was never called. After a restart, or when you change the settings, everything waiting is tried at once. What a destination hasn't accepted 7 days after the problem ended is dropped, and unusual traffic after a day (two for a daily summary). An alert that fails twice is sent on its own from then on, so one that a destination can't take doesn't hold up the others.
+talam tries again after 1, 2 and 5 minutes, then every 15 minutes, or later if the destination says so. A problem that ended in the meantime is sent once, as resolved, unless the destination is PagerDuty and was never called. After a restart, or when you change the settings, everything waiting is tried at once. What a destination hasn't accepted 7 days after the problem ended is dropped, and unusual traffic or a known bad address after a day (two for a daily summary). An alert that fails twice is sent on its own from then on, so one that a destination can't take doesn't hold up the others.
 
 Two metrics on port 8081 help you notice: `talam_alert_destinations_failing` and `talam_alerts_waiting`. talam can't alert you when talam-server itself is down, so watch it from outside.
 

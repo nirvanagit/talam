@@ -64,6 +64,14 @@ If the cluster's owner sets `TalamAgent.spec.telemetry.enabled`, the agent reads
 
 The agent opens these connections itself, over plain HTTP, to pod addresses that Kubernetes reports. It follows no redirect, limits time and size, and believes a proxy only about its own pod. The events are evidence for a person, not proof: an intruder who knows the rules can stay under them.
 
+### Known bad addresses
+
+If you add your own ThreatFox key, talam-server downloads ThreatFox's whole list from `threatfox-api.abuse.ch` and compares the outside calls with it itself ([ADR-0018](../decisions/0018-known-bad-addresses.md)). No address your clusters call is sent.
+
+- **The key** is in the `talam-threatfox` Secret, mounted read-only. ThreatFox wants it inside the web address, so talam follows no redirect, sends it only over TLS, and leaves it out of errors, the log, the store and the API.
+- **The list is untrusted.** Its size is limited, only a few fields are kept, and they are shown as text. Someone who can change it can cause a false alert or hide a match, nothing more.
+- With the optional Istio label, the addresses behind outside calls also leave the cluster, to talam-server only.
+
 ## The blast-radius report
 
 The agent reports what each workload could reach if it were taken over ([ADR-0014](../decisions/0014-blast-radius.md)): workload and ServiceAccount names, how they are exposed, and the names of the policies that decide. It reads NetworkPolicies for this, and whether a Kubernetes API token is mounted, never the token. IP addresses of pods stay in the cluster.
@@ -92,7 +100,7 @@ The investigation trace stores and serves the prompts and tool results behind ea
 
 Alerts are the one thing talam-server sends about your clusters to somewhere other than the LLM provider ([ADR-0016](../decisions/0016-alerts.md)). Nothing is sent until an administrator adds a destination to the `talam-alerts` Secret.
 
-- **What leaves.** The kind and severity of a problem, the rule or CVE, the names of the cluster and resource, and for unusual traffic up to 5 of the addresses called. With `hideNames` only the kind, severity, rule, CVE and the release to upgrade to, times, and a link with an incident number. Never evidence, configuration or LLM text.
+- **What leaves.** The kind and severity of a problem, the rule or CVE, the names of the cluster and resource, and for unusual traffic and known bad addresses up to 5 of the addresses called. With `hideNames` only the kind, severity, rule, CVE and the release to upgrade to, times, and a link with an incident number. Never evidence, configuration or LLM text.
 - **Credentials.** A Slack address, a PagerDuty key and a mail password are all in that Secret, mounted read-only. The console, the REST API and the log never show them, not even in an error. Whoever can edit the Secret decides where alerts go.
 - **Encrypted only.** HTTPS or SMTP over TLS, with the certificate checked. Redirects aren't followed.
 - **Text from a cluster is untrusted.** Whoever controls a workload chooses some of the names in an alert. Control characters are removed, and a name can't mention people in Slack or hide a link behind other text. Addresses that a workload called aren't clickable in Slack and email.

@@ -35,10 +35,13 @@ type Config struct {
 	Type Type `json:"type"`
 
 	// What to send. Incidents is the least urgent severity, or "none".
-	Incidents string   `json:"incidents,omitempty"`
-	Exploited *bool    `json:"exploited,omitempty"`
-	Traffic   bool     `json:"traffic,omitempty"`
-	Clusters  []string `json:"clusters,omitempty"`
+	Incidents string `json:"incidents,omitempty"`
+	Exploited *bool  `json:"exploited,omitempty"`
+	// Threats is calls to an address that is, with some certainty, an
+	// attacker's own. Traffic is every other unusual call.
+	Threats  *bool    `json:"threats,omitempty"`
+	Traffic  bool     `json:"traffic,omitempty"`
+	Clusters []string `json:"clusters,omitempty"`
 	// When is "immediately" or "daily HH:MM", in UTC.
 	When string `json:"when,omitempty"`
 	// HideNames leaves out clusters, namespaces, resources and addresses.
@@ -109,12 +112,15 @@ func Parse(raw []byte) (Config, error) {
 	if c.Incidents != noIncidents && !slices.Contains(severities, c.Incidents) {
 		return c, errors.New("incidents must be critical, warning, info or none")
 	}
+	yes := true
 	if c.Exploited == nil {
-		yes := true
 		c.Exploited = &yes
 	}
-	if c.Incidents == noIncidents && !*c.Exploited && !c.Traffic {
-		return c, errors.New("nothing to send: incidents, exploited and traffic are all off")
+	if c.Threats == nil {
+		c.Threats = &yes
+	}
+	if c.Incidents == noIncidents && !*c.Exploited && !*c.Threats && !c.Traffic {
+		return c, errors.New("nothing to send: incidents, exploited, threats and traffic are all off")
 	}
 	if len(c.Clusters) == 0 {
 		c.Clusters = []string{allClusters}
@@ -250,6 +256,8 @@ func (c Config) wants(a Alert) bool {
 		return is >= 0 && is <= least
 	case KindExploited:
 		return *c.Exploited
+	case KindThreat:
+		return *c.Threats
 	case KindTraffic:
 		return c.Traffic
 	}

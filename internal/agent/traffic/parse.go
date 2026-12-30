@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/netip"
 	"strconv"
 	"strings"
 
@@ -19,6 +20,10 @@ const (
 	connectionsMetric = "istio_tcp_connections_opened_total"
 	maxLine           = 64 << 10
 	maxName           = 253
+
+	// addressLabel is a label the mesh's owner can have Istio add: the
+	// address of a call to something the mesh doesn't know (ADR-0018).
+	addressLabel = "talam_outside_address"
 )
 
 // key is a pair and which of its two proxies counted it.
@@ -31,6 +36,11 @@ type key struct {
 // made-up proxy can't push out what the others say.
 const maxPerProxy = 500
 
+// maxAddresses is how many of them can be kept apart only by their outside
+// address, so a pod that calls the whole internet still has room for the
+// rest. Beyond that, calls count without their address.
+const maxAddresses = 300
+
 // parse adds up the counters in a proxy's Prometheus output by pair. A pair
 // that isn't in last is left out, and cut is true, once there are
 // maxPerProxy; any pair is once there are twice as many.
@@ -40,6 +50,7 @@ const maxPerProxy = 500
 // make up who called it.
 func parse(r io.Reader, p mesh.Proxy, last map[key]mesh.TrafficCounts) (out map[key]mesh.TrafficCounts, cut bool, err error) {
 	out = map[key]mesh.TrafficCounts{}
+	addresses := 0
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 4096), maxLine)
 	for sc.Scan() {
@@ -57,6 +68,15 @@ func parse(r io.Reader, p mesh.Proxy, last map[key]mesh.TrafficCounts) (out map[
 			continue
 		}
 		c, have := out[k]
+		if host, address := mesh.SplitOutside(k.Outside); address != "" && !have {
+			if _, before := last[k]; addresses >= 2*maxAddresses || !before && addresses >= maxAddresses {
+				cut = true
+				k.Outside = host
+				c, have = out[k]
+			} else {
+				addresses++
+			}
+		}
 		if _, before := last[k]; !have && (len(out) >= 2*maxPerProxy || !before && len(out) >= maxPerProxy) {
 			cut = true
 			continue
@@ -126,8 +146,13 @@ func keyFrom(l map[string]string, p mesh.Proxy) (key, bool) {
 		}
 		// The host the caller asked for: a ServiceEntry's, or anything else
 		// if the mesh lets unknown hosts through.
+		// A made-up host must not look like one with an address.
+		host, _, _ = strings.Cut(host, " ")
 		if pair.Outside = host; host == "" {
 			pair.Outside = "unknown"
+		}
+		if a, err := netip.ParseAddrPort(l[addressLabel]); err == nil {
+			pair.Outside = mesh.OutsideAt(pair.Outside, a.String())
 		}
 		return key{pair, true}, true
 	}
