@@ -42,19 +42,39 @@ spec:
               properties:
                 provider:
                   type: string
-                  enum: ["anthropic", "openai-compatible", "claude-cli"]
+                  enum: ["anthropic", "amazon-bedrock", "google-vertex", "openai-compatible", "claude-cli"]
                   description: >-
-                    "anthropic" calls api.anthropic.com directly. "openai-compatible"
+                    "anthropic" calls api.anthropic.com, or baseURL. "amazon-bedrock"
+                    and "google-vertex" use the managed services of AWS and Google
+                    Cloud (ADR-0022). "openai-compatible"
                     calls any OpenAI chat-completions-shaped endpoint (baseURL
                     required) — for a self-hosted model on air-gapped clusters.
                     "claude-cli" shells out to a local claude binary; local-dev only,
                     do not use in a cluster deployment.
                 model:
                   type: string
-                  description: Model identifier passed to the provider, e.g. claude-sonnet-5.
+                  description: >-
+                    Model identifier as the provider spells it, e.g. claude-sonnet-5,
+                    or global.anthropic.claude-sonnet-5 on Bedrock. Required for
+                    amazon-bedrock and google-vertex.
                 baseURL:
                   type: string
-                  description: Required for openai-compatible; ignored otherwise.
+                  description: >-
+                    Required for openai-compatible. For the others, an address to
+                    use instead of the provider's public one; for anthropic it
+                    ends before /v1, and apiKeySecretRef is then required. Ignored for claude-cli.
+                region:
+                  type: string
+                  maxLength: 63
+                  pattern: '^[a-z0-9]+(-[a-z0-9]+)*$'
+                  description: >-
+                    For amazon-bedrock, the AWS region; default AWS_REGION in
+                    talam-server's environment. For google-vertex, a region,
+                    "us", "eu" or "global", the default.
+                project:
+                  type: string
+                  maxLength: 100
+                  description: Google Cloud project ID. Required for google-vertex.
                 callsPerDay:
                   type: integer
                   minimum: 0
@@ -76,7 +96,10 @@ spec:
                   description: Time zone of schedule and of callsPerDay's day, such as Europe/Berlin. Default UTC.
                 apiKeySecretRef:
                   type: object
-                  description: Secret (same namespace) holding the provider credential.
+                  description: >-
+                    Secret (same namespace) holding the provider credential.
+                    Without it, amazon-bedrock and google-vertex use the cloud
+                    identity of talam-server's service account.
                   properties:
                     name: { type: string }
                     key:

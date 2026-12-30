@@ -48,7 +48,7 @@ func (o *OpenAICompatible) Complete(ctx context.Context, system, user string) (s
 	if o.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+o.APIKey)
 	}
-	resp, err := client.Do(req)
+	resp, err := doOnce(client, req)
 	if err != nil {
 		return "", err
 	}

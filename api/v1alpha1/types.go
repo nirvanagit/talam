@@ -148,6 +148,7 @@ func (in *TalamAgentList) DeepCopyObject() runtime.Object {
 // model the fleet uses.
 type ModelBindingSpec struct {
 	// Provider selects the wire protocol: "anthropic" (default, api.anthropic.com),
+	// "amazon-bedrock", "google-vertex" (ADR-0022),
 	// "openai-compatible" (any OpenAI-chat-completions-shaped endpoint, e.g. a
 	// self-hosted model for air-gapped clusters — see docs/components/server/README.md),
 	// or "claude-cli" (shells out to a local `claude` binary; local-dev only).
@@ -160,6 +161,11 @@ type ModelBindingSpec struct {
 	// openai-compatible; ignored for claude-cli.
 	BaseURL string `json:"baseURL,omitempty"`
 
+	// Region is the cloud region for amazon-bedrock and google-vertex, and
+	// Project the Google Cloud project.
+	Region  string `json:"region,omitempty"`
+	Project string `json:"project,omitempty"`
+
 	// CallsPerDay is the most LLM calls in a calendar day (ADR-0019). Unset
 	// means the server's -llm-calls-per-day; 0 makes none.
 	CallsPerDay *int64 `json:"callsPerDay,omitempty"`
@@ -171,7 +177,8 @@ type ModelBindingSpec struct {
 	TimeZone string `json:"timeZone,omitempty"`
 
 	// APIKeySecretRef points at a Secret in the same namespace holding the
-	// provider credential. Ignored for claude-cli.
+	// provider credential. Without it, amazon-bedrock and google-vertex use the
+	// cloud identity of talam-server's service account. Ignored for claude-cli.
 	APIKeySecretRef *SecretKeyRef `json:"apiKeySecretRef,omitempty"`
 }
 

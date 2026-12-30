@@ -115,7 +115,7 @@ Where alerts go, and whether they arrive.
 | Feature | Out of the box | To change it |
 |---|---|---|
 | Finding broken configuration | On, every 30 seconds | [`scan.schedule`](configuration.md#an-agent-one-per-cluster-talamagent) |
-| Explanations and drafted fixes | On once you add an LLM key and a `ModelBinding`, at most 100 calls a day | [`ModelBinding`](configuration.md#the-llm-modelbinding) |
+| Explanations and drafted fixes | On once you add a `ModelBinding` and a key or cloud role for [your LLM provider](llm-providers.md), at most 100 calls a day | [`ModelBinding`](configuration.md#the-llm-modelbinding) |
 | Vulnerable versions | On, if the server can reach the internet | [`-advisories`](configuration.md#talam-server-flags) |
 | Blast radius | On | |
 | Policies | **Off** until you apply some | [`TalamPolicy`](configuration.md#policies-talampolicy) |
@@ -141,7 +141,7 @@ Where alerts go, and whether they arrive.
 
 | To | What | Turn it off |
 |---|---|---|
-| Your LLM provider | The evidence of each incident: resource names and the settings involved. Never Secrets. If your monitoring [sends alerts to talam](incoming-alerts.md), also their labels and annotations. If you add an [`MCPServer`](configuration.md#more-tools-for-the-llm-mcpserver), also what its tools return | Don't add a key, or [host the model yourself](configuration.md#the-llm-modelbinding) |
+| Your LLM provider | The evidence of each incident: resource names and the settings involved. Never Secrets. If your monitoring [sends alerts to talam](incoming-alerts.md), also their labels and annotations. If you add an [`MCPServer`](configuration.md#more-tools-for-the-llm-mcpserver), also what its tools return | Don't add a `ModelBinding`, or [host the model yourself](configuration.md#the-llm-modelbinding) |
 | Public vulnerability lists | Nothing about you. Whole lists are downloaded and compared locally | `-advisories=false` |
 | ThreatFox | Your key, to download its list. Never an address that you call | Don't add a key |
 | Your alert destinations | The problem and the resource's name, no LLM text | `hideNames`, or no destination |

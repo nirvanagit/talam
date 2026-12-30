@@ -47,7 +47,7 @@ Everything has a default except the connection between agent and server, and the
 | Mesh | Istio with sidecars and gateways | Linkerd and others |
 | Istio ambient mode | Partly: `istio.workload.in-mesh` recognizes it, and the blast radius shows what it can't work out as "unknown" | The mTLS analyzer and the traffic watch |
 | Clusters | Many, each with one agent, reporting to one server | |
-| LLM | Anthropic, or any endpoint with OpenAI's chat completions API, such as a model you host | |
+| LLM | [Anthropic, Amazon Bedrock, Google Vertex AI, Microsoft Foundry](llm-providers.md), or any endpoint with OpenAI's chat completions API, such as a model you host | Entra ID for Azure |
 | Alerts | Slack, PagerDuty, email, signed webhook | |
 | Applying fixes | By your own tools, through `talamctl` or the REST API | talam never applies a fix ([why](decisions/0007-agent-never-applies-remediation.md)) |
 
@@ -107,10 +107,12 @@ spec:
 
 | `spec` field | Default | What it does |
 |---|---|---|
-| `provider` | required | `anthropic`, `openai-compatible`, or `claude-cli` (only when you run talam-server on your own machine) |
-| `model` | `claude-sonnet-5` for `anthropic` | The model's name, as the provider spells it |
-| `baseURL` | | Address of an `openai-compatible` endpoint, and required for one. talam adds `/chat/completions` |
-| `apiKeySecretRef` | | Secret and key that hold the credential. For a Secret with another name than `talam-llm-credentials`, also [change the server's Role](api/crds.md#modelbinding) |
+| `provider` | required | `anthropic`, `amazon-bedrock`, `google-vertex`, `openai-compatible`, or `claude-cli` (only when you run talam-server on your own machine). [Which one fits](llm-providers.md) |
+| `model` | `claude-sonnet-5` for `anthropic` | The model's name, as the provider spells it. Required for `amazon-bedrock` and `google-vertex` |
+| `region` | `global` for `google-vertex`; `AWS_REGION`, if the server has it, for `amazon-bedrock` | The cloud region of those two |
+| `project` | | Google Cloud project ID, required for `google-vertex` |
+| `baseURL` | the provider's public address | Another address for the provider. Required for `openai-compatible`, where talam adds `/chat/completions`. For `anthropic` it adds `/v1/messages`, so leave `/v1` out, and `apiKeySecretRef` is then required |
+| `apiKeySecretRef` | | Secret and key that hold the credential. Leave it out to use the [cloud identity](llm-providers.md#amazon-bedrock) of talam-server's service account with `amazon-bedrock` or `google-vertex`. For a Secret with another name than `talam-llm-credentials`, also [change the server's Role](api/crds.md#modelbinding) |
 | `callsPerDay` | `100` | Most LLM calls a day for all clusters together; `0` makes none ([more](cost-and-schedules.md)) |
 | `schedule` | as soon as an incident opens | Cron expression for when to ask about new incidents |
 | `timeZone` | UTC | Time zone of `schedule`, and of the day that `callsPerDay` counts |
@@ -301,7 +303,7 @@ All in `talam-system`. Create them with `kubectl create`, not `apply`, which cop
 | `talam-agent-tokens` | server | One per cluster: its token's hash | Yes |
 | `talam-api-tokens` | server | One per person or system: roles, clusters and token hash | Yes |
 | `talam-agent-credentials` | each agent | `token`, `ca.crt` | Yes. The name is up to you, in `telltale.credentialsSecret` |
-| `talam-llm-credentials` | server | `apiKey` | For explanations |
+| `talam-llm-credentials` | server | `apiKey`, or [one per provider](llm-providers.md#keep-several-keys-and-switch-between-them) | For explanations, unless a cloud role is used |
 | `talam-alerts` | server | One per destination | For alerts |
 | `talam-threatfox` | server | `key` | For [known bad addresses](threatfox.md) |
 | `talam-mcp-*` | agent | `token` | For an `MCPServer` with a token |

@@ -26,6 +26,7 @@ ADRs capture *why*, not *what* — the "what" lives in [`architecture/`](../arch
 | [ADR-0018](0018-known-bad-addresses.md) | Outside calls are compared with ThreatFox's list, on the server and with the user's own key | Accepted | [server](../components/server/README.md), [agent](../components/agent/README.md), [security-model](../concepts/security-model.md); extends [ADR-0015](0015-traffic-watch.md) |
 | [ADR-0019](0019-llm-limits-and-schedules.md) | LLM calls have a daily limit, and checks can follow a schedule | Accepted | [server](../components/server/README.md), [agent](../components/agent/README.md), [operator](../components/operator/README.md); extends [ADR-0002](0002-deterministic-analyzers-then-llm.md) |
 | [ADR-0020](0020-diagnose-incoming-alerts.md) | Alerts from other systems are matched to incidents in code, and the LLM judges the match | Accepted | [server](../components/server/README.md), [security-model](../concepts/security-model.md) |
+| [ADR-0022](0022-managed-llm-services.md) | Managed LLM services are providers of their own, and can be used without a stored key | Accepted | [server](../components/server/README.md), [security-model](../concepts/security-model.md); extends [ADR-0002](0002-deterministic-analyzers-then-llm.md) |
 
 ## Template
 

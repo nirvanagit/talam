@@ -42,6 +42,7 @@ For a new page, add it to `pages.go`, which is also the website's menu. "Related
 - [`configuration.md`](configuration.md) — everything you can configure, and what is supported
 - [`alerts.md`](alerts.md) — send urgent problems to Slack, PagerDuty, email or a webhook
 - [`incoming-alerts.md`](incoming-alerts.md) — let Alertmanager or Grafana ask talam for the cause of an alert
+- [`llm-providers.md`](llm-providers.md) — use Anthropic, Amazon Bedrock, Google Vertex AI, Azure, OpenAI or your own model
 - [`cost-and-schedules.md`](cost-and-schedules.md) — limit LLM calls, and choose when talam scans, downloads and explains
 - [`guides.md`](guides.md) — kubectl recipes and quick reference
 - [`roadmap.md`](roadmap.md) — what each release has, and what is planned
