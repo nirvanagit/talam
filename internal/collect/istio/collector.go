@@ -28,6 +28,7 @@ var (
 	gvrServices         = schema.GroupVersionResource{Version: "v1", Resource: "services"}
 	gvrNetworkPolicies  = schema.GroupVersionResource{Group: "networking.k8s.io", Version: "v1", Resource: "networkpolicies"}
 	gvrEndpoints        = schema.GroupVersionResource{Version: "v1", Resource: "endpoints"}
+	gvrNodes            = schema.GroupVersionResource{Version: "v1", Resource: "nodes"}
 	gvrPods             = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
 	gvrDestinationRules = schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "destinationrules"}
 	gvrVirtualServices  = schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "virtualservices"}
@@ -41,6 +42,9 @@ var (
 type Collector struct {
 	client  dynamic.Interface
 	cluster string
+	// ServerVersion asks the API server for its version, which the dynamic
+	// client can't. Without it the version isn't reported.
+	ServerVersion func() (string, error)
 }
 
 func NewCollector(client dynamic.Interface, clusterName string) *Collector {
@@ -107,6 +111,18 @@ func (c *Collector) Snapshot(ctx context.Context) (*mesh.MeshSnapshot, error) {
 		return nil, err
 	}
 
+	// Which Kubernetes versions run (ADR-0017). Of a node, only its kubelet's
+	// version is kept.
+	c.optional(ctx, snap, gvrNodes, func(u *unstructured.Unstructured) {
+		components[mesh.MeshComponent{Component: mesh.ComponentKubelet, ImageTag: versionTag(nestedString(u, "status", "nodeInfo", "kubeletVersion"))}]++
+	})
+	if c.ServerVersion != nil {
+		if v, err := c.ServerVersion(); err != nil {
+			c.unavailable(snap, "version", err)
+		} else {
+			components[mesh.MeshComponent{Component: mesh.ComponentKubernetes, ImageTag: versionTag(v)}]++
+		}
+	}
 	snap.Components = sortedComponents(components)
 
 	if err := c.each(ctx, gvrDestinationRules, func(u *unstructured.Unstructured) {
@@ -273,11 +289,15 @@ func (c *Collector) each(ctx context.Context, gvr schema.GroupVersionResource, f
 // recorded in snap.Unavailable rather than returned.
 func (c *Collector) optional(ctx context.Context, snap *mesh.MeshSnapshot, gvr schema.GroupVersionResource, fn func(*unstructured.Unstructured)) {
 	if err := c.each(ctx, gvr, fn); err != nil {
-		if snap.Unavailable == nil {
-			snap.Unavailable = map[string]string{}
-		}
-		snap.Unavailable[gvr.Resource] = err.Error()
+		c.unavailable(snap, gvr.Resource, err)
 	}
+}
+
+func (c *Collector) unavailable(snap *mesh.MeshSnapshot, what string, err error) {
+	if snap.Unavailable == nil {
+		snap.Unavailable = map[string]string{}
+	}
+	snap.Unavailable[what] = err.Error()
 }
 
 // isEmptyList reports whether a decoded YAML field is absent or an empty list.

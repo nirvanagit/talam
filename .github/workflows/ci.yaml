@@ -30,6 +30,8 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin main:refs/remotes/origin/main
           make proto-breaking
+      - name: the console's script parses
+        run: node --check internal/server/ui/dist/app.js
       - name: vet
         run: go vet ./...
       - name: test

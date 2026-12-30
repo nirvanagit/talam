@@ -96,11 +96,11 @@ func TestExploitedIsGoneOnlyIfItIsRuledOut(t *testing.T) {
 		"out of date": {stale, good, true, false}, "not reported": {silent, good, true, false}, "not watching": {c("1.30.4"), good, false, false},
 	} {
 		sec := api.SecurityStatus{Watching: tc.watching, Clusters: []api.ClusterSecurity{tc.c}}
-		if got := exploitedGone(tc.st, sec, "c1", cve); got != tc.want {
+		if got := exploitedGone(tc.st, sec, alerts.Alert{Cluster: "c1", Rule: cve}); got != tc.want {
 			t.Errorf("%s: %v", name, got)
 		}
 	}
-	if exploitedGone(good, api.SecurityStatus{Watching: true}, "c1", cve) {
+	if exploitedGone(good, api.SecurityStatus{Watching: true}, alerts.Alert{Cluster: "c1", Rule: cve}) {
 		t.Error("an unknown cluster is rid of it")
 	}
 }

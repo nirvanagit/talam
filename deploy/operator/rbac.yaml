@@ -40,7 +40,7 @@ rules:
   # operator creates (internal/operator/reconciler.go ensureRBAC) — required
   # by the RBAC escalation check, not used directly by the operator itself.
   - apiGroups: [""]
-    resources: ["namespaces", "services", "pods", "endpoints"]
+    resources: ["namespaces", "services", "pods", "endpoints", "nodes"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["networking.k8s.io"]
     resources: ["networkpolicies"]

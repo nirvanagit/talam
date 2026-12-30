@@ -70,7 +70,7 @@ func lab(t *testing.T) *mesh.MeshSnapshot {
 	}})
 	kinds := map[schema.GroupVersionResource]string{}
 	for _, k := range []struct{ group, resource, kind string }{
-		{"", "namespaces", "Namespace"}, {"", "services", "Service"}, {"", "pods", "Pod"}, {"", "endpoints", "Endpoints"}, {"", "serviceaccounts", "ServiceAccount"},
+		{"", "namespaces", "Namespace"}, {"", "services", "Service"}, {"", "pods", "Pod"}, {"", "nodes", "Node"}, {"", "endpoints", "Endpoints"}, {"", "serviceaccounts", "ServiceAccount"},
 		{"networking.k8s.io", "networkpolicies", "NetworkPolicy"},
 		{"networking.istio.io", "destinationrules", "DestinationRule"}, {"networking.istio.io", "virtualservices", "VirtualService"},
 		{"networking.istio.io", "gateways", "Gateway"}, {"networking.istio.io", "serviceentries", "ServiceEntry"},

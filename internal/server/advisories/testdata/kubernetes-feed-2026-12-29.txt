@@ -1,0 +1,320 @@
+CVE-2026-153061 other software
+CVE-2026-153060 other software
+CVE-2026-153059 other software
+CVE-2026-150035 other software
+CVE-2026-153332 other software
+CVE-2026-126533
+  kubernetes: 1.37.0 to before 1.37.4
+  kubernetes: 1.36.0 to before 1.36.8
+  kubernetes: start to before 1.35.12
+CVE-2026-124275
+  kubernetes: 1.37.0 to before 1.37.4
+  kubernetes: 1.36.0 to before 1.36.8
+  kubernetes: start to before 1.35.12
+CVE-2026-116472
+  ingress-nginx: unreadable, up to 1.15.0
+CVE-2026-76654
+  kubelet: start to before 1.34.12
+  kubelet: start to before 1.35.9
+  kubelet: start to before 1.36.5
+  kubelet: 1.37.0 to before 1.37.1
+CVE-2026-2270
+  kubernetes: start to before 1.34.12
+  kubernetes: start to before 1.35.9
+  kubernetes: start to before 1.36.5
+  kubernetes: 1.37.0 to before 1.37.1
+CVE-2026-19444 other software
+CVE-2026-3865
+  any: unreadable, up to 1.20.0
+CVE-2026-4342
+  ingress-nginx: start to before 1.13.9
+  ingress-nginx: start to before 1.14.5
+  ingress-nginx: start to before 1.15.1
+CVE-2026-3864
+  nobody named: in words
+CVE-2026-3288
+  ingress-nginx: start to before 1.13.8
+  ingress-nginx: start to before 1.14.4
+  ingress-nginx: start to before 1.15.0
+CVE-2025-15566
+  ingress-nginx: start to before 1.12.5
+  ingress-nginx: start to before 1.13.1
+CVE-2026-24514
+  ingress-nginx: start to before 1.13.7
+  ingress-nginx: start to before 1.14.3
+CVE-2026-24513
+  ingress-nginx: start to before 1.13.7
+  ingress-nginx: start to before 1.14.3
+CVE-2026-24512
+  ingress-nginx: start to before 1.13.7
+  ingress-nginx: start to before 1.14.3
+CVE-2026-1580
+  ingress-nginx: start to before 1.13.7
+  ingress-nginx: start to before 1.14.3
+CVE-2025-14269 other software
+CVE-2025-13281
+  kubernetes: start to before 1.30.15
+  kubernetes: start to before 1.31.15
+  kubernetes: start to before 1.32.10
+  kubernetes: start to before 1.33.6
+  kubernetes: start to before 1.34.2
+CVE-2025-9708 other software
+CVE-2025-7445 other software
+CVE-2025-5187
+  kubernetes: start to before 1.31.12
+  kubernetes: start to before 1.32.8
+  kubernetes: start to before 1.33.4
+CVE-2025-7342 other software
+CVE-2025-4563
+  kubernetes: 1.32.0 to before 1.32.6
+  kubernetes: 1.33.0 to before 1.33.2
+CVE-2025-24514
+  ingress-nginx: start to before 1.11.0
+  ingress-nginx: 1.11.0 to before 1.11.5
+  ingress-nginx: 1.12.0 to before 1.12.1
+CVE-2025-24513
+  ingress-nginx: start to before 1.11.0
+  ingress-nginx: 1.11.0 to before 1.11.5
+  ingress-nginx: 1.12.0 to before 1.12.1
+CVE-2025-1974
+  ingress-nginx: start to before 1.11.0
+  ingress-nginx: 1.11.0 to before 1.11.5
+  ingress-nginx: 1.12.0 to before 1.12.1
+CVE-2025-1098
+  ingress-nginx: start to before 1.11.0
+  ingress-nginx: 1.11.0 to before 1.11.5
+  ingress-nginx: 1.12.0 to before 1.12.1
+CVE-2025-1097
+  ingress-nginx: start to before 1.11.0
+  ingress-nginx: 1.11.0 to before 1.11.5
+  ingress-nginx: 1.12.0 to before 1.12.1
+CVE-2025-1767
+  any: in words
+CVE-2025-0426
+  kubelet: 1.32.0 to before 1.32.2
+  kubelet: 1.31.0 to before 1.31.6
+  kubelet: 1.30.0 to before 1.30.10
+CVE-2024-9042
+  any: 1.32.0 to before 1.32.1
+  any: 1.31.0 to before 1.31.5
+  any: 1.30.0 to before 1.30.9
+  any: start to before 1.29.13
+CVE-2024-10220
+  kubelet: 1.30.0 to before 1.30.3
+  kubelet: 1.29.0 to before 1.29.7
+  kubelet: start to before 1.28.12
+CVE-2024-9594 other software
+CVE-2024-9486 other software
+CVE-2024-7646
+  ingress-nginx: start to before 1.11.2
+  ingress-nginx: start to before 1.10.4
+CVE-2024-7598
+  kubernetes: in words
+CVE-2024-5321
+  kubelet: start to before 1.27.16
+  kubelet: start to before 1.28.12
+  kubelet: start to before 1.29.7
+  kubelet: start to before 1.30.3
+CVE-2024-3744 other software
+CVE-2024-3177
+  kubernetes: 1.29.0 to before 1.29.4
+  kubernetes: 1.28.0 to before 1.28.9
+  kubernetes: start to before 1.27.13
+CVE-2023-5528
+  kubelet: start to before 1.28.4
+  kubelet: start to before 1.27.8
+  kubelet: start to before 1.26.11
+  kubelet: start to before 1.25.16
+CVE-2023-5044
+  ingress-nginx: start to before 1.9.0
+CVE-2023-5043
+  ingress-nginx: start to before 1.9.0
+CVE-2022-4886
+  ingress-nginx: start to before 1.8.0
+CVE-2023-3955
+  kubelet: start to before 1.28.1
+  kubelet: start to before 1.27.5
+  kubelet: start to before 1.26.8
+  kubelet: start to before 1.25.13
+  kubelet: start to before 1.24.17
+CVE-2023-3893 other software
+CVE-2023-3676
+  kubelet: start to before 1.28.1
+  kubelet: start to before 1.27.5
+  kubelet: start to before 1.26.8
+  kubelet: start to before 1.25.13
+  kubelet: start to before 1.24.17
+CVE-2023-2431
+  any: 1.27.0 to before 1.27.2
+  any: 1.26.0 to before 1.26.5
+  any: 1.25.0 to before 1.25.10
+  any: start to before 1.24.14
+CVE-2023-2728
+  kubernetes: 1.27.0 to before 1.27.3
+  kubernetes: 1.26.0 to before 1.26.6
+  kubernetes: 1.25.0 to before 1.25.11
+  kubernetes: start to before 1.24.15
+CVE-2023-2727
+  kubernetes: 1.27.0 to before 1.27.3
+  kubernetes: 1.26.0 to before 1.26.6
+  kubernetes: 1.25.0 to before 1.25.11
+  kubernetes: start to before 1.24.15
+CVE-2023-2878 other software
+CVE-2022-3294
+  kubernetes: start to before 1.25.4
+  kubernetes: start to before 1.24.8
+  kubernetes: start to before 1.23.14
+  kubernetes: start to before 1.22.16
+CVE-2022-3162
+  kubernetes: start to before 1.25.4
+  kubernetes: start to before 1.24.8
+  kubernetes: start to before 1.23.14
+  kubernetes: start to before 1.22.16
+CVE-2022-3172
+  kubernetes: 1.25.0 to before 1.25.1
+  kubernetes: 1.24.0 to before 1.24.5
+  kubernetes: 1.23.0 to before 1.23.11
+  kubernetes: 1.22.0 to before 1.22.14
+  kubernetes: start to before 1.21.15
+CVE-2021-25749
+  kubelet: 1.20.0 to before 1.22.0
+  kubelet: 1.22.0 to before 1.22.14
+  kubelet: 1.23.0 to before 1.23.11
+  kubelet: 1.24.0 to before 1.24.5
+CVE-2021-25748
+  ingress-nginx: start to before 1.2.1
+CVE-2021-25746
+  ingress-nginx: start to before 1.2.0
+CVE-2021-25745
+  ingress-nginx: start to before 1.2.0
+CVE-2021-25742
+  ingress-nginx: 1.0.0 to before 1.0.1
+  ingress-nginx: start to before 0.49.1
+CVE-2021-25741
+  any: 1.22.0 to before 1.22.2
+  any: 1.21.0 to before 1.21.5
+  any: 1.20.0 to before 1.20.11
+  any: start to before 1.19.15
+CVE-2020-8561
+  kubernetes: in words
+CVE-2021-25740
+  any: in words
+CVE-2021-25737
+  any: 1.21.0 to before 1.21.1
+  any: 1.20.0 to before 1.20.7
+  any: 1.19.0 to before 1.19.11
+  any: 1.16.0 to before 1.18.19
+CVE-2020-8562
+  any: in words
+CVE-2021-3121
+  kubernetes: unreadable, up to 1.21.0
+CVE-2021-25735
+  kubernetes: 1.20.0 to before 1.20.6
+  kubernetes: 1.19.0 to before 1.19.10
+  kubernetes: start to before 1.18.18
+CVE-2020-8554
+  any: in words
+CVE-2020-8566
+  any: 1.19.0 to before 1.19.3
+  any: 1.18.0 to before 1.18.10
+  any: 1.17.0 to before 1.17.13
+CVE-2020-8565
+  any: 1.19.0 to before 1.19.6
+  any: 1.18.0 to before 1.18.14
+  any: 1.17.0 to before 1.17.16
+CVE-2020-8564
+  any: 1.19.0 to before 1.19.3
+  any: 1.18.0 to before 1.18.10
+  any: 1.17.0 to before 1.17.13
+CVE-2020-8563
+  kubernetes: 1.19.0 to before 1.19.3
+CVE-2020-8557
+  kubelet: 1.18.0 to before 1.18.6
+  kubelet: 1.17.0 to before 1.17.9
+  kubelet: start to before 1.16.13
+CVE-2020-8559
+  kubernetes: 1.18.0 to before 1.18.6
+  kubernetes: 1.17.0 to before 1.17.9
+  kubernetes: 1.16.0 to before 1.16.13
+  kubernetes: start to before 1.16.0
+CVE-2020-8558
+  kubelet: 1.18.0 to before 1.18.4
+  kubelet: 1.17.0 to before 1.17.7
+  kubelet: start to before 1.16.11
+CVE-2020-8555
+  kubernetes: 1.18.0 to before 1.18.1
+  kubernetes: 1.17.0 to before 1.17.5
+  kubernetes: 1.16.0 to before 1.16.9
+  kubernetes: start to before 1.15.12
+CVE-2020-10749
+  kubelet: 1.18.0 to before 1.18.4
+  kubelet: 1.17.0 to before 1.17.7
+  kubelet: start to before 1.16.11
+CVE-2019-11254
+  kubernetes: start to before 1.15.10
+  kubernetes: 1.16.0 to before 1.16.8
+  kubernetes: 1.17.0 to before 1.17.3
+CVE-2020-8552
+  kubernetes: 1.17.0 to before 1.17.3
+  kubernetes: 1.16.0 to before 1.16.7
+  kubernetes: start to before 1.15.10
+CVE-2020-8551
+  kubelet: 1.17.0 to before 1.17.3
+  kubelet: 1.16.0 to before 1.16.7
+  kubelet: 1.15.0 to before 1.15.10
+CVE-2020-8553
+  ingress-nginx: unreadable, up to 0.28.0
+CVE-2019-11251 other software
+CVE-2018-1002102
+  any: unreadable, up to 1.14.0
+CVE-2019-11255
+  kubernetes: unreadable, up to 1.4.0
+CVE-2019-11253
+  any: 1.0.0 to before 1.13.0
+  any: 1.13.0 to before 1.13.12
+  any: 1.14.0 to before 1.14.8
+  any: 1.15.0 to before 1.15.5
+  any: 1.16.0 to before 1.16.2
+CVE-2019-11250
+  kubernetes: unreadable, up to 1.13.0
+CVE-2019-11248
+  kubelet: unreadable, up to 1.15.0
+CVE-2019-11249 other software
+CVE-2019-11247
+  any: 1.7.0 to before 1.13.0
+  any: 1.13.0 to before 1.13.9
+  any: 1.14.0 to before 1.14.5
+  any: 1.15.0 to before 1.15.2
+CVE-2019-11245
+  kubelet: 1.13.6 to before 1.13.7
+  kubelet: 1.14.2 to before 1.14.3
+CVE-2019-11243
+  any: unreadable, up to 1.15.0
+CVE-2019-11244 other software
+CVE-2019-1002100
+  any: 1.0.0 to before 1.11.0
+  any: 1.11.0 to before 1.11.8
+  any: 1.12.0 to before 1.12.6
+  any: 1.13.0 to before 1.13.4
+CVE-2018-1002105
+  any: 1.0.0 to before 1.10.0
+  any: 1.10.0 to before 1.10.11
+  any: 1.11.0 to before 1.11.5
+  any: 1.12.0 to before 1.12.3
+CVE-2018-1002101
+  nobody named: in words
+CVE-2018-1002100 other software
+CVE-2017-1002102
+  any: 1.3.0 to before 1.7.0
+  any: 1.7.0 to before 1.7.14
+  any: 1.8.0 to before 1.8.9
+  any: 1.9.0 to before 1.9.4
+CVE-2017-1002101
+  any: 1.3.0 to before 1.7.0
+  any: 1.7.0 to before 1.7.14
+  any: 1.8.0 to before 1.8.9
+  any: 1.9.0 to before 1.9.4
+CVE-2017-1002100
+  nobody named: in words
+CVE-2017-1000056
+  any: unreadable, up to 1.5.0

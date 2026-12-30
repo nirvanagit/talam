@@ -1982,7 +1982,9 @@ func (x *InventoryReport) GetComponents() []*MeshComponent {
 type MeshComponent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// "control-plane", "sidecar", "gateway" (a proxy with no application next
-	// to it: gateways and waypoints) or "ztunnel".
+	// to it: gateways and waypoints) or "ztunnel". Only if
+	// "inventory.kubernetes.v1" was accepted (ADR-0017), also "kubernetes" (the
+	// API server's version), "kubelet" (pods counts nodes) or "ingress-nginx".
 	Component string `protobuf:"bytes,1,opt,name=component,proto3" json:"component,omitempty"`
 	// The image's tag, verbatim, e.g. "1.30.3-distroless". Empty if the pod
 	// names its image by digest only.

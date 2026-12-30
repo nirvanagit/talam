@@ -78,7 +78,8 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 - [x] Unusual traffic from Envoy's own counters, recorded and never blocked ([ADR-0015](decisions/0015-traffic-watch.md))
 - [ ] Traffic counts in ambient mode (ztunnel and waypoints)
 - [ ] Mark an event as expected
-- [ ] Other images, and more sources
+- [x] Kubernetes and ingress-nginx versions, and how likely each vulnerability is to be attacked ([ADR-0017](decisions/0017-more-vulnerability-sources.md))
+- [ ] Other images (OSV.dev)
 
 ### Policies and Compliance ([ADR-0011](decisions/0011-mesh-policies-and-compliance.md))
 - [x] `TalamPolicy` CRD, declared once on the server for the whole fleet

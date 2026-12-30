@@ -55,11 +55,13 @@ func main() {
 	healthAddr := flag.String("health-addr", ":8081", "plain HTTP address for /healthz, /readyz and /metrics")
 	leaderElect := flag.Bool("leader-elect", false, "elect one active replica with a Lease; required when more than one replica shares a store")
 	leaseNamespace := flag.String("leader-elect-namespace", "talam-system", "namespace of the Lease")
-	watchAdvisories := flag.Bool("advisories", true, "read published Istio security bulletins and CISA's known exploited vulnerabilities (ADR-0013); nothing about the fleet is sent")
+	watchAdvisories := flag.Bool("advisories", true, "read published Istio and Kubernetes vulnerabilities, CISA's known exploited ones and EPSS scores (ADR-0013, ADR-0017); nothing about the fleet is sent")
 	advisoryInterval := flag.Duration("advisories-interval", 6*time.Hour, "how often to read them")
 	istioIndex := flag.String("advisories-istio-index-url", advisories.DefaultIstioIndex, "list of Istio's bulletins, as GitHub's git trees API returns it")
 	istioFiles := flag.String("advisories-istio-files-url", advisories.DefaultIstioFiles, "directory the listed bulletins are read from")
 	kevURL := flag.String("advisories-kev-url", advisories.DefaultKEV, "CISA's known exploited vulnerabilities, JSON")
+	kubeCVEURL := flag.String("advisories-kubernetes-url", advisories.DefaultKubernetes, "the Kubernetes project's CVE feed, JSON (ADR-0017); empty turns it off")
+	epssURL := flag.String("advisories-epss-url", advisories.DefaultEPSS, "FIRST's EPSS scores of all CVEs, gzipped CSV (ADR-0017); empty turns them off")
 	trafficLearning := flag.Duration("traffic-learning", 7*24*time.Hour, "how long a cluster's calls are learned before a new one is recorded as unusual (ADR-0015)")
 	alertsDir := flag.String("alerts-dir", "/etc/talam/alerts", "directory with one file per alert destination (ADR-0016); re-read when it changes; without it no alert is sent")
 	consoleURL := flag.String("console-url", "", "https:// address people open the console at, for links in alerts")
@@ -183,7 +185,7 @@ func main() {
 			os.Exit(1)
 		}
 		watcher := &advisories.Watcher{Store: store, Log: log, Interval: *advisoryInterval,
-			IstioIndex: *istioIndex, IstioFiles: *istioFiles, KEV: *kevURL}
+			IstioIndex: *istioIndex, IstioFiles: *istioFiles, KEV: *kevURL, Kubernetes: *kubeCVEURL, EPSS: *epssURL}
 		go watcher.Run(ctx)
 	}
 

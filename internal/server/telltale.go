@@ -404,7 +404,7 @@ func (t *Telltale) awaitHello(ctx context.Context, in <-chan recvResult) (*pb.He
 // server implements. Check IDs are recorded, not negotiated.
 func acceptedCapabilities(offered []string) []string {
 	var out []string
-	for _, c := range []string{telltale.CapReport, telltale.CapPolicy, telltale.CapProbe, telltale.CapTools, telltale.CapFollowUps, telltale.CapInventory, telltale.CapReach, telltale.CapTraffic} {
+	for _, c := range []string{telltale.CapReport, telltale.CapPolicy, telltale.CapProbe, telltale.CapTools, telltale.CapFollowUps, telltale.CapInventory, telltale.CapKubernetes, telltale.CapReach, telltale.CapTraffic} {
 		if slices.Contains(offered, c) {
 			out = append(out, c)
 		}

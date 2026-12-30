@@ -256,7 +256,9 @@ message InventoryReport {
 // mesh software.
 message MeshComponent {
   // "control-plane", "sidecar", "gateway" (a proxy with no application next
-  // to it: gateways and waypoints) or "ztunnel".
+  // to it: gateways and waypoints) or "ztunnel". Only if
+  // "inventory.kubernetes.v1" was accepted (ADR-0017), also "kubernetes" (the
+  // API server's version), "kubelet" (pods counts nodes) or "ingress-nginx".
   string component = 1;
   // The image's tag, verbatim, e.g. "1.30.3-distroless". Empty if the pod
   // names its image by digest only.

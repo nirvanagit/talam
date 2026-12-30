@@ -60,3 +60,23 @@ func TestOversizedInventoryKeepsEveryVersion(t *testing.T) {
 		t.Errorf("got %v", r.Components)
 	}
 }
+
+func TestTooManyKubernetesVersionsAreRefused(t *testing.T) {
+	report := func(component string, n int) *pb.InventoryReport {
+		var c []mesh.MeshComponent
+		for i := range n {
+			c = append(c, mesh.MeshComponent{Component: component, ImageTag: fmt.Sprintf("v1.0.%d", i), Pods: 1})
+		}
+		r := NewInventoryReport(time.Now(), c)
+		r.Nonce = "n"
+		return r
+	}
+	if _, err := InventoryFromProto(report(mesh.ComponentKubelet, maxKubernetesVersions+1)); err == nil {
+		t.Error("accepted")
+	}
+	for component, n := range map[string]int{mesh.ComponentKubelet: maxKubernetesVersions, mesh.ComponentSidecar: maxKubernetesVersions + 1} {
+		if _, err := InventoryFromProto(report(component, n)); err != nil {
+			t.Errorf("%s: %v", component, err)
+		}
+	}
+}

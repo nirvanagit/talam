@@ -3,6 +3,7 @@ package telltale
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -15,6 +16,10 @@ import (
 // maxInventoryString bounds each string of an inventory: an image tag is at
 // most 128 bytes and a Kubernetes name 253.
 const maxInventoryString = 253
+
+// maxKubernetesVersions bounds how many versions of Kubernetes software one
+// cluster may report. Each is compared with every CVE; real clusters run a few.
+const maxKubernetesVersions = 1000
 
 // NewInventoryReport builds a report of which mesh versions a cluster runs
 // (ADR-0013). components must be in a stable order. Version is a hash of the
@@ -40,6 +45,7 @@ func InventoryFromProto(r *pb.InventoryReport) ([]mesh.MeshComponent, error) {
 	if err := r.GetScannedAt().CheckValid(); err != nil {
 		return nil, fmt.Errorf("scanned_at: %w", err)
 	}
+	kube := map[[2]string]bool{}
 	out := make([]mesh.MeshComponent, 0, len(r.GetComponents()))
 	for i, c := range r.GetComponents() {
 		if c.GetComponent() == "" || c.GetPods() == 0 {
@@ -50,11 +56,22 @@ func InventoryFromProto(r *pb.InventoryReport) ([]mesh.MeshComponent, error) {
 				return nil, fmt.Errorf("component %d has a value over %d bytes", i, maxInventoryString)
 			}
 		}
+		if mesh.IsKubernetes(c.GetComponent()) {
+			if kube[[2]string{c.GetComponent(), c.GetImageTag()}] = true; len(kube) > maxKubernetesVersions {
+				return nil, fmt.Errorf("more than %d versions of Kubernetes software", maxKubernetesVersions)
+			}
+		}
 		out = append(out, mesh.MeshComponent{
 			Component: c.GetComponent(), ImageTag: c.GetImageTag(), Namespace: c.GetNamespace(), Workload: c.GetWorkload(), Pods: int(c.GetPods()),
 		})
 	}
 	return out, nil
+}
+
+// DropKubernetes takes the versions of Kubernetes software out of r, for a
+// server that knows only the mesh's.
+func DropKubernetes(r *pb.InventoryReport) {
+	r.Components = slices.DeleteFunc(r.Components, func(c *pb.MeshComponent) bool { return mesh.IsKubernetes(c.GetComponent()) })
 }
 
 // TrimInventoryReport makes r fit in max bytes by adding up the workloads of

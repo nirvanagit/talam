@@ -52,9 +52,9 @@ talam-server can call read-only tools that the agent serves over the connection 
 
 ## What talam-server fetches from the internet
 
-Besides the LLM provider, talam-server reads two public lists over HTTPS, from `api.github.com` and `raw.githubusercontent.com` ([ADR-0013](../decisions/0013-vulnerability-watch.md)). It downloads whole lists and compares them itself, so the requests say nothing about your clusters beyond the server's address and talam's version. `-advisories=false` turns this off, and the addresses can point at a mirror.
+Besides the LLM provider, talam-server reads four public lists over HTTPS, from `api.github.com`, `raw.githubusercontent.com`, `kubernetes.io` and `epss.empiricalsecurity.com` ([ADR-0013](../decisions/0013-vulnerability-watch.md), [ADR-0017](../decisions/0017-more-vulnerability-sources.md)). It downloads whole lists and compares them itself, so the requests say nothing about your clusters beyond the server's address and talam's version. `-advisories=false` turns this off, and the addresses can point at a mirror.
 
-What the lists say is untrusted: talam keeps only the fields it parses, limits their size, shows them as text, and doesn't send them to the LLM. Someone who can change those repositories, or your mirror, can make talam miss or invent a vulnerability; they can't change anything in a cluster.
+What the lists say is untrusted: talam keeps only the fields it parses, limits their size, shows them as text, and doesn't send them to the LLM. Someone who can change those sources, or your mirror, can make talam miss or invent a vulnerability; they can't change anything in a cluster.
 
 The agent reports the image tags of mesh components for this, to talam-server only.
 

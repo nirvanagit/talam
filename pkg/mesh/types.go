@@ -180,6 +180,24 @@ const (
 	ComponentZtunnel      = "ztunnel"
 )
 
+// Kinds of Kubernetes software a cluster runs. They are reported next to the
+// mesh's, in the same MeshComponent.
+const (
+	// ComponentKubernetes has the API server's version. The controller
+	// manager and the scheduler are taken to have it too: a managed cluster
+	// doesn't show theirs.
+	ComponentKubernetes = "kubernetes"
+	// ComponentKubelet has a node's version, and Pods counts nodes.
+	ComponentKubelet      = "kubelet"
+	ComponentIngressNginx = "ingress-nginx"
+)
+
+// IsKubernetes reports whether a component is Kubernetes software rather
+// than the mesh's.
+func IsKubernetes(component string) bool {
+	return component == ComponentKubernetes || component == ComponentKubelet || component == ComponentIngressNginx
+}
+
 // MeshComponent is one workload's pods running one version of one piece of
 // mesh software. Pods of one workload can run different versions: a pod keeps
 // the proxy it was created with until it is replaced.

@@ -185,6 +185,8 @@ type fakeSources struct {
 	files     map[string]string // dir to content
 	served    map[string]string // overrides what the file host returns
 	kev       string
+	kube      string
+	epss      []byte
 	truncated bool
 	fetched   int
 }
@@ -200,6 +202,10 @@ func (f *fakeSources) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"truncated":%t,"tree":[%s]}`, f.truncated, strings.Join(tree, ","))
 	case r.URL.Path == "/kev":
 		_, _ = io.WriteString(w, f.kev)
+	case r.URL.Path == "/kube":
+		_, _ = io.WriteString(w, f.kube)
+	case r.URL.Path == "/epss":
+		_, _ = w.Write(f.epss)
 	default:
 		f.fetched++
 		dir := strings.Split(strings.TrimPrefix(r.URL.Path, "/files/"), "/")[0]
@@ -220,11 +226,14 @@ func TestWatcher(t *testing.T) {
 	src := &fakeSources{
 		files: map[string]string{one: bulletin(`"1.30.0 to 1.30.3"`, "7", ""), two: bulletin(`"1.30.4"`, "7", "")},
 		kev:   `{"vulnerabilities":[{"cveID":"CVE-2026-1111","dateAdded":"2026-05-02"},{"cveID":"junk"}]}`,
+		kube:  feed("CVE-2026-5001", "kubelet leak", "#### Affected Versions\n- kubelet <= v1.36.2\n"),
+		epss:  epssFile("CVE-2026-5001,0.5,0.99\nCVE-2026-9999,0.1,0.2\n"),
 	}
 	ts := httptest.NewServer(src)
 	defer ts.Close()
 	store := &memStore{}
-	w := &Watcher{Store: store, Log: slog.New(slog.DiscardHandler), IstioIndex: ts.URL + "/index", IstioFiles: ts.URL + "/files/", KEV: ts.URL + "/kev"}
+	w := &Watcher{Store: store, Log: slog.New(slog.DiscardHandler), IstioIndex: ts.URL + "/index", IstioFiles: ts.URL + "/files/", KEV: ts.URL + "/kev",
+		Kubernetes: ts.URL + "/kube", EPSS: ts.URL + "/epss"}
 	ctx := context.Background()
 	check := func(ok bool) State {
 		t.Helper()
@@ -237,6 +246,9 @@ func TestWatcher(t *testing.T) {
 	st := check(true)
 	if len(st.Bulletins) != 2 || len(st.KEV) != 1 || src.fetched != 2 {
 		t.Fatalf("got %d bulletins, %d KEV, %d fetches", len(st.Bulletins), len(st.KEV), src.fetched)
+	}
+	if len(st.Kubernetes) != 1 || len(st.EPSS) != 1 || st.EPSS["CVE-2026-5001"].Score != 0.5 || st.EPSSDate != "2026-12-29" {
+		t.Fatalf("kubernetes = %+v, epss = %+v made on %q", st.Kubernetes, st.EPSS, st.EPSSDate)
 	}
 	// Unchanged files aren't fetched again.
 	if check(true); src.fetched != 2 {
@@ -275,6 +287,27 @@ func TestWatcher(t *testing.T) {
 		t.Errorf("empty KEV list: %d kept, sources %+v", len(st.KEV), st.Sources)
 	}
 	src.kev = `{"vulnerabilities":[{"cveID":"CVE-2026-1111"}]}`
+	kube, epss := src.kube, src.epss
+	src.kube, src.epss = `{"items":[]}`, epss[:len(epss)/2]
+	st = check(false)
+	if len(st.Kubernetes) != 1 || len(st.EPSS) != 1 || st.Sources[SourceKubernetes].Error == "" || st.Sources[SourceEPSS].Error == "" || st.Sources[SourceKEV].Error != "" {
+		t.Errorf("empty feed and cut-off scores: %+v", st.Sources)
+	}
+	src.kube, src.epss = kube, epss
+	// A valid feed that lost most of its entries is cut off, not new.
+	many := map[string]KubeCVE{}
+	for i := range 20 {
+		many[fmt.Sprint(i)] = KubeCVE{}
+	}
+	store.st.Kubernetes = many
+	if st = check(false); len(st.Kubernetes) != 20 || !strings.Contains(st.Sources[SourceKubernetes].Error, "shrank") {
+		t.Errorf("a feed that shrank: %d left, %+v", len(st.Kubernetes), st.Sources[SourceKubernetes])
+	}
+	off := *w
+	off.Kubernetes, off.EPSS = "", ""
+	if !off.Check(ctx) || store.st.Kubernetes != nil || store.st.EPSS != nil || len(store.st.Sources) != 2 {
+		t.Errorf("turned off: %+v", store.st)
+	}
 	files := src.files
 	src.files = nil
 	if st = check(false); len(st.Bulletins) != 2 {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,7 +30,7 @@ func obj(apiVersion, kind, ns, name string, fields map[string]any) *unstructured
 
 func TestSnapshotCollectsPolicyInputs(t *testing.T) {
 	listKinds := map[schema.GroupVersionResource]string{
-		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList",
+		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList", gvrNodes: "NodeList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
 		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
@@ -105,6 +106,42 @@ func TestSnapshotCollectsPolicyInputs(t *testing.T) {
 	}
 }
 
+func TestSnapshotReportsKubernetesVersions(t *testing.T) {
+	kinds := map[schema.GroupVersionResource]string{
+		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList", gvrNodes: "NodeList",
+		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
+		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
+		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
+		gvrPeerAuths: "PeerAuthenticationList", gvrAuthzPolicies: "AuthorizationPolicyList",
+	}
+	var nodes []runtime.Object
+	for name, v := range map[string]string{"a": "v1.36.4", "b": "v1.36.4", "c": "v1.35.9"} {
+		nodes = append(nodes, obj("v1", "Node", "", name, map[string]any{"status": map[string]any{"nodeInfo": map[string]any{"kubeletVersion": v}}}))
+	}
+	client := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), kinds, nodes...)
+	c := NewCollector(client, "c1")
+	c.ServerVersion = func() (string, error) { return "v1.36.5-gke.1", nil }
+	snap, err := c.Snapshot(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []mesh.MeshComponent{
+		{Component: mesh.ComponentKubelet, ImageTag: "v1.35.9", Pods: 1}, {Component: mesh.ComponentKubelet, ImageTag: "v1.36.4", Pods: 2},
+		{Component: mesh.ComponentKubernetes, ImageTag: "v1.36.5-gke.1", Pods: 1},
+	}
+	if !slices.Equal(snap.Components, want) {
+		t.Errorf("components = %+v", snap.Components)
+	}
+
+	// An agent whose role predates this can't list nodes. It goes on.
+	client.PrependReactor("list", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) { return true, nil, errors.New("forbidden") })
+	c.ServerVersion = func() (string, error) { return "", errors.New("down") }
+	snap, err = c.Snapshot(context.Background())
+	if err != nil || len(snap.Components) != 0 || snap.Unavailable["nodes"] == "" || snap.Unavailable["version"] == "" {
+		t.Errorf("%v, %+v, %v", err, snap.Components, snap.Unavailable)
+	}
+}
+
 func withAnnotations(u *unstructured.Unstructured, a map[string]string) *unstructured.Unstructured {
 	u.SetAnnotations(a)
 	return u
@@ -113,7 +150,7 @@ func withAnnotations(u *unstructured.Unstructured, a map[string]string) *unstruc
 // Policy-only inputs failing to list must not stop the analyzers.
 func TestSnapshotSurvivesPolicyOnlyListFailures(t *testing.T) {
 	listKinds := map[schema.GroupVersionResource]string{
-		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList",
+		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList", gvrNodes: "NodeList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
 		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
@@ -148,7 +185,7 @@ func TestSnapshotSurvivesPolicyOnlyListFailures(t *testing.T) {
 // actually write (including `rules: [{}]`, which must not panic).
 func TestSnapshotCollectsRoutingAndTLSDetail(t *testing.T) {
 	listKinds := map[schema.GroupVersionResource]string{
-		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList",
+		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList", gvrNodes: "NodeList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
 		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",
@@ -230,7 +267,7 @@ func TestSnapshotCollectsRoutingAndTLSDetail(t *testing.T) {
 // Inputs for the TCP authorization, readiness and rule-selection checks.
 func TestSnapshotCollectsRound2Inputs(t *testing.T) {
 	listKinds := map[schema.GroupVersionResource]string{
-		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList",
+		gvrNamespaces: "NamespaceList", gvrServices: "ServiceList", gvrPods: "PodList", gvrNodes: "NodeList",
 		gvrDestinationRules: "DestinationRuleList", gvrVirtualServices: "VirtualServiceList",
 		gvrGateways: "GatewayList", gvrServiceEntries: "ServiceEntryList",
 		gvrNetworkPolicies: "NetworkPolicyList", gvrEndpoints: "EndpointsList",

@@ -51,6 +51,9 @@ type Alert struct {
 	Resource   string `json:"resource,omitempty"`
 	// Rule is the analyzer, the CVE or the kind of traffic.
 	Rule string `json:"rule"`
+	// Kubernetes is set for a CVE that Kubernetes' feed lists. It is never
+	// sent.
+	Kubernetes bool `json:"kubernetes,omitempty"`
 	// Targets are what a workload called. Whoever controls the workload
 	// chooses these names.
 	Targets []string `json:"targets,omitempty"`

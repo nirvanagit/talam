@@ -264,7 +264,10 @@ function renderPolicies(list) {
 
 // --- Security (ADR-0013) ----------------------------------------------------
 
-const sourceNames = { 'istio': 'Istio security bulletins', 'cisa-kev': 'CISA known exploited vulnerabilities' };
+const sourceNames = {
+  'istio': 'Istio security bulletins', 'kubernetes': 'Kubernetes CVE feed', 'cisa-kev': 'CISA known exploited vulnerabilities',
+  'first-epss': 'EPSS scores by FIRST',
+};
 const verdictText = { Affected: 'Vulnerable', NotListed: 'No bulletin lists it', Unknown: 'Not checked' };
 const componentNames = { 'control-plane': 'Control plane', 'sidecar': 'Sidecar', 'gateway': 'Gateway', 'ztunnel': 'ztunnel' };
 
@@ -272,16 +275,86 @@ const componentNames = { 'control-plane': 'Control plane', 'sidecar': 'Sidecar',
 const bulletinLink = (b) => (b.url.startsWith('https://istio.io/')
   ? h('a', { href: b.url, target: '_blank', rel: 'noopener noreferrer' }, b.id) : b.id);
 
+const kubernetesNames = { 'kubernetes': 'Kubernetes API server', 'kubelet': 'Nodes (kubelet)', 'ingress-nginx': 'ingress-nginx' };
+const kubernetesVerdict = { Affected: 'Vulnerable', NotListed: 'No CVE lists it', Unknown: 'Not checked' };
+
+// Only a link the server built to a Kubernetes issue is followed.
+const cveLink = (c) => ((c.url || '').startsWith('https://github.com/kubernetes/kubernetes/issues/')
+  ? h('a', { href: c.url, target: '_blank', rel: 'noopener noreferrer' }, c.id) : c.id);
+
+// percent never rounds a chance to nothing or to certainty.
+const percent = (x) => (x >= 0.99 ? 'over 99%' : x >= 0.1 ? `${Math.round(x * 100)}%` : x >= 0.001 ? `${(x * 100).toFixed(1)}%` : 'under 0.1%');
+
+// EPSS is about attacks anywhere in the world, so the text never says "you".
+// At the top, rounding would claim "more than 100% of all CVEs".
+const likelihood = (l, name) => l && h('div', { class: l.percentile >= 0.95 ? 'likely' : '' },
+  `${name ? l.cve + ': ' : ''}${percent(l.score)} chance of attacks in 30 days`,
+  h('div', { class: 'muted' }, `more than ${Math.min(99, Math.floor(l.percentile * 100))}% of all CVEs`));
+
+function kubernetesTable(c, byId) {
+  if (!c.reported) return null;
+  if (!c.kubernetes.length) {
+    return h('div', { class: 'muted mt-s' }, "Kubernetes version not reported. This cluster's agent may be older than this feature.");
+  }
+  return [
+    h('table', null,
+      h('tr', null, ['Kubernetes', 'Version', 'Status', 'Why', 'First release not listed', 'Count'].map((t) => h('th', null, t))),
+      c.kubernetes.map((v) => h('tr', null,
+        h('td', null, kubernetesNames[v.component] || v.component),
+        h('td', { class: 'res nowrap' }, v.tag || '(no version)'),
+        h('td', { class: 'nowrap' }, badge(v.verdict, kubernetesVerdict[v.verdict]),
+          v.knownExploited && h('div', { class: 'mt-s' }, badge('Critical', 'known exploited'))),
+        h('td', null,
+          v.cves.length > 0 && h('div', null, `${v.cves.length} CVE(s) list this release` + (v.worstCvss !== undefined ? `, worst CVSS ${v.worstCvss.toFixed(1)}` : '')),
+          v.knownExploited && h('div', null, 'Exploited: ' + v.knownExploited.join(', ')),
+          likelihood(v.likeliest, true),
+          v.cves.length > 0 && h('details', null, h('summary', null, 'CVEs'),
+            v.cves.map((id) => h('div', null, byId[id] ? [cveLink(byId[id]), ' ' + byId[id].summary] : id))),
+          v.reason && h('div', { class: 'muted' }, v.reason)),
+        h('td', null, v.upgradeTo || ''),
+        h('td', { class: 'nowrap' }, v.component === 'kubelet' ? `${v.count} node(s)` : v.component === 'ingress-nginx' ? `${v.count} pod(s)` : '')))),
+    !c.kubernetes.some((v) => v.component === 'kubelet')
+      && h('div', { class: 'muted' }, 'Node versions not reported: the agent may lack the permission to list nodes.'),
+  ];
+}
+
+function renderKubernetesCVEs(sec) {
+  const row = (c) => h('tr', null,
+    h('td', { class: 'nowrap' }, cveLink(c), h('div', { class: 'muted' }, c.published)),
+    h('td', null, c.summary, c.knownExploited && h('div', null, badge('Critical', 'known exploited'))),
+    h('td', null, c.cvss !== undefined ? c.cvss.toFixed(1) : ''),
+    h('td', null, likelihood(c.likelihood)),
+    h('td', null, (c.affected || []).map((r) => h('div', null, r))),
+    h('td', null, (c.affectedClusters || []).join(', ')));
+  const table = (list) => h('table', null,
+    h('tr', null, ['CVE', 'What', 'CVSS', 'Attacks (EPSS)', 'Affected releases', 'Your clusters'].map((t) => h('th', null, t))), list.map(row));
+  const check = sec.kubernetesCves.filter((c) => c.checkYourself);
+  const other = sec.kubernetesCves.filter((c) => c.otherSoftware);
+  const rest = sec.kubernetesCves.filter((c) => !c.checkYourself && !c.otherSoftware);
+  fill('#security-kubernetes', sec.kubernetesCves.length ? [
+    rest.length > 0 && table(rest),
+    check.length > 0 && h('details', null,
+      h('summary', null, `${check.length} CVE(s) to check yourself: talam can't tell from their text which versions are affected`), table(check)),
+    other.length > 0 && h('details', null,
+      h('summary', null, `${other.length} CVE(s) left out: their text names other software, such as kubectl or a storage driver`),
+      other.map((c) => h('div', null, cveLink(c), ' ' + c.summary))),
+    h('div', { class: 'muted mt-s' }, 'Shown: the newest CVEs in Kubernetes and ingress-nginx, those that list a version you run, and those to check yourself.'),
+  ] : empty('No CVEs read yet.'));
+}
+
 function renderSecurity(sec) {
   fill('#security-sources', [
     !sec.watching && h('div', { class: 'err' }, 'The server was started with -advisories=false, so new bulletins are not read.'),
     ...sec.sources.map((s) => h('div', { class: s.error ? 'err' : 'muted' },
       `${sourceNames[s.id] || s.id}: `,
       s.readAt ? `last read ${fmtTime(s.readAt)}` : 'never read',
+      s.dataDate && `, made on ${s.dataDate}`,
       s.error && `. The last try (${fmtTime(s.checkedAt)}) failed: ${s.error}`)),
   ]);
 
   const byId = Object.fromEntries(sec.bulletins.map((b) => [b.id, b]));
+  const cveById = Object.fromEntries(sec.kubernetesCves.map((c) => [c.id, c]));
+  renderKubernetesCVEs(sec);
   fill('#security-clusters', sec.clusters.length ? sec.clusters.map((c) => h('div', { class: 'row mt-s' },
     h('div', { class: 'top' },
       h('strong', null, c.cluster),
@@ -302,23 +375,26 @@ function renderSecurity(sec) {
               v.bulletins.length > 0 && h('div', null,
                 `${v.bulletins.length} bulletin(s)` + (v.worstCvss !== undefined ? `, worst CVSS ${v.worstCvss.toFixed(1)}` : '')),
               v.knownExploited && h('div', null, 'Exploited: ' + v.knownExploited.join(', ')),
+              likelihood(v.likeliest, true),
               v.bulletins.length > 0 && h('details', null, h('summary', null, 'bulletins'),
                 v.bulletins.map((id) => h('div', null, byId[id] ? [bulletinLink(byId[id]), ' ' + byId[id].description] : id))),
               v.reason && h('div', { class: 'muted' }, v.reason)),
             h('td', null, v.upgradeTo || ''),
             h('td', { class: 'nowrap' }, v.pods,
               v.workloads && h('details', null, h('summary', null, 'workloads'),
-                v.workloads.map((w) => h('div', { class: 'res' }, `${w.namespace}/${w.name} (${w.pods})`))))))))) : empty('No clusters yet.'));
+                v.workloads.map((w) => h('div', { class: 'res' }, `${w.namespace}/${w.name} (${w.pods})`))))))),
+    kubernetesTable(c, cveById))) : empty('No clusters yet.'));
 
   const row = (b) => h('tr', null,
     h('td', { class: 'nowrap' }, bulletinLink(b), h('div', { class: 'muted' }, b.published)),
     h('td', null, b.description, b.cves && h('div', { class: 'res' }, b.cves.map((c, i) => [h('span', { class: 'nowrap' }, c + (i < b.cves.length - 1 ? ',' : '')), ' '])),
       b.knownExploited && badge('Critical', 'known exploited: ' + b.knownExploited.join(', '))),
     h('td', null, b.cvss !== undefined ? b.cvss.toFixed(1) : ''),
+    h('td', null, likelihood(b.likeliest, (b.cves || []).length > 1)),
     h('td', null, b.releases.map((r) => h('div', null, r))),
     h('td', null, (b.affectedClusters || []).join(', ')));
   const table = (list) => h('table', null,
-    h('tr', null, ['Bulletin', 'What', 'CVSS', 'Affected releases', 'Your clusters'].map((t) => h('th', null, t))), list.map(row));
+    h('tr', null, ['Bulletin', 'What', 'CVSS', 'Attacks (EPSS)', 'Affected releases', 'Your clusters'].map((t) => h('th', null, t))), list.map(row));
   const unclear = sec.bulletins.filter((b) => b.unclear);
   const rest = sec.bulletins.filter((b) => !b.unclear);
   fill('#security-bulletins', sec.bulletins.length ? [
@@ -480,7 +556,7 @@ async function refresh() {
       ['Applied fixes', stats.appliedProposals],
       ['Clusters', security.clusters.length],
       ['Failing policies', nonCompliant],
-      ['Vulnerable clusters', security.clusters.filter((c) => c.versions.some((v) => v.verdict === 'Affected')).length],
+      ['Vulnerable clusters', security.clusters.filter((c) => [...c.versions, ...c.kubernetes].some((v) => v.verdict === 'Affected')).length],
     ].map(([l, n]) => h('div', { class: 'stat' }, h('div', { class: 'n' }, n ?? 0), h('div', { class: 'l' }, l))));
     if (changed('incidents', [incidents, selectedIncident])) renderIncidents(incidents);
     if (changed('proposals', proposals)) renderProposals(proposals);
@@ -521,7 +597,7 @@ function showLogin() {
   for (const k of Object.keys(rendered)) delete rendered[k];
   // Leave no cluster data on a signed-out page.
   ['#stats', '#incidents', '#incident-detail', '#proposals', '#compliance', '#policies',
-    '#security-sources', '#security-clusters', '#security-events', '#security-bulletins', '#reach', '#alerts'].forEach((s) => fill(s, []));
+    '#security-sources', '#security-clusters', '#security-events', '#security-bulletins', '#security-kubernetes', '#reach', '#alerts'].forEach((s) => fill(s, []));
   $('#app').hidden = true;
   $('#user').hidden = true;
   $('#login').hidden = false;
