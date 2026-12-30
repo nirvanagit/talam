@@ -69,18 +69,41 @@ var (
 	noiseRE     = regexp.MustCompile(`CVSS:\S+|https?://\S+|\b\d+(?:\.\d+){3}\b`) // also IP addresses
 	mentionRE   = regexp.MustCompile(`\b[vV]?(\d{1,4}\.\d{1,4}\.(?:\d{1,4}|x))\b|\b[vV](\d{1,4}\.\d{1,4})\b`)
 	bulletRE    = regexp.MustCompile(`^[-*]\s+`)
-	affectedRE  = regexp.MustCompile(`(?i)^(?:affected|vulnerable) versions\b`)
+	affectedRE  = regexp.MustCompile(`(?i)^(?:affected|vulnerable|impacted) versions\b`)
 	fixedRE     = regexp.MustCompile(`(?i)^fixed versions?\b`)
 	otherHeadRE = regexp.MustCompile(`(?i)^(?:how (?:do|was|to)|mitigation|versions allowing|vulnerable config|detection|acknowledge|additional details)`)
 	issueURLRE  = regexp.MustCompile(`^https://github\.com/kubernetes/kubernetes/issues/(\d{1,9})$`)
 	kubeTagRE   = regexp.MustCompile(`^v?(\d{1,4}\.\d{1,4}\.\d{1,4})([-+].*)?$`)
-	preRE       = regexp.MustCompile(`(?i)^-(?:alpha|beta|rc)\b`)
+	preRE       = regexp.MustCompile(`(?i)^-(?:alpha|beta|rc)(?:[^a-z]|$)`)
 
 	ingressRE = regexp.MustCompile(`(?i)ingress[- ]nginx|nginx\.ingress`)
-	controlRE = regexp.MustCompile(`(?i)\b(?:kube-)?api-?\s?server\b|\bkube-controller-manager\b|\bkube-scheduler\b`)
-	nodeRE    = regexp.MustCompile(`(?i)\bkubelet\b|\bkube-proxy\b`)
+	controlRE = regexp.MustCompile(`(?i)\b(?:kube-)?api-?\s?server\b|\b(?:kube-)?controller[- ]manager\b|\b(?:kube-)?scheduler\b`)
+	nodeRE    = regexp.MustCompile(`(?i)\bkubelets?\b|\bkube-proxy\b`)
 	toolRE    = regexp.MustCompile(`(?i)\bkubectl\b|\bclient-go\b`)
+
+	// fillerRE are the words that say nothing about whose versions an entry
+	// lists. What is left of its text after these is the name.
+	fillerRE = regexp.MustCompile(`(?i)[<>=]+|\b[vV]?\d+(?:\.[\dx]+)+\S*|(?:^|\s)(?:kubernetes|k8s|clusters?|nodes?|components?|control planes?|core|upstream|versions?|releases?|supported|minor|patch|patches|all|any|every|known|these|the|of|in|on|with|running|and|or|to|through|thru|until|till|up|from|since|between|before|below|under|after|above|prior|than|older|earlier|newer|later|lower|higher|less|greater|equal|inclusive|including|only|also|both|is|are|affected|vulnerable|impacted|windows|linux|x)(?:[\s.:;,/&]+|$)`)
 )
+
+// maxNameWords is how long a name of other software may be. Longer text is a
+// sentence.
+const maxNameWords = 5
+
+// others returns the other software an entry names, "" if it may be about
+// Kubernetes or ingress-nginx. An entry is left out only for a name.
+func others(entry string) string {
+	if mentioned(entry) != "" {
+		return ""
+	}
+	for {
+		next := strings.TrimSpace(fillerRE.ReplaceAllString(entry, " "))
+		if next == entry {
+			return strings.Trim(entry, " .:;,/&-")
+		}
+		entry = next
+	}
+}
 
 var kubeNames = map[string]string{
 	"kubernetes": componentAny,
@@ -260,6 +283,9 @@ func (c *KubeCVE) parseKubeText(summary, text string) {
 		if e.Component == "" {
 			e.Component = mentioned(text)
 		}
+		if e.Component == "" && (e.Highest != nil || anywhereRE.MatchString(text)) {
+			e.Component = componentAny // it gives versions, but not of what
+		}
 		if e.Highest == nil || anywhereRE.MatchString(text) {
 			e.Highest = nil
 			c.Unclear = append(c.Unclear, e)
@@ -270,7 +296,7 @@ func (c *KubeCVE) parseKubeText(summary, text string) {
 	}
 	// component returns who an entry with this name is about.
 	component := func(name string) (string, bool) {
-		if strings.Trim(name, " :") == "" {
+		if name = strings.ToLower(strings.Trim(name, " :")); name == "" || name == "versions" || name == "version" {
 			if about == "" {
 				return componentAny, !tool
 			}
@@ -291,8 +317,12 @@ func (c *KubeCVE) parseKubeText(summary, text string) {
 			if ok {
 				comp, known := component(name)
 				switch {
-				case !known:
+				case !known && (tool || others(name) != ""):
 					other = true
+				case !known:
+					// Versions of something talam may look for, such as
+					// "kubelet on Windows v1.37.0".
+					c.Unreadable = append(c.Unreadable, unreadable(entry, text, about))
 				case !openEnd:
 					c.addRange(KubeRange{comp, r, shorten(entry, maxDescription)})
 				default:
@@ -314,25 +344,25 @@ func (c *KubeCVE) parseKubeText(summary, text string) {
 				}
 			}
 			first, _, _ := strings.Cut(entry, " ")
-			comp, known := component(first)
-			if known || bullet && mentioned(entry) != "" || strings.ContainsAny(first, "<>=") || mentionRE.MatchString(first) {
-				if !known {
-					comp, _ = component("")
-				}
-				c.Unreadable = append(c.Unreadable, KubeEntry{Component: comp, Text: text, Highest: highest(entry)})
-				continue
-			}
-			if bullet {
+			name = others(entry)
+			versions := mentionRE.MatchString(entry)
+			_, known := component(first)
+			switch {
+			case tool:
 				other = true
-				continue
+			case known, name == "" && (bullet || versions), strings.ContainsAny(first, "<>="), mentionRE.MatchString(first):
+				c.Unreadable = append(c.Unreadable, unreadable(entry, text, about))
+			case bullet && len(strings.Fields(name)) <= maxNameWords:
+				other = true
+			default:
+				prose = append(prose, text)
 			}
-			prose = append(prose, text)
 		}
 	}
 	if len(c.Ranges)+len(c.Unclear)+len(c.Unreadable) > 0 {
 		return
 	}
-	if other || tool {
+	if tool || other && len(prose) == 0 {
 		c.Other = true
 		return
 	}
@@ -348,10 +378,23 @@ func (c *KubeCVE) parseKubeText(summary, text string) {
 	}
 }
 
+// unreadable is an entry about a component talam looks for, or about nobody
+// it names, in a form talam can't read.
+func unreadable(entry, text, about string) KubeEntry {
+	e := KubeEntry{Component: mentioned(entry), Text: text, Highest: highest(entry)}
+	if e.Component == "" {
+		e.Component = about
+	}
+	if e.Component == "" {
+		e.Component = componentAny
+	}
+	return e
+}
+
 // addRange leaves out repeats: one issue can cover two CVEs, and list the
-// versions of each.
+// versions of each. It stops after maxListed, which refuses the feed.
 func (c *KubeCVE) addRange(r KubeRange) {
-	if !slices.Contains(c.Ranges, r) {
+	if len(c.Ranges) <= maxListed && !slices.Contains(c.Ranges, r) {
 		c.Ranges = append(c.Ranges, r)
 	}
 }
@@ -439,6 +482,9 @@ func rangeOf(ranges []KubeRange, v Version) *KubeRange {
 	}
 	for i, r := range ranges {
 		switch {
+		case r.OpenStart && r.To == (Version{}) && r.Next.Patch == 0 && fixedInLine(ranges, r.lastLine()):
+			// "< 1.14.4, < 1.15.0": 1.14.4 has the fix, and 1.15 had it from
+			// the start.
 		case !r.OpenStart:
 			if r.contains(v) {
 				return &ranges[i]
@@ -448,6 +494,11 @@ func rangeOf(ranges []KubeRange, v Version) *KubeRange {
 		}
 	}
 	return nil
+}
+
+// fixedInLine reports whether one of the ranges ends inside a minor version.
+func fixedInLine(ranges []KubeRange, line Version) bool {
+	return slices.ContainsFunc(ranges, func(r KubeRange) bool { return r.Next.Patch > 0 && r.Next.line() == line })
 }
 
 // KubeAssessment is how the published CVEs apply to one running version.
@@ -596,14 +647,30 @@ func (st State) RulesOutKubernetes(component, tag, cve string) bool {
 				return true // Istio's
 			}
 		}
-		// Not a Kubernetes CVE, unless the feed couldn't be read.
-		return len(st.Kubernetes) > 0 && st.KubernetesUnread == 0
+		return false // no source says anything about it any more
 	}
 	v, _, err := parseKubeTag(tag)
 	return err == nil && c.Match(component, v) == MatchNotListed
 }
 
-const maxKubeCVEs = 5000
+// MayRun reports whether a cluster can run a component c is about without
+// its agent reporting it: every cluster has an API server and nodes, but the
+// agent may not be allowed to read their versions.
+func (c KubeCVE) MayRun(reported func(component string) bool) bool {
+	for _, component := range []string{mesh.ComponentKubernetes, mesh.ComponentKubelet} {
+		about := slices.ContainsFunc(c.Ranges, func(r KubeRange) bool { return concerns(r.Component, component) }) ||
+			slices.ContainsFunc(slices.Concat(c.Unclear, c.Unreadable), func(e KubeEntry) bool { return concerns(e.Component, component) })
+		if about && !reported(component) {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	maxKubeCVEs = 5000
+	maxKubeText = 256 << 10 // GitHub allows 64 KiB in an issue
+)
 
 // parseKubernetes reads the feed. unread is how many entries it couldn't
 // identify.
@@ -629,6 +696,9 @@ func parseKubernetes(raw []byte) (out map[string]KubeCVE, unread int, _ error) {
 		if !cveRE.MatchString(id) {
 			unread++
 			continue
+		}
+		if len(it.Text) > maxKubeText {
+			return nil, 0, fmt.Errorf("the text of %s is over %d bytes", id, maxKubeText)
 		}
 		c := KubeCVE{ID: id, Published: dateRE.FindString(it.Published), Summary: shorten(it.Summary, maxDescription), CVSS: cvssOf(it.Text)}
 		if m := issueURLRE.FindStringSubmatch(it.URL); m != nil {

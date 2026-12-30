@@ -116,7 +116,7 @@ func (h *Health) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 		gauge("talam_mesh_pods_known_exploited", "Pods running a mesh version with a vulnerability on CISA's exploited list.", int64(exploited))
 		gauge("talam_mesh_pods_unassessed", "Pods running a mesh version that couldn't be checked for vulnerabilities.", int64(unknown))
 		gauge("talam_kubernetes_clusters_affected", "Clusters running a Kubernetes or ingress-nginx version with a published vulnerability.", int64(kubeAffected))
-		gauge("talam_kubernetes_clusters_known_exploited", "Clusters running a Kubernetes or ingress-nginx version with a vulnerability on CISA's exploited list.", int64(kubeExploited))
+		gauge("talam_kubernetes_clusters_known_exploited", "Clusters running a Kubernetes or ingress-nginx version with a vulnerability on CISA's exploited list. Includes providers' builds, which may have the fix and send no alert.", int64(kubeExploited))
 		gauge("talam_kubernetes_clusters_unassessed", "Clusters with a Kubernetes or ingress-nginx version that couldn't be checked.", int64(kubeUnknown))
 		gauge("talam_vulnerability_sources_failing", "Vulnerability sources whose last read failed.", int64(failing))
 		events, unreachable := 0, 0

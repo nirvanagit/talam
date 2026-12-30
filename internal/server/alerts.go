@@ -129,10 +129,24 @@ func exploitedGone(st advisories.State, sec api.SecurityStatus, cluster, cve str
 	if !sec.Watching || i < 0 || !sec.Clusters[i].Reported || sec.Clusters[i].OutOfDateSince != nil {
 		return false
 	}
-	return !slices.ContainsFunc(sec.Clusters[i].Versions, func(v api.MeshVersion) bool { return !st.RulesOut(v.ImageTag, cve) }) &&
-		!slices.ContainsFunc(sec.Clusters[i].Kubernetes, func(v api.KubernetesVersion) bool {
-			return !st.RulesOutKubernetes(v.Component, v.Tag, cve)
-		})
+	c := sec.Clusters[i]
+	kube, isKube := st.Kubernetes[cve]
+	if isKube && kube.MayRun(func(component string) bool {
+		return slices.ContainsFunc(c.Kubernetes, func(v api.KubernetesVersion) bool { return v.Component == component })
+	}) {
+		return false
+	}
+	if slices.ContainsFunc(c.Kubernetes, func(v api.KubernetesVersion) bool { return !st.RulesOutKubernetes(v.Component, v.Tag, cve) }) {
+		return false
+	}
+	// A CVE that only Kubernetes lists says nothing about the mesh, whose
+	// versions may be unreadable for good.
+	inBulletin := false
+	for _, b := range st.Bulletins {
+		inBulletin = inBulletin || slices.Contains(b.CVEs, cve)
+	}
+	return isKube && !inBulletin ||
+		!slices.ContainsFunc(c.Versions, func(v api.MeshVersion) bool { return !st.RulesOut(v.ImageTag, cve) })
 }
 
 // sourceName is a name safe to put in a title. A caller can make up its name,

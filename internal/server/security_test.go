@@ -233,6 +233,29 @@ func TestKubernetesVersions(t *testing.T) {
 	if !exploitedGone(st, sec, "c1", "CVE-2026-5001") {
 		t.Error("not resolved after the nodes were upgraded")
 	}
+	// Rid of it means: every component it is about was read, and is fixed.
+	kube := func(component, tag string) api.KubernetesVersion {
+		return api.KubernetesVersion{Component: component, Tag: tag}
+	}
+	apiserver, nodes := kube(mesh.ComponentKubernetes, "v1.36.5"), kube(mesh.ComponentKubelet, "v1.36.5")
+	meshVersions := sec.Clusters[0].Versions
+	for name, tc := range map[string]struct {
+		mesh string
+		kube []api.KubernetesVersion
+		want bool
+	}{
+		"all fixed":                         {"1.30.4", []api.KubernetesVersion{apiserver, nodes}, true},
+		"nodes no longer readable":          {"1.30.4", []api.KubernetesVersion{apiserver}, false},
+		"an older agent":                    {"1.30.4", nil, false},
+		"the API server isn't its business": {"1.30.4", []api.KubernetesVersion{nodes}, true},
+		"nor is an odd sidecar tag":         {"mine", []api.KubernetesVersion{apiserver, nodes}, true},
+	} {
+		sec.Clusters[0].Versions, sec.Clusters[0].Kubernetes = []api.MeshVersion{{ImageTag: tc.mesh}}, tc.kube
+		if got := exploitedGone(st, sec, "c1", "CVE-2026-5001"); got != tc.want {
+			t.Errorf("%s: gone = %t", name, got)
+		}
+	}
+	sec.Clusters[0].Versions = meshVersions
 	// A provider's build may have the fix: no alert on a guess.
 	sec.Clusters[0].Kubernetes = []api.KubernetesVersion{{Component: mesh.ComponentKubelet, Tag: "v1.36.4-gke.1", Verdict: "Unknown", KnownExploited: []string{"CVE-2026-5001"}}}
 	if got := exploitedAlerts(sec); len(got) != 1 {

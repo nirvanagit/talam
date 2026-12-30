@@ -17,6 +17,10 @@ import (
 // most 128 bytes and a Kubernetes name 253.
 const maxInventoryString = 253
 
+// maxKubernetesVersions bounds how many versions of Kubernetes software one
+// cluster may report. Each is compared with every CVE; real clusters run a few.
+const maxKubernetesVersions = 1000
+
 // NewInventoryReport builds a report of which mesh versions a cluster runs
 // (ADR-0013). components must be in a stable order. Version is a hash of the
 // content without the time, so an unchanged cluster has an unchanged version.
@@ -41,6 +45,7 @@ func InventoryFromProto(r *pb.InventoryReport) ([]mesh.MeshComponent, error) {
 	if err := r.GetScannedAt().CheckValid(); err != nil {
 		return nil, fmt.Errorf("scanned_at: %w", err)
 	}
+	kube := map[[2]string]bool{}
 	out := make([]mesh.MeshComponent, 0, len(r.GetComponents()))
 	for i, c := range r.GetComponents() {
 		if c.GetComponent() == "" || c.GetPods() == 0 {
@@ -49,6 +54,11 @@ func InventoryFromProto(r *pb.InventoryReport) ([]mesh.MeshComponent, error) {
 		for _, s := range []string{c.GetComponent(), c.GetImageTag(), c.GetNamespace(), c.GetWorkload()} {
 			if len(s) > maxInventoryString {
 				return nil, fmt.Errorf("component %d has a value over %d bytes", i, maxInventoryString)
+			}
+		}
+		if mesh.IsKubernetes(c.GetComponent()) {
+			if kube[[2]string{c.GetComponent(), c.GetImageTag()}] = true; len(kube) > maxKubernetesVersions {
+				return nil, fmt.Errorf("more than %d versions of Kubernetes software", maxKubernetesVersions)
 			}
 		}
 		out = append(out, mesh.MeshComponent{

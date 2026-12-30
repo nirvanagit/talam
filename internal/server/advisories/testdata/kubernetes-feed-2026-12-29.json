@@ -1,0 +1,613 @@
+{
+ "items": [
+  {
+   "id": "CVE-2026-153061",
+   "summary": "cluster-api-provider-azure: AzureClusterIdentity userAssignedIdentityCredentialsPath allows authenticating as another managed identity",
+   "url": "https://github.com/kubernetes/kubernetes/issues/145137",
+   "date_published": "2026-12-19T00:01:10Z",
+   "content_text": "#### Affected Versions\n- `cluster-api-provider-azure` **1.19.0** - **1.26.2**\n- `cluster-api-provider-azure` **1.27.0** - **1.27.1**\n- `cluster-api-provider-azure` **1.28.0** - **1.28.1**\n#### Fixed Versions\n- `cluster-api-provider-azure` **1.26.3**\n- `cluster-api-provider-azure` **1.27.2**\n- `cluster-api-provider-azure` **1.28.2**\n- `cluster-api-provider-azure` **1.29.0**"
+  },
+  {
+   "id": "CVE-2026-153060",
+   "summary": "cluster-api-provider-azure: AzureClusterIdentity spec.clientSecret allows reading and using Azure credentials from another namespace",
+   "url": "https://github.com/kubernetes/kubernetes/issues/145136",
+   "date_published": "2026-12-19T00:01:09Z",
+   "content_text": "#### Affected Versions\n- `cluster-api-provider-azure` < **1.26.3**\n- `cluster-api-provider-azure` **1.27.0** - **1.27.1**\n- `cluster-api-provider-azure` **1.28.0** - **1.28.1**\n#### Fixed Versions\n- `cluster-api-provider-azure` **1.26.3**\n- `cluster-api-provider-azure` **1.27.2**\n- `cluster-api-provider-azure` **1.28.2**\n- `cluster-api-provider-azure` **1.29.0**"
+  },
+  {
+   "id": "CVE-2026-153059",
+   "summary": "cluster-api-provider-azure: AzureClusterIdentity spec.certPath allows reading arbitrary files from the CAPZ controller pod",
+   "url": "https://github.com/kubernetes/kubernetes/issues/145135",
+   "date_published": "2026-12-19T00:01:08Z",
+   "content_text": "#### Affected Versions\n- `cluster-api-provider-azure` **1.18.0** - **1.26.2**\n- `cluster-api-provider-azure` **1.27.0** - **1.27.1**\n- `cluster-api-provider-azure` **1.28.0** - **1.28.1**\n#### Fixed Versions\n- `cluster-api-provider-azure` **1.26.3**\n- `cluster-api-provider-azure` **1.27.2**\n- `cluster-api-provider-azure` **1.28.2**\n- `cluster-api-provider-azure` **1.29.0**"
+  },
+  {
+   "id": "CVE-2026-150035",
+   "summary": "cluster-api-provider-azure: AzureClusterIdentity allowedNamespaces not enforced outside AzureCluster and AzureManagedControlPlane controllers",
+   "url": "https://github.com/kubernetes/kubernetes/issues/145134",
+   "date_published": "2026-12-19T00:01:07Z",
+   "content_text": "#### Affected Versions\n- `cluster-api-provider-azure` < **1.26.3**\n- `cluster-api-provider-azure` **1.27.0** - **1.27.1**\n- `cluster-api-provider-azure` **1.28.0** - **1.28.1**\n#### Fixed Versions\n- `cluster-api-provider-azure` **1.26.3**\n- `cluster-api-provider-azure` **1.27.2**\n- `cluster-api-provider-azure` **1.28.2**\n- `cluster-api-provider-azure` **1.29.0**"
+  },
+  {
+   "id": "CVE-2026-153332",
+   "summary": "@kubernetes/client-node legacy gcp and azure auth providers bypass ExecCredentialPluginPolicy",
+   "url": "https://github.com/kubernetes/kubernetes/issues/145015",
+   "date_published": "2026-12-16T21:38:38Z",
+   "content_text": "#### Affected Versions\n- `@kubernetes/client-node` **2.0.2**\n#### Fixed Versions\n- `@kubernetes/client-node` **2.0.3**\n**Fix impact:** **2.0.3** removes the deprecated `gcp` and `azure` auth providers (including static `access-token` support). Matching entries are now silently ignored instead of raising an error. Migrate those kubeconfigs to `exec` credential plugins (`gke-gcloud-auth-plugin` for GKE or `kubelogin` for AKS)."
+  },
+  {
+   "id": "CVE-2026-126533",
+   "summary": "crafted owner references can disclose the garbage collector's service account token",
+   "url": "https://github.com/kubernetes/kubernetes/issues/144790",
+   "date_published": "2026-12-08T16:28:27Z",
+   "content_text": "#### Affected Versions\n- kube-controller-manager v1.37.0 - v1.37.3\n- kube-controller-manager v1.36.0 - v1.36.7\n- kube-controller-manager <= v1.35.11\n- k8s.io/client-go v0.37.0 - v0.37.3, v0.36.0 - v0.36.7, <= v0.35.11\nThe affected code has been present since at least v1.12.0 (in `k8s.io/client-go` since v0.16.0), so unsupported versions are also affected.\n#### Fixed Versions\n- kube-controller-manager master - fixed by #144791\n- kube-controller-manager v1.37.4 - fixed by #144793\n- kube-controller-manager v1.36.8 - fixed by #144794\n- kube-controller-manager v1.35.12 - fixed by #144795\n- k8s.io/client-go v0.37.4, v0.36.8, v0.35.12\n**Fix impact:** none. The client-go metadata client now rejects names and namespaces that are not valid path segments, matching the dynamic client; valid object names are unaffected.\nTo upgrade, refer to the documentation: https://kubernetes.io/docs/tasks/administer-cluster/cluster-upgrade/"
+  },
+  {
+   "id": "CVE-2026-124275",
+   "summary": "kube-apiserver remote code execution via data race",
+   "url": "https://github.com/kubernetes/kubernetes/issues/144789",
+   "date_published": "2026-12-08T16:28:26Z",
+   "content_text": "#### Affected Versions\n- kube-apiserver v1.37.0 - v1.37.3\n- kube-apiserver v1.36.0 - v1.36.7\n- kube-apiserver <= v1.35.11\n- k8s.io/client-go v0.37.0 - v0.37.3, v0.36.0 - v0.36.7, <= v0.35.11\nThe affected code has been present since v1.11, so unsupported versions are also affected.\n#### Fixed Versions\n- kube-apiserver master - fixed by #144792\n- kube-apiserver v1.37.4 - fixed by #144796\n- kube-apiserver v1.36.8 - fixed by #144797\n- kube-apiserver v1.35.12 - fixed by #144798\n- k8s.io/client-go v0.37.4, v0.36.8, v0.35.12"
+  },
+  {
+   "id": "CVE-2026-76654",
+   "summary": "Subpath symlinking on Windows nodes permits NTLM coercion",
+   "url": "https://github.com/kubernetes/kubernetes/issues/142098",
+   "date_published": "2026-09-14T16:42:26Z",
+   "content_text": "#### Affected Versions\nkubelet: <= v1.34.11\nkubelet: <= v1.35.8\nkubelet: <= v1.36.4\nkubelet: = v1.37.0\n#### Fixed Versions\nkubelet: >= v1.34.12\nkubelet: >= v1.35.9\nkubelet: >= v1.36.5\nkubelet: >= v1.37.1\nIf you find evidence that this vulnerability has been exploited, please contact [security@kubernetes.io](mailto:security@kubernetes.io)"
+  },
+  {
+   "id": "CVE-2026-2270",
+   "summary": "StatefulSet and ControllerRevision write permissions allow cross-namespace pod creation",
+   "url": "https://github.com/kubernetes/kubernetes/issues/142097",
+   "date_published": "2026-09-14T16:42:20Z",
+   "content_text": "#### Affected Versions\nkube-controller-manager: <= v1.34.11\nkube-controller-manager: <= v1.35.8\nkube-controller-manager: <= v1.36.4\nkube-controller-manager: = v1.37.0\n#### Fixed Versions\nkube-controller-manager: >= v1.34.12\nkube-controller-manager: >= v1.35.9\nkube-controller-manager: >= v1.36.5\nkube-controller-manager: >= v1.37.1\nIf you find evidence that this vulnerability has been exploited, please contact [security@kubernetes.io](mailto:security@kubernetes.io)"
+  },
+  {
+   "id": "CVE-2026-19444",
+   "summary": "kubectl cp path traversal on Windows allows arbitrary file writes",
+   "url": "https://github.com/kubernetes/kubernetes/issues/141294",
+   "date_published": "2026-08-10T14:49:49Z",
+   "content_text": "### Affected Versions\n- kubectl v1.34.0 to v1.34.11\n- kubectl v1.35.0 to v1.35.8\n- kubectl v1.36.0 to v1.36.4\n### Fixed Versions\n- kubectl >= v1.34.12\n- kubectl >= v1.35.9\n- kubectl >= v1.36.5\nIf you find evidence that this vulnerability has been exploited, please contact [security@kubernetes.io](mailto:security@kubernetes.io)"
+  },
+  {
+   "id": "CVE-2026-3865",
+   "summary": "CSI Driver for SMB path traversal via subDir may delete unintended directories on the SMB server",
+   "url": "https://github.com/kubernetes/kubernetes/issues/138319",
+   "date_published": "2026-04-10T17:54:42Z",
+   "content_text": "#### Affected Versions\nAll versions of the CSI Driver for SMB prior to the v1.20.1 release containing the fix for traversal validation are affected.\n#### Fixed Versions\nCSI Driver for SMB versions >= v1.20.1"
+  },
+  {
+   "id": "CVE-2026-4342",
+   "summary": "ingress-nginx comment-based nginx configuration injection",
+   "url": "https://github.com/kubernetes/kubernetes/issues/137893",
+   "date_published": "2026-03-19T14:32:54Z",
+   "content_text": "#### Affected Versions\n- ingress-nginx: < v1.13.9\n- ingress-nginx: < v1.14.5\n- ingress-nginx: < v1.15.1"
+  },
+  {
+   "id": "CVE-2026-3864",
+   "summary": "CSI Driver for NFS path traversal via subDir may delete unintended directories on the NFS server",
+   "url": "https://github.com/kubernetes/kubernetes/issues/137797",
+   "date_published": "2026-03-17T05:54:49Z",
+   "content_text": "#### Affected Versions\nAll versions of the CSI Driver for NFS prior to the v4.13.1 release containing the fix for traversal validation are affected.\n#### Fixed Versions\nCSI Driver for NFS versions >= v4.13.1"
+  },
+  {
+   "id": "CVE-2026-3288",
+   "summary": "ingress-nginx rewrite-target nginx configuration injection",
+   "url": "https://github.com/kubernetes/kubernetes/issues/137560",
+   "date_published": "2026-03-09T04:29:33Z",
+   "content_text": "#### Affected Versions\n- ingress-nginx: < 1.13.8\n- ingress-nginx: < 1.14.4\n- ingress-nginx: < 1.15.0"
+  },
+  {
+   "id": "CVE-2025-15566",
+   "summary": "ingress-nginx auth-proxy-set-headers nginx configuration injection",
+   "url": "https://github.com/kubernetes/kubernetes/issues/136789",
+   "date_published": "2026-02-06T02:54:24Z",
+   "content_text": "#### Affected Versions\n- ingress-nginx: < v1.12.5\n- ingress-nginx: < v1.13.1"
+  },
+  {
+   "id": "CVE-2026-24514",
+   "summary": "ingress-nginx Admission Controller denial of service",
+   "url": "https://github.com/kubernetes/kubernetes/issues/136680",
+   "date_published": "2026-02-02T03:06:14Z",
+   "content_text": "#### Affected Versions\n- ingress-nginx: < 1.13.7\n- ingress-nginx: < 1.14.3"
+  },
+  {
+   "id": "CVE-2026-24513",
+   "summary": "ingress-nginx auth-url protection bypass",
+   "url": "https://github.com/kubernetes/kubernetes/issues/136679",
+   "date_published": "2026-02-02T03:06:04Z",
+   "content_text": "#### Affected Versions\n- ingress-nginx: < 1.13.7\n- ingress-nginx: < 1.14.3"
+  },
+  {
+   "id": "CVE-2026-24512",
+   "summary": "ingress-nginx rules.http.paths.path nginx configuration injection",
+   "url": "https://github.com/kubernetes/kubernetes/issues/136678",
+   "date_published": "2026-02-02T03:05:54Z",
+   "content_text": "#### Affected Versions\n- ingress-nginx: < v1.13.7\n- ingress-nginx: < v1.14.3"
+  },
+  {
+   "id": "CVE-2026-1580",
+   "summary": "ingress-nginx auth-method nginx configuration injection",
+   "url": "https://github.com/kubernetes/kubernetes/issues/136677",
+   "date_published": "2026-02-02T03:05:43Z",
+   "content_text": "#### Affected Versions\n- ingress-nginx: < v1.13.7\n- ingress-nginx: < v1.14.3"
+  },
+  {
+   "id": "CVE-2025-14269",
+   "summary": "Credential caching in Headlamp with Helm enabled",
+   "url": "https://github.com/kubernetes/kubernetes/issues/135798",
+   "date_published": "2025-12-17T19:23:10Z",
+   "content_text": "#### Affected Versions\n- Headlamp <= v0.38.0\n#### Fixed Versions\n- Headlamp v0.39.0 https://github.com/kubernetes-sigs/headlamp/releases/tag/v0.39.0 \nTo upgrade, refer to the documentation: https://headlamp.dev/docs/latest/ "
+  },
+  {
+   "id": "CVE-2025-13281",
+   "summary": "Portworx Half-Blind SSRF in kube-controller-manager",
+   "url": "https://github.com/kubernetes/kubernetes/issues/135525",
+   "date_published": "2025-11-30T23:08:37Z",
+   "content_text": "#### Affected Versions\nThe CSIMigrationPortworx feature gate was enabled by default starting on version v1.31. As a result, EOL versions <= v1.30 are more likely to be vulnerable because the CSIMigrationPortworx feature is disabled by default.\n- kube-controller-manager: <= v1.30.14\n- kube-controller-manager: <= v1.31.14 \n- kube-controller-manager: <= v1.32.9 \n- kube-controller-manager: <= v1.33.5 \n- kube-controller-manager: <= v1.34.1 \n#### Fixed Versions\n- kube-controller-manager: >= v1.32.10\n- kube-controller-manager: >= v1.33.6\n- kube-controller-manager: >= v1.34.2"
+  },
+  {
+   "id": "CVE-2025-9708",
+   "summary": "Kubernetes C# Client: improper certificate validation in custom CA mode may lead to man-in-the-middle attacks",
+   "url": "https://github.com/kubernetes/kubernetes/issues/134063",
+   "date_published": "2025-09-15T04:59:12Z",
+   "content_text": "#### Affected Versions\n- All versions of the Kubernetes C# client prior to the next release <=17.0.13\n#### Fixed Versions\n- Kubernetes C# client >= v17.0.14"
+  },
+  {
+   "id": "CVE-2025-7445",
+   "summary": "secrets-store-sync-controller discloses service account tokens in logs",
+   "url": "https://github.com/kubernetes/kubernetes/issues/133897",
+   "date_published": "2025-09-04T21:40:42Z",
+   "content_text": "### Affected Versions\n- secrets-store-sync-controller < v0.0.2\n### Fixed Versions\n- secrets-store-sync-controller >= v0.0.2"
+  },
+  {
+   "id": "CVE-2025-5187",
+   "summary": "Nodes can delete themselves by adding an OwnerReference",
+   "url": "https://github.com/kubernetes/kubernetes/issues/133471",
+   "date_published": "2025-08-11T16:29:36Z",
+   "content_text": "#### Affected Versions\nkube-apiserver: <= v1.31.11\nkube-apiserver: <= v1.32.7\nkube-apiserver: <= v1.33.3\n#### Fixed Versions\nkube-apiserver: >= v1.31.12\nkube-apiserver: >= v1.32.8\nkube-apiserver: >= v1.33.4"
+  },
+  {
+   "id": "CVE-2025-7342",
+   "summary": "VM images built with Kubernetes Image Builder Nutanix or OVA providers use default credentials for Windows images if user did not override",
+   "url": "https://github.com/kubernetes/kubernetes/issues/133115",
+   "date_published": "2025-07-21T23:22:19Z",
+   "content_text": "#### Affected Versions\n- Kubernetes Image Builder versions <= v0.1.44\n#### Fixed Versions\nFixed in Kubernetes Image Builder release v0.1.45 https://github.com/kubernetes-sigs/image-builder/pull/1800"
+  },
+  {
+   "id": "CVE-2025-4563",
+   "summary": "Nodes can bypass dynamic resource allocation authorization checks",
+   "url": "https://github.com/kubernetes/kubernetes/issues/132151",
+   "date_published": "2025-06-06T15:48:26Z",
+   "content_text": "#### Affected Versions\nkube-apiserver: v1.32.0 - v1.32.5\nkube-apiserver: v1.33.0 - 1.33.1\n#### Fixed Versions\nkube-apiserver >= v1.32.6 \nkube-apiserver >= v1.33.2"
+  },
+  {
+   "id": "CVE-2025-1974",
+   "summary": "ingress-nginx admission controller RCE escalation",
+   "url": "https://github.com/kubernetes/kubernetes/issues/131009",
+   "date_published": "2025-03-23T17:38:57Z",
+   "content_text": "#### Affected Versions\n- < v1.11.0\n- v1.11.0 \\- 1.11.4  \n- v1.12.0\n#### Fixed Versions\n- ingress-nginx [main@0ccf4ca](https://github.com/kubernetes/ingress-nginx/pull/13068/commits/0ccf4caaadec919680c455d221e53d97970d527d)\nTo upgrade, refer to the documentation: [Upgrading Ingress-nginx](https://kubernetes.github.io/ingress-nginx/deploy/upgrade/)"
+  },
+  {
+   "id": "CVE-2025-1098",
+   "summary": "ingress-nginx controller configuration injection via unsanitized mirror annotations",
+   "url": "https://github.com/kubernetes/kubernetes/issues/131008",
+   "date_published": "2025-03-23T17:38:53Z",
+   "content_text": "#### Affected Versions\n- < v1.11.0\n- v1.11.0 \\- 1.11.4  \n- v1.12.0\n#### Fixed Versions\n- ingress-nginx [main@2e9f373](https://github.com/kubernetes/ingress-nginx/pull/13068/commits/2e9f37380afb7853fa6daa1c3e6659550aadfd90)\nTo upgrade, refer to the documentation: [Upgrading Ingress-nginx](https://kubernetes.github.io/ingress-nginx/deploy/upgrade/)"
+  },
+  {
+   "id": "CVE-2025-1097",
+   "summary": "ingress-nginx controller configuration injection via unsanitized auth-tls-match-cn annotation",
+   "url": "https://github.com/kubernetes/kubernetes/issues/131007",
+   "date_published": "2025-03-23T17:38:49Z",
+   "content_text": "#### Affected Versions\n- < v1.11.0\n- v1.11.0 \\- 1.11.4  \n- v1.12.0\n#### Fixed Versions\n- ingress-nginx [main@06c992a](https://github.com/kubernetes/ingress-nginx/pull/13068/commits/06c992abd8eef9710359a236c443c613d29fdfad)\nTo upgrade, refer to the documentation: [Upgrading Ingress-nginx](https://kubernetes.github.io/ingress-nginx/deploy/upgrade/)"
+  },
+  {
+   "id": "CVE-2025-24514",
+   "summary": "ingress-nginx controller configuration injection via unsanitized auth-url annotation",
+   "url": "https://github.com/kubernetes/kubernetes/issues/131006",
+   "date_published": "2025-03-23T17:38:44Z",
+   "content_text": "#### Affected Versions\n- < v1.11.0\n- v1.11.0 \\- 1.11.4  \n- v1.12.0\n#### Fixed Versions\n- ingress-nginx [main@ab470eb](https://github.com/kubernetes/ingress-nginx/pull/13068/commits/ab470eb920924d62a197ebddd8a4cc3031a77ddf)\nTo upgrade, refer to the documentation: [Upgrading Ingress-nginx](https://kubernetes.github.io/ingress-nginx/deploy/upgrade/)"
+  },
+  {
+   "id": "CVE-2025-24513",
+   "summary": "ingress-nginx controller auth secret file path traversal vulnerability",
+   "url": "https://github.com/kubernetes/kubernetes/issues/131005",
+   "date_published": "2025-03-23T17:38:28Z",
+   "content_text": "#### Affected Versions\n- < v1.11.0\n- v1.11.0 \\- 1.11.4  \n- v1.12.0\n#### Fixed Versions\n- ingress-nginx [main@cbc1590](https://github.com/kubernetes/ingress-nginx/pull/13068/commits/cbc159094f6d1b1bf8cf1761eb119138d1f95df1)\nTo upgrade, refer to the documentation: [Upgrading Ingress-nginx](https://kubernetes.github.io/ingress-nginx/deploy/upgrade/)"
+  },
+  {
+   "id": "CVE-2025-1767",
+   "summary": "GitRepo Volume Inadvertent Local Repository Access",
+   "url": "https://github.com/kubernetes/kubernetes/issues/130786",
+   "date_published": "2025-03-13T16:08:20Z",
+   "content_text": "**Affected Versions**\nAll versions of Kubernetes"
+  },
+  {
+   "id": "CVE-2025-0426",
+   "summary": "Node Denial of Service via kubelet Checkpoint API",
+   "url": "https://github.com/kubernetes/kubernetes/issues/130016",
+   "date_published": "2025-02-06T20:03:44Z",
+   "content_text": "#### Affected Versions\n- kubelet v1.32.0 to v1.32.1\n- kubelet v1.31.0 to v1.31.5\n- kubelet v1.30.0 to v1.30.9\n#### Fixed Versions\n- kubelet master - fixed by #129739\n- kubelet v1.32.2 - fixed by #130010\n- kubelet v1.31.6 - fixed by #130011\n- kubelet v1.30.10 - fixed by #130012\n- kubelet v1.29.14 - fixed by #130014\n  - Note: Container checkpoint support was an off by default Alpha feature in v1.25-v1.29"
+  },
+  {
+   "id": "CVE-2024-9042",
+   "summary": "Command Injection affecting Windows nodes via nodes/*/logs/query API",
+   "url": "https://github.com/kubernetes/kubernetes/issues/129654",
+   "date_published": "2025-01-15T22:28:29Z",
+   "content_text": "#### Affected Versions\nv1.32.0\nv1.31.0 to v1.31.4\nv1.30.0 to v1.30.8\n<=v1.29.12\n### Fixed Versions\nv1.32.1\nv1.31.5\nv1.30.9\nv1.29.13"
+  },
+  {
+   "id": "CVE-2024-10220",
+   "summary": "Arbitrary command execution through gitRepo volume",
+   "url": "https://github.com/kubernetes/kubernetes/issues/128885",
+   "date_published": "2024-11-20T15:30:44Z",
+   "content_text": "#### Affected Versions\n- kubelet v1.30.0 to v1.30.2\n- kubelet v1.29.0 to v1.29.6\n- kubelet <= v1.28.11\n#### Fixed Versions\n* kubelet master/v1.31.0  - fixed by #124531\n* kubelet v1.30.3  - fixed by #125988\n* kubelet v1.29.7 - fixed by #125989\n* kubelet v1.28.12 - fixed by #125990"
+  },
+  {
+   "id": "CVE-2024-9594",
+   "summary": "VM images built with Image Builder with some providers use default credentials during builds",
+   "url": "https://github.com/kubernetes/kubernetes/issues/128007",
+   "date_published": "2024-10-11T18:04:50Z",
+   "content_text": "#### Affected Versions\n- Kubernetes Image Builder versions <= v0.1.37\n#### Fixed Versions\n- Kubernetes Image Builder master - fixed by https://github.com/kubernetes-sigs/image-builder/pull/1596\n- Fixed in Kubernetes Image Builder release v0.1.38"
+  },
+  {
+   "id": "CVE-2024-9486",
+   "summary": "VM images built with Image Builder and Proxmox provider use default credentials",
+   "url": "https://github.com/kubernetes/kubernetes/issues/128006",
+   "date_published": "2024-10-11T18:04:31Z",
+   "content_text": "#### Affected Versions\n- Kubernetes Image Builder versions <= v0.1.37\n#### Fixed Versions\n- Kubernetes Image Builder master - fixed by https://github.com/kubernetes-sigs/image-builder/pull/1595\n- Fixed in Kubernetes Image Builder release v0.1.38"
+  },
+  {
+   "id": "CVE-2024-7646",
+   "summary": "Ingress-nginx Annotation Validation Bypass",
+   "url": "https://github.com/kubernetes/kubernetes/issues/126744",
+   "date_published": "2024-08-16T16:10:31Z",
+   "content_text": "### Affected Versions\ningress-nginx controller < v1.11.2\ningress-nginx controller < v1.10.4\n### Fixed Versions\ningress-nginx controller v1.11.2 - fixed by https://github.com/kubernetes/ingress-nginx/pull/11719 and https://github.com/kubernetes/ingress-nginx/pull/11721\ningress-nginx controller v1.10.4 - fixed by https://github.com/kubernetes/ingress-nginx/pull/11718 and https://github.com/kubernetes/ingress-nginx/pull/11722"
+  },
+  {
+   "id": "CVE-2024-7598",
+   "summary": "Network restriction bypass via race condition during namespace termination",
+   "url": "https://github.com/kubernetes/kubernetes/issues/126587",
+   "date_published": "2024-08-07T21:30:11Z",
+   "content_text": "#### Affected Versions\nkube-apiserver >= v1.3\n#### Fixed Versions\n- None. A longer term comprehensive fix is proposed in the following KEP: https://github.com/kubernetes/enhancements/pull/5095 "
+  },
+  {
+   "id": "CVE-2024-5321",
+   "summary": "Incorrect permissions on Windows containers logs",
+   "url": "https://github.com/kubernetes/kubernetes/issues/126161",
+   "date_published": "2024-07-17T13:06:48Z",
+   "content_text": "#### Affected Versions\n- kubelet <= 1.27.15\n- kubelet <= 1.28.11\n- kubelet <= 1.29.6\n- kubelet <= 1.30.2 \n#### Fixed Versions\n- kubelet 1.27.16\n- kubelet 1.28.12\n- kubelet 1.29.7\n- kubelet 1.30.3 \nTo upgrade, refer to the documentation: https://kubernetes.io/docs/tasks/administer-cluster/cluster-upgrade/ "
+  },
+  {
+   "id": "CVE-2024-3744",
+   "summary": "azure-file-csi-driver discloses service account tokens in logs",
+   "url": "https://github.com/kubernetes/kubernetes/issues/124759",
+   "date_published": "2024-05-08T16:02:57Z",
+   "content_text": "#### Affected Versions\n- azure-file-csi-driver <= v1.29.3\n- azure-file-csi-driver v1.30.0\n#### Fixed Versions\n- azure-file-csi-driver v1.29.4\n- azure-file-csi-driver v1.30.1\nTo upgrade, refer to the documentation: https://github.com/kubernetes-sigs/azurefile-csi-driver?tab=readme-ov-file#install-driver-on-a-kubernetes-cluster "
+  },
+  {
+   "id": "CVE-2024-3177",
+   "summary": "Bypassing mountable secrets policy imposed by the ServiceAccount admission plugin",
+   "url": "https://github.com/kubernetes/kubernetes/issues/124336",
+   "date_published": "2024-04-16T14:04:09Z",
+   "content_text": "#### Affected Versions\nkube-apiserver v1.29.0 - v1.29.3\nkube-apiserver v1.28.0 - v1.28.8\nkube-apiserver <= v1.27.12\n#### Fixed Versions\n- kube-apiserver master - fixed by #124322\n- kube-apiserver v1.29.4 - fixed by #124325\n- kube-apiserver v1.28.9 - fixed by #124326\n- kube-apiserver v1.27.13 - fixed by #124327\nTo upgrade, refer to the documentation:\nhttps://kubernetes.io/docs/tasks/administer-cluster/cluster-upgrade/ "
+  },
+  {
+   "id": "CVE-2023-5528",
+   "summary": "Insufficient input sanitization in in-tree storage plugin leads to privilege escalation on Windows nodes",
+   "url": "https://github.com/kubernetes/kubernetes/issues/121879",
+   "date_published": "2023-11-14T15:54:16Z",
+   "content_text": "#### Affected Versions\n- kubelet >= v1.8.0 (including all later minor versions)\n#### Fixed Versions\n- kubelet master - fixed by #121881\n- kubelet v1.28.4 - fixed by #121882\n- kubelet v1.27.8 - fixed by #121883\n- kubelet v1.26.11 - fixed by #121884\n- kubelet v1.25.16 - fixed by #121885\nTo upgrade, refer to the documentation:\nhttps://kubernetes.io/docs/tasks/administer-cluster/cluster-management/#upgrading-a-cluster"
+  },
+  {
+   "id": "CVE-2023-5044",
+   "summary": "Code injection via nginx.ingress.kubernetes.io/permanent-redirect annotation",
+   "url": "https://github.com/kubernetes/kubernetes/issues/126817",
+   "date_published": "2023-10-25T15:48:28Z",
+   "content_text": "#### Affected Versions\n- <v1.9.0"
+  },
+  {
+   "id": "CVE-2023-5043",
+   "summary": "Ingress nginx annotation injection causes arbitrary command execution",
+   "url": "https://github.com/kubernetes/kubernetes/issues/126816",
+   "date_published": "2023-10-25T15:48:20Z",
+   "content_text": "#### Affected Versions\n- <v1.9.0"
+  },
+  {
+   "id": "CVE-2022-4886",
+   "summary": "ingress-nginx path sanitization can be bypassed",
+   "url": "https://github.com/kubernetes/kubernetes/issues/126815",
+   "date_published": "2023-10-25T15:48:08Z",
+   "content_text": "#### Affected Versions\n- <v1.8.0"
+  },
+  {
+   "id": "CVE-2023-3955",
+   "summary": "Insufficient input sanitization on Windows nodes leads to privilege escalation",
+   "url": "https://github.com/kubernetes/kubernetes/issues/119595",
+   "date_published": "2023-07-26T15:30:50Z",
+   "content_text": "#### Affected Versions\n- kubelet <= v1.28.0\n- kubelet <= v1.27.4\n- kubelet <= v1.26.7\n- kubelet <= v1.25.12\n- kubelet <= v1.24.16\n#### Fixed Versions\n- kubelet master - fixed by #120128\n- kubelet v1.28.1 - fixed by #120134\n- kubelet v1.27.5 - fixed by #120135\n- kubelet v1.26.8 - fixed by #120136\n- kubelet v1.25.13 - fixed by #120137\n- kubelet v1.24.17 - fixed by #120138\n**Fix impact:** Passing Windows Powershell disk format options to in-tree volume plugins will result in an error during volume provisioning on the node.  There are no known use cases for this functionality, nor is this functionality supported by any known out-of-tree CSI driver.\nTo upgrade, refer to the documentation:\nhttps://kubernetes.io/docs/tasks/administer-cluster/cluster-upgrade/"
+  },
+  {
+   "id": "CVE-2023-3893",
+   "summary": "Insufficient input sanitization on kubernetes-csi-proxy leads to privilege escalation",
+   "url": "https://github.com/kubernetes/kubernetes/issues/119594",
+   "date_published": "2023-07-26T15:30:26Z",
+   "content_text": "#### Affected Versions\n- kubernetes-csi-proxy <= v2.0.0-alpha.0\n- kubernetes-csi-proxy <= v1.1.2\n#### Fixed Versions\n- kubernetes-csi-proxy master - fixed by https://github.com/kubernetes-csi/csi-proxy/pull/306\n- kubernetes-csi-proxy v2.0.0-alpha.1 - fixed by https://github.com/kubernetes-csi/csi-proxy/pull/307\n- kubernetes-csi-proxy v1.1.3 - fixed by https://github.com/kubernetes-csi/csi-proxy/pull/306\nTo upgrade: cordon the node, stop the associated Windows service, replace the csi-proxy.exe binary, restart the associated Windows service, and un-cordon the node.  See the installation docs for more details: https://github.com/kubernetes-csi/csi-proxy#installation\nIf a Windows host process daemon set is used to run kubernetes-csi-proxy such as https://github.com/kubernetes-csi/csi-driver-smb/blob/master/charts/latest/csi-driver-smb/templates/csi-proxy-windows.yaml, simply upgrade the image to a fixed version such as ghcr.io/kubernetes-sigs/sig-windows/csi-proxy:v1.1.3"
+  },
+  {
+   "id": "CVE-2023-3676",
+   "summary": "Insufficient input sanitization on Windows nodes leads to privilege escalation",
+   "url": "https://github.com/kubernetes/kubernetes/issues/119339",
+   "date_published": "2023-07-14T18:27:48Z",
+   "content_text": "#### Affected Versions\n- kubelet <= v1.28.0\n- kubelet <= v1.27.4\n- kubelet <= v1.26.7\n- kubelet <= v1.25.12\n- kubelet <= v1.24.16\n#### Fixed Versions\n- kubelet master - fixed by #120127\n- kubelet v1.28.1 - fixed by #120129\n- kubelet v1.27.5 - fixed by #120130\n- kubelet v1.26.8 - fixed by #120131\n- kubelet v1.25.13 - fixed by #120132\n- kubelet v1.24.17 - fixed by #120133\nTo upgrade, refer to the documentation:\nhttps://kubernetes.io/docs/tasks/administer-cluster/cluster-upgrade/"
+  },
+  {
+   "id": "CVE-2023-2431",
+   "summary": "Bypass of seccomp profile enforcement",
+   "url": "https://github.com/kubernetes/kubernetes/issues/118690",
+   "date_published": "2023-06-15T14:42:32Z",
+   "content_text": "**Affected Versions**\nv1.27.0 - v1.27.1\nv1.26.0 - v1.26.4\nv1.25.0 - v1.25.9\n<= v1.24.13\n**Fixed Versions**\nv1.27.2\nv1.26.5\nv1.25.10\nV1.24.14"
+  },
+  {
+   "id": "CVE-2023-2728",
+   "summary": "Bypassing policies imposed by the ImagePolicyWebhook and bypassing mountable secrets policy imposed by the ServiceAccount admission plugin",
+   "url": "https://github.com/kubernetes/kubernetes/issues/118640",
+   "date_published": "2023-06-13T14:42:06Z",
+   "content_text": "### Affected Versions\n- kube-apiserver v1.27.0 - v1.27.2\n- kube-apiserver v1.26.0 - v1.26.5\n- kube-apiserver v1.25.0 - v1.25.10\n- kube-apiserver <= v1.24.14\n### Fixed Versions\n- kube-apiserver v1.27.3\n- kube-apiserver v1.26.6\n- kube-apiserver v1.25.11\n- kube-apiserver v1.24.15\n### Affected Versions\n- kube-apiserver v1.27.0 - v1.27.2\n- kube-apiserver v1.26.0 - v1.26.5\n- kube-apiserver v1.25.0 - v1.25.10\n- kube-apiserver <= v1.24.14\n### Fixed Versions\n- kube-apiserver v1.27.3\n- kube-apiserver v1.26.6\n- kube-apiserver v1.25.11\n- kube-apiserver v1.24.15"
+  },
+  {
+   "id": "CVE-2023-2727",
+   "summary": "Bypassing policies imposed by the ImagePolicyWebhook and bypassing mountable secrets policy imposed by the ServiceAccount admission plugin",
+   "url": "https://github.com/kubernetes/kubernetes/issues/118640",
+   "date_published": "2023-06-13T14:42:06Z",
+   "content_text": "### Affected Versions\n- kube-apiserver v1.27.0 - v1.27.2\n- kube-apiserver v1.26.0 - v1.26.5\n- kube-apiserver v1.25.0 - v1.25.10\n- kube-apiserver <= v1.24.14\n### Fixed Versions\n- kube-apiserver v1.27.3\n- kube-apiserver v1.26.6\n- kube-apiserver v1.25.11\n- kube-apiserver v1.24.15\n### Affected Versions\n- kube-apiserver v1.27.0 - v1.27.2\n- kube-apiserver v1.26.0 - v1.26.5\n- kube-apiserver v1.25.0 - v1.25.10\n- kube-apiserver <= v1.24.14\n### Fixed Versions\n- kube-apiserver v1.27.3\n- kube-apiserver v1.26.6\n- kube-apiserver v1.25.11\n- kube-apiserver v1.24.15"
+  },
+  {
+   "id": "CVE-2023-2878",
+   "summary": "secrets-store-csi-driver discloses service account tokens in logs",
+   "url": "https://github.com/kubernetes/kubernetes/issues/118419",
+   "date_published": "2023-06-02T19:03:54Z",
+   "content_text": "**Affected Versions**\n- secrets-store-csi-driver < 1.3.3\n**Fixed Versions**\n- secrets-store-csi-driver >= 1.3.3\nTo upgrade, refer to the documentation: [https://secrets-store-csi-driver.sigs.k8s.io/getting-started/upgrades.html#upgrades](https://secrets-store-csi-driver.sigs.k8s.io/getting-started/upgrades.html#upgrades)"
+  },
+  {
+   "id": "CVE-2022-3294",
+   "summary": "Node address isn't always verified when proxying",
+   "url": "https://github.com/kubernetes/kubernetes/issues/113757",
+   "date_published": "2022-11-08T21:33:26Z",
+   "content_text": "#### Affected Versions\n- Kubernetes kube-apiserver <= v1.25.3\n- Kubernetes kube-apiserver <= v1.24.7\n- Kubernetes kube-apiserver <= v1.23.13\n- Kubernetes kube-apiserver <= v1.22.15\n#### Fixed Versions\n- Kubernetes kube-apiserver v1.25.4\n- Kubernetes kube-apiserver v1.24.8\n- Kubernetes kube-apiserver v1.23.14\n- Kubernetes kube-apiserver v1.22.16\n**Fix impact:** In some cases, the fix can break clients that depend on the nodes/proxy subresource, specifically if a kubelet advertises a localhost or link-local address to the Kubernetes control plane."
+  },
+  {
+   "id": "CVE-2022-3162",
+   "summary": "Unauthorized read of Custom Resources",
+   "url": "https://github.com/kubernetes/kubernetes/issues/113756",
+   "date_published": "2022-11-08T21:33:07Z",
+   "content_text": "#### Affected Versions\n- Kubernetes kube-apiserver <= v1.25.3\n- Kubernetes kube-apiserver <= v1.24.7\n- Kubernetes kube-apiserver <= v1.23.13\n- Kubernetes kube-apiserver <= v1.22.15\n#### Fixed Versions\n- Kubernetes kube-apiserver v1.25.4\n- Kubernetes kube-apiserver v1.24.8\n- Kubernetes kube-apiserver v1.23.14\n- Kubernetes kube-apiserver v1.22.16"
+  },
+  {
+   "id": "CVE-2022-3172",
+   "summary": "Aggregated API server can cause clients to be redirected (SSRF)",
+   "url": "https://github.com/kubernetes/kubernetes/issues/112513",
+   "date_published": "2022-09-16T13:14:50Z",
+   "content_text": "#### Affected Versions\n- kube-apiserver v1.25.0\n- kube-apiserver v1.24.0 - v1.24.4\n- kube-apiserver v1.23.0 - v1.23.10\n- kube-apiserver v1.22.0 - v1.22.13\n- kube-apiserver <= v1.21.14\n#### Fixed Versions\n- kube-apiserver v1.25.1 - fixed by #112330\n- kube-apiserver v1.24.5 - fixed by #112331\n- kube-apiserver v1.23.11 - fixed by #112358\n- kube-apiserver v1.22.14 - fixed by #112359\n**Fix impact:** The fix blocks all 3XX responses from aggregated API servers by default.  This may disrupt an aggregated API server that relies on redirects as part of its normal function.  If all current and future aggregated API servers are considered trustworthy and redirect functionality is required, set the `--aggregator-reject-forwarding-redirect` Kubernetes API server flag to `false` to restore the previous behavior.\nTo upgrade, refer to the documentation: https://kubernetes.io/docs/tasks/administer-cluster/cluster-upgrade"
+  },
+  {
+   "id": "CVE-2021-25749",
+   "summary": "`runAsNonRoot` logic bypass for Windows containers",
+   "url": "https://github.com/kubernetes/kubernetes/issues/112192",
+   "date_published": "2022-09-01T21:02:01Z",
+   "content_text": "#### Affected Versions\n- kubelet v1.20 - v1.21\n- kubelet v1.22.0 - v1.22.13\n- kubelet v1.23.0 - v1.23.10\n- kubelet v1.24.0 - v1.24.4\n#### Fixed Versions\n- kubelet v1.22.14\n- kubelet v1.23.11\n- kubelet v1.24.5\n- kubelet v1.25.0\nTo upgrade, refer to this documentation _For core Kubernetes:_ https://kubernetes.io/docs/tasks/administer-cluster/cluster-upgrade/"
+  },
+  {
+   "id": "CVE-2021-25748",
+   "summary": "Ingress-nginx `path` sanitization can be bypassed with newline character",
+   "url": "https://github.com/kubernetes/kubernetes/issues/126814",
+   "date_published": "2022-06-10T16:01:41Z",
+   "content_text": "#### Affected Versions\n<v1.2.1\n#### Fixed Versions\nv1.2.1"
+  },
+  {
+   "id": "CVE-2021-25746",
+   "summary": "Ingress-nginx directive injection via annotations",
+   "url": "https://github.com/kubernetes/kubernetes/issues/126813",
+   "date_published": "2022-04-22T16:18:27Z",
+   "content_text": "#### Affected Versions\n- <v1.2.0\n#### Fixed Versions\n- v1.2.0-beta.0\n- v1.2.0"
+  },
+  {
+   "id": "CVE-2021-25745",
+   "summary": "Ingress-nginx `path` can be pointed to service account token file",
+   "url": "https://github.com/kubernetes/kubernetes/issues/126812",
+   "date_published": "2022-04-22T16:18:21Z",
+   "content_text": "#### Affected Versions\n- <v1.2.0\n#### Fixed Versions\n- v1.2.0-beta.0\n- v1.2.0"
+  },
+  {
+   "id": "CVE-2021-25742",
+   "summary": "Ingress-nginx custom snippets allows retrieval of ingress-nginx serviceaccount token and secrets across all namespaces",
+   "url": "https://github.com/kubernetes/kubernetes/issues/126811",
+   "date_published": "2021-10-21T16:08:21Z",
+   "content_text": "#### Affected Versions with no mitigation\n- v1.0.0\n- <= v0.49.0"
+  },
+  {
+   "id": "CVE-2021-25741",
+   "summary": "Symlink Exchange Can Allow Host Filesystem Access",
+   "url": "https://github.com/kubernetes/kubernetes/issues/104980",
+   "date_published": "2021-09-13T20:58:56Z",
+   "content_text": "#### Affected Versions\nv1.22.0 - v1.22.1\nv1.21.0 - v1.21.4\nv1.20.0 - v1.20.10\n<= v1.19.14\n#### Fixed Versions\nThis issue is fixed in the following versions:\nv1.22.2\nv1.21.5\nv1.20.11\nv1.19.15"
+  },
+  {
+   "id": "CVE-2020-8561",
+   "summary": "Webhook redirect in kube-apiserver",
+   "url": "https://github.com/kubernetes/kubernetes/issues/104720",
+   "date_published": "2021-09-01T20:18:50Z",
+   "content_text": "#### Affected Versions\nThis issue affects all known versions of kube-apiserver. \n### Fixed Versions\nThere is no fix for this issue at this time."
+  },
+  {
+   "id": "CVE-2021-25740",
+   "summary": "Endpoint & EndpointSlice permissions allow cross-Namespace forwarding",
+   "url": "https://github.com/kubernetes/kubernetes/issues/103675",
+   "date_published": "2021-07-14T03:30:07Z",
+   "content_text": "#### Affected Versions\nAll Kubernetes versions are affected. "
+  },
+  {
+   "id": "CVE-2021-25737",
+   "summary": "Holes in EndpointSlice Validation Enable Host Network Hijack",
+   "url": "https://github.com/kubernetes/kubernetes/issues/102106",
+   "date_published": "2021-05-18T19:14:27Z",
+   "content_text": "#### Affected Versions\nv1.21.0\nv1.20.0 - v1.20.6\nv1.19.0 - v1.19.10\nv1.16.0 - v1.18.18 (Note: EndpointSlices were not enabled by default in 1.16-1.18)\n#### Fixed Versions\nThis issue is fixed in the following versions:\nv1.21.1\nv1.20.7\nv1.19.11\nv1.18.19"
+  },
+  {
+   "id": "CVE-2020-8562",
+   "summary": "Bypass of Kubernetes API Server proxy TOCTOU",
+   "url": "https://github.com/kubernetes/kubernetes/issues/101493",
+   "date_published": "2021-04-26T19:18:04Z",
+   "content_text": "### Affected Versions:\nAll versions of Kubernetes are affected\n### Fixed Versions\nThere is no fix for this issue at this time."
+  },
+  {
+   "id": "CVE-2021-25735",
+   "summary": "Validating Admission Webhook does not observe some previous fields",
+   "url": "https://github.com/kubernetes/kubernetes/issues/100096",
+   "date_published": "2021-03-10T18:18:01Z",
+   "content_text": "#### Affected Versions\n- kube-apiserver v1.20.0 - v1.20.5\n- kube-apiserver v1.19.0 - v1.19.9\n- kube-apiserver <= v1.18.17\n#### Fixed Versions\nThis issue is fixed in the following versions:\n- kube-apiserver v1.21.0 - Fixed by https://github.com/kubernetes/kubernetes/pull/99946\n- kube-apiserver v1.20.6 - Fixed by https://github.com/kubernetes/kubernetes/pull/100315\n- kube-apiserver v1.19.10 - Fixed by https://github.com/kubernetes/kubernetes/pull/100316\n- kube-apiserver v1.18.18 - Fixed by https://github.com/kubernetes/kubernetes/pull/100317"
+  },
+  {
+   "id": "CVE-2020-8566",
+   "summary": "Ceph RBD adminSecrets exposed in logs when loglevel >= 4",
+   "url": "https://github.com/kubernetes/kubernetes/issues/95624",
+   "date_published": "2020-10-15T22:07:53Z",
+   "content_text": "#### Affected Versions\nkubernetes v1.19.0 - v1.19.2\nkubernetes v1.18.0 - v1.18.9\nkubernetes v1.17.0 - v1.17.12\n#### Fixed Versions\nv1.19.3\nv1.18.10\nv1.17.13\nTo upgrade, refer to the documentation: https://kubernetes.io/docs/tasks/administer-cluster/cluster-management/#upgrading-a-cluster"
+  },
+  {
+   "id": "CVE-2020-8565",
+   "summary": "Incomplete fix for CVE-2019-11250 allows for token leak in logs when logLevel >= 9",
+   "url": "https://github.com/kubernetes/kubernetes/issues/95623",
+   "date_published": "2020-10-15T22:05:32Z",
+   "content_text": "#### Affected Versions\nkubernetes v1.19.0 - v1.19.5\nkubernetes v1.18.0 - v1.18.13\nkubernetes v1.17.0 - v1.17.15\n#### Fixed Versions\nkubernetes v1.20.0\nkubernetes v1.19.6 \nkubernetes v1.18.14 \nkubernetes v1.17.16\nTo upgrade, refer to the documentation: https://kubernetes.io/docs/tasks/administer-cluster/cluster-management/#upgrading-a-cluster"
+  },
+  {
+   "id": "CVE-2020-8564",
+   "summary": "Docker config secrets leaked when file is malformed and log level >= 4",
+   "url": "https://github.com/kubernetes/kubernetes/issues/95622",
+   "date_published": "2020-10-15T22:03:19Z",
+   "content_text": "#### Affected Versions\nkubernetes v1.19.0 - v1.19.2\nkubernetes v1.18.0 - v1.18.9\nkubernetes v1.17.0 - v1.17.12\n#### Fixed Versions\nv1.19.3\nv1.18.10\nv1.17.13\nTo upgrade, refer to the documentation: https://kubernetes.io/docs/tasks/administer-cluster/cluster-management/#upgrading-a-cluster"
+  },
+  {
+   "id": "CVE-2020-8563",
+   "summary": "Secret leaks in kube-controller-manager when using vSphere provider",
+   "url": "https://github.com/kubernetes/kubernetes/issues/95621",
+   "date_published": "2020-10-15T22:00:44Z",
+   "content_text": "#### Affected Versions\nkube-controller-manager v1.19.0 - v1.19.2\n#### Fixed Versions\nv1.19.3\nTo upgrade, refer to the documentation: https://kubernetes.io/docs/tasks/administer-cluster/cluster-management/#upgrading-a-cluster"
+  },
+  {
+   "id": "CVE-2020-8557",
+   "summary": "Node disk DOS by writing to container /etc/hosts",
+   "url": "https://github.com/kubernetes/kubernetes/issues/93032",
+   "date_published": "2020-07-13T18:39:08Z",
+   "content_text": "#### Affected Versions\n- kubelet v1.18.0-1.18.5\n- kubelet v1.17.0-1.17.8\n- kubelet < v1.16.13\n#### Fixed Versions\n- kubelet master - fixed by #92916\n- kubelet v1.18.6 - fixed by #92921\n- kubelet v1.17.9 - fixed by #92923\n- kubelet v1.16.13 - fixed by #92924\nTo upgrade, refer to the documentation: https://kubernetes.io/docs/tasks/administer-cluster/cluster-management/#upgrading-a-cluster"
+  },
+  {
+   "id": "CVE-2020-8559",
+   "summary": "Privilege escalation from compromised node to cluster",
+   "url": "https://github.com/kubernetes/kubernetes/issues/92914",
+   "date_published": "2020-07-08T17:03:16Z",
+   "content_text": "#### Affected Versions\n- kube-apiserver v1.18.0-1.18.5\n- kube-apiserver v1.17.0-1.17.8\n- kube-apiserver v1.16.0-1.16.12\n- all kube-apiserver versions prior to v1.16.0\n#### Fixed Versions\n- kube-apiserver master - fixed by https://github.com/kubernetes/kubernetes/pull/92941\n- kube-apiserver v1.18.6 - fixed by https://github.com/kubernetes/kubernetes/pull/92969\n- kube-apiserver v1.17.9 - fixed by https://github.com/kubernetes/kubernetes/pull/92970\n- kube-apiserver v1.16.13 - fixed by https://github.com/kubernetes/kubernetes/pull/92971\n**Fix impact:** Proxied backends (such as an extension API server) that respond to upgrade requests with a non-101 response code may be broken by this patch.\nTo upgrade, refer to the documentation: https://kubernetes.io/docs/tasks/administer-cluster/cluster-management/#upgrading-a-cluster"
+  },
+  {
+   "id": "CVE-2020-8558",
+   "summary": "Node setting allows for neighboring hosts to bypass localhost boundary",
+   "url": "https://github.com/kubernetes/kubernetes/issues/92315",
+   "date_published": "2020-06-19T18:38:58Z",
+   "content_text": "#### Affected Versions\n- kubelet/kube-proxy v1.18.0-1.18.3\n- kubelet/kube-proxy v1.17.0-1.17.6\n- kubelet/kube-proxy <=1.16.10\n#### Fixed Versions\nAlthough the issue is caused by `kube-proxy`, the current fix for the issue is in `kubelet` (although future versions may have the fix in `kube-proxy` instead). We recommend  updating both `kubelet` and `kube-proxy` to be sure the issue is addressed.\nThe following versions contain the fix:\n- kubelet/kube-proxy master - fixed by #91569\n- kubelet/kube-proxy v1.18.4+ - fixed by #92038\n- kubelet/kube-proxy v1.17.7+ - fixed by #92039\n- kubelet/kube-proxy v1.16.11+ - fixed by #92040\nTo upgrade, refer to the documentation: https://kubernetes.io/docs/tasks/administer-cluster/cluster-management/#upgrading-a-cluster"
+  },
+  {
+   "id": "CVE-2020-8555",
+   "summary": "Half-Blind SSRF in kube-controller-manager",
+   "url": "https://github.com/kubernetes/kubernetes/issues/91542",
+   "date_published": "2020-05-28T16:13:34Z",
+   "content_text": "#### Affected Versions\n- kube-controller-manager v1.18.0\n- kube-controller-manager v1.17.0 - v1.17.4\n- kube-controller-manager v1.16.0 - v1.16.8\n- kube-controller-manager <= v1.15.11\nThe affected volume types are: GlusterFS, Quobyte, StorageOS, ScaleIO\n#### Fixed Versions\nThe information leak was patched in the following versions:\n- kube-controller-manager master - fixed by https://github.com/kubernetes/kubernetes/pull/89794\n- kube-controller-manager v1.18.1+ - fixed by https://github.com/kubernetes/kubernetes/pull/89796\n- kube-controller-manager v1.17.5+ - fixed by https://github.com/kubernetes/kubernetes/pull/89837\n- kube-controller-manager v1.16.9+ - fixed by https://github.com/kubernetes/kubernetes/pull/89838\n- kube-controller-manager v1.15.12+ - fixed by https://github.com/kubernetes/kubernetes/pull/89839\nTo upgrade, refer to the documentation: https://kubernetes.io/docs/tasks/administer-cluster/cluster-management/#upgrading-a-cluster"
+  },
+  {
+   "id": "CVE-2020-10749",
+   "summary": "IPv4 only clusters susceptible to MitM attacks via IPv6 rogue router advertisements",
+   "url": "https://github.com/kubernetes/kubernetes/issues/91507",
+   "date_published": "2020-05-27T19:32:29Z",
+   "content_text": "#### Affected Versions\nThe following official kubelet package versions have an affected `kubernetes-cni` package as a dependency: \n- kubelet v1.18.0-v1.18.3\n- kubelet v1.17.0-v1.17.6\n- kubelet < v1.16.11\nA cluster having an affected `kubernetes-cni` package installed is only affected if configured to use it.\n#### Fixed Versions\nThe following packages will bundle fixed versions of the containernetworking CNI plugins that were formerly installed via the `kubernetes-cni` package.\n- kubelet v1.19.0+ (master branch #91370)\n- kubelet v1.18.4+ (#91387)\n- kubelet v1.17.7+ (#91386)\n- kubelet v1.16.11+ (#91388)\nBecause these versions are not yet available, cluster administrators using packages from the Kubernetes repositories may choose to manually upgrade CNI plugins by retrieving the relevant arch tarball from the containernetworking/plugins [v0.8.6 release](https://github.com/containernetworking/plugins/releases/tag/v0.8.6). The patch versions are [expected to be released on June 17th](https://github.com/kubernetes/sig-release/blob/master/releases/patch-releases.md#timelines), subject to change."
+  },
+  {
+   "id": "CVE-2019-11254",
+   "summary": "kube-apiserver Denial of Service vulnerability from malicious YAML payloads",
+   "url": "https://github.com/kubernetes/kubernetes/issues/89535",
+   "date_published": "2020-03-26T18:55:26Z",
+   "content_text": "**Affected versions:**\n<= v1.15.9, resolved in 1.15.10 by https://github.com/kubernetes/kubernetes/pull/87640\nv1.16.0-v1.16.7, resolved in 1.16.8 by https://github.com/kubernetes/kubernetes/pull/87639\nv1.17.0-v1.17.2, resolved in 1.17.3 by https://github.com/kubernetes/kubernetes/pull/87637\nFixed in master by https://github.com/kubernetes/kubernetes/pull/87467"
+  },
+  {
+   "id": "CVE-2020-8552",
+   "summary": "apiserver DoS (oom)",
+   "url": "https://github.com/kubernetes/kubernetes/issues/89378",
+   "date_published": "2020-03-23T18:35:34Z",
+   "content_text": "#### Affected Versions\n- kube-apiserver v1.17.0 - v1.17.2\n- kube-apiserver v1.16.0 - v1.16.6\n- kube-apiserver < v1.15.10\n#### Fixed Versions\n- v1.17.3\n- v1.16.7\n- v1.15.10\nTo upgrade, refer to the documentation: https://kubernetes.io/docs/tasks/administer-cluster/cluster-management/#upgrading-a-cluster"
+  },
+  {
+   "id": "CVE-2020-8551",
+   "summary": "Kubelet DoS via API",
+   "url": "https://github.com/kubernetes/kubernetes/issues/89377",
+   "date_published": "2020-03-23T18:34:40Z",
+   "content_text": "#### Affected Versions\n- kubelet v1.17.0 - v1.17.2\n- kubelet v1.16.0 - v1.16.6\n- kubelet v1.15.0 - v1.15.9\n#### Fixed Versions\n- v1.17.3\n- v1.16.7\n- v1.15.10\nTo upgrade, refer to the documentation: https://kubernetes.io/docs/tasks/administer-cluster/cluster-management/#upgrading-a-cluster"
+  },
+  {
+   "id": "CVE-2019-11253",
+   "summary": "Kubernetes API Server JSON/YAML parsing vulnerable to resource exhaustion attack",
+   "url": "https://github.com/kubernetes/kubernetes/issues/83253",
+   "date_published": "2019-09-27T16:53:31Z",
+   "content_text": "**Affected versions:**\n* Kubernetes v1.0.0-1.12.x\n* Kubernetes v1.13.0-1.13.11, resolved in v1.13.12 by https://github.com/kubernetes/kubernetes/pull/83436\n* Kubernetes v1.14.0-1.14.7, resolved in v1.14.8 by https://github.com/kubernetes/kubernetes/pull/83435\n* Kubernetes v1.15.0-1.15.4, resolved in v1.15.5 by https://github.com/kubernetes/kubernetes/pull/83434\n* Kubernetes v1.16.0-1.16.1, resolved in v1.16.2 by https://github.com/kubernetes/kubernetes/pull/83433\nAll four patch releases are now available.\nFixed in master by #83261"
+  },
+  {
+   "id": "CVE-2019-11249",
+   "summary": "Incomplete fixes for CVE-2019-1002101 and CVE-2019-11246, kubectl cp potential directory traversal",
+   "url": "https://github.com/kubernetes/kubernetes/issues/80984",
+   "date_published": "2019-08-05T12:44:23Z",
+   "content_text": "**Vulnerable versions:**\nKubernetes 1.0.x-1.12.x\nKubernetes 1.13.0-1.13.8\nKubernetes 1.14.0-1.14.4\nKubernetes 1.15.0-1.15.1\n**Fixed versions:**\nFixed in v1.13.9 by #80871\nFixed in v1.14.5 by #80870\nFixed in v1.15.2 by #80869\nFixed in master by #80436"
+  },
+  {
+   "id": "CVE-2019-11247",
+   "summary": "API server allows access to custom resources via wrong scope",
+   "url": "https://github.com/kubernetes/kubernetes/issues/80983",
+   "date_published": "2019-08-05T12:44:08Z",
+   "content_text": "**Vulnerable versions:**\nKubernetes 1.7.x-1.12.x\nKubernetes 1.13.0-1.13.8\nKubernetes 1.14.0-1.14.4\nKubernetes 1.15.0-1.15.1\n**Fixed versions:**\nFixed in v1.13.9 by #80852\nFixed in v1.14.5 by #80851\nFixed in v1.15.2 by #80850\nFixed in master by #80750"
+  },
+  {
+   "id": "CVE-2019-11245",
+   "summary": "container uid changes to root after first restart or if image is already pulled to the node",
+   "url": "https://github.com/kubernetes/kubernetes/issues/78308",
+   "date_published": "2019-05-24T16:14:49Z",
+   "content_text": "### Affected versions:\n* Kubelet v1.13.6\n* Kubelet v1.14.2"
+  },
+  {
+   "id": "CVE-2019-1002100",
+   "summary": "json-patch requests can exhaust apiserver resources",
+   "url": "https://github.com/kubernetes/kubernetes/issues/74534",
+   "date_published": "2019-02-25T19:39:09Z",
+   "content_text": "### Affected versions:\n* Kubernetes v1.0.x-1.10.x\n* Kubernetes v1.11.0-1.11.7 (fixed in [v1.11.8](https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG-1.11.md/#v1118))\n* Kubernetes v1.12.0-1.12.5 (fixed in [v1.12.6](https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG-1.12.md/#v1126))\n* Kubernetes v1.13.0-1.13.3 (fixed in [v1.13.4](https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG-1.13.md/#v1134))"
+  },
+  {
+   "id": "CVE-2018-1002105",
+   "summary": "proxy request handling in kube-apiserver can leave vulnerable TCP connections",
+   "url": "https://github.com/kubernetes/kubernetes/issues/71411",
+   "date_published": "2018-11-26T11:07:36Z",
+   "content_text": "### Affected versions:\n* Kubernetes v1.0.x-1.9.x\n* Kubernetes v1.10.0-1.10.10 (fixed in [v1.10.11](https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG-1.10.md/#v11011))\n* Kubernetes v1.11.0-1.11.4 (fixed in [v1.11.5](https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG-1.11.md/#v1115))\n* Kubernetes v1.12.0-1.12.2 (fixed in [v1.12.3](https://github.com/kubernetes/kubernetes/blob/master/CHANGELOG-1.12.md/#v1123))\nNote: If you are using binaries or packages provided by a distributor (not the ones provided in the open source release artifacts), you should contact them to determine what versions resolve this CVE. Distributors may choose to provide support for older releases beyond the ones maintained by the open source project."
+  },
+  {
+   "id": "CVE-2017-1002102",
+   "summary": "atomic writer volume handling allows arbitrary file deletion in host filesystem",
+   "url": "https://github.com/kubernetes/kubernetes/issues/60814",
+   "date_published": "2018-03-05T20:55:20Z",
+   "content_text": "**Vulnerable versions:**\n* Kubernetes 1.3.x-1.6.x\n* Kubernetes 1.7.0-1.7.13\n* Kubernetes 1.8.0-1.8.8\n* Kubernetes 1.9.0-1.9.3\n**Fixed versions:**\n* Fixed in v1.7.14 by #60516\n* Fixed in v1.8.9 by #60515\n* Fixed in v1.9.4 by #60258\n* Fixed in master by #58720 (included in v1.10.0-beta.1 and up, will be in v1.10.0)"
+  },
+  {
+   "id": "CVE-2017-1002101",
+   "summary": "subpath volume mount handling allows arbitrary file access in host filesystem",
+   "url": "https://github.com/kubernetes/kubernetes/issues/60813",
+   "date_published": "2018-03-05T20:53:58Z",
+   "content_text": "**Vulnerable versions:**\n* Kubernetes 1.3.x-1.6.x\n* Kubernetes 1.7.0-1.7.13\n* Kubernetes 1.8.0-1.8.8\n* Kubernetes 1.9.0-1.9.3\n**Fixed versions:**\n* Fixed in v1.7.14 by #61047\n* Fixed in v1.8.9 by #61046\n* Fixed in v1.9.4 by #61045\n* Fixed in master by #61044 (included in v1.10.0-beta.3, will be in v1.10.0)"
+  }
+ ]
+}

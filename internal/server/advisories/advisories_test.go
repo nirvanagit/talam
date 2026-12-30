@@ -294,6 +294,15 @@ func TestWatcher(t *testing.T) {
 		t.Errorf("empty feed and cut-off scores: %+v", st.Sources)
 	}
 	src.kube, src.epss = kube, epss
+	// A valid feed that lost most of its entries is cut off, not new.
+	many := map[string]KubeCVE{}
+	for i := range 20 {
+		many[fmt.Sprint(i)] = KubeCVE{}
+	}
+	store.st.Kubernetes = many
+	if st = check(false); len(st.Kubernetes) != 20 || !strings.Contains(st.Sources[SourceKubernetes].Error, "shrank") {
+		t.Errorf("a feed that shrank: %d left, %+v", len(st.Kubernetes), st.Sources[SourceKubernetes])
+	}
 	off := *w
 	off.Kubernetes, off.EPSS = "", ""
 	if !off.Check(ctx) || store.st.Kubernetes != nil || store.st.EPSS != nil || len(store.st.Sources) != 2 {

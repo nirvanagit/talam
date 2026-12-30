@@ -138,7 +138,7 @@ func (w *Watcher) Check(ctx context.Context) bool {
 	}
 	errs := map[string]error{SourceIstio: istioErr, SourceKEV: kevErr}
 	if w.Kubernetes != "" {
-		kube, unread, err := w.readKubernetes(ctx)
+		kube, unread, err := w.readKubernetes(ctx, len(old.Kubernetes))
 		if errs[SourceKubernetes] = err; err == nil {
 			st.Kubernetes, st.KubernetesUnread = kube, unread
 		}
@@ -290,12 +290,18 @@ func (w *Watcher) readKEV(ctx context.Context) (map[string]string, error) {
 	return out, nil
 }
 
-func (w *Watcher) readKubernetes(ctx context.Context) (map[string]KubeCVE, int, error) {
+func (w *Watcher) readKubernetes(ctx context.Context, before int) (map[string]KubeCVE, int, error) {
 	raw, err := w.get(ctx, w.Kubernetes, maxKubeBytes)
 	if err != nil {
 		return nil, 0, err
 	}
-	return parseKubernetes(raw)
+	cves, unread, err := parseKubernetes(raw)
+	// Entries stay in the feed for good. One that lost many is cut off, and
+	// would turn vulnerable versions into unlisted ones.
+	if err == nil && len(cves) < before*9/10 {
+		return nil, 0, fmt.Errorf("the feed shrank from %d CVEs to %d, so it is probably incomplete", before, len(cves))
+	}
+	return cves, unread, err
 }
 
 func (w *Watcher) readEPSS(ctx context.Context, st State) (map[string]EPSSScore, string, error) {

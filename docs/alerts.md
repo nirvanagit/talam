@@ -49,7 +49,7 @@ kubectl -n talam-system create secret generic talam-alerts \
 |---|---|---|
 | `type` | required | `slack`, `pagerduty`, `email` or `webhook` |
 | `incidents` | `critical` | The least urgent incidents to send: `critical`, `warning`, `info` or `none` |
-| `exploited` | `true` | A cluster runs a version of Istio, Kubernetes or ingress-nginx with a vulnerability on [CISA's exploited list](decisions/0013-vulnerability-watch.md) |
+| `exploited` | `true` | A cluster runs a version of Istio, Kubernetes or ingress-nginx with a vulnerability on [CISA's exploited list](decisions/0013-vulnerability-watch.md). Not for a provider's build of Kubernetes, such as GKE's `v1.33.4-gke.1200`: it may already have the fix, so only the console shows it |
 | `traffic` | `false` | [Unusual traffic](decisions/0015-traffic-watch.md). Expect ordinary releases to cause some |
 | `clusters` | all | A list of cluster names, for example `[prod-eu, prod-us]` |
 | `when` | `immediately`; email: `daily 08:00` | `immediately`, or `daily HH:MM` in UTC for one summary a day. Not for PagerDuty |

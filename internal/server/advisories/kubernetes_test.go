@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -41,6 +43,12 @@ func kubeState(t *testing.T, fields ...string) State {
 	return State{Kubernetes: cves, KubernetesUnread: unread, KEV: map[string]string{"CVE-2026-5001": "2026-12-10"}}
 }
 
+// realFeedExceptions are entries whose two sections disagree.
+var realFeedExceptions = map[string]bool{
+	// Fixed in 1.29.14, but 1.29 isn't listed: the feature was off there.
+	"CVE-2025-0426 kubelet 1.29.13": true,
+}
+
 // The texts are in the forms the real feed uses.
 func TestKubernetesFeedForms(t *testing.T) {
 	const cp, node, nginx = mesh.ComponentKubernetes, mesh.ComponentKubelet, mesh.ComponentIngressNginx
@@ -61,10 +69,13 @@ func TestKubernetesFeedForms(t *testing.T) {
 			map[string]Match{node + " 1.30.0": MatchNotCovered, node + " 1.31.6": MatchNotListed}},
 		"no end, with fixes": {"storage", "#### Affected Versions\n- kubelet >= v1.8.0 (including all later minor versions)\n#### Fixed Versions\n- kubelet master - fixed by #1\n- kubelet v1.28.4 - fixed by #2\n- kubelet v1.27.8 - fixed by #3\n",
 			map[string]Match{node + " 1.28.3": MatchAffected, node + " 1.28.4": MatchNotListed, node + " 1.26.0": MatchAffected, node + " 1.33.0": MatchNotListed}},
-		"no end and no fix":  {"race", "#### Affected Versions\nkube-apiserver >= v1.3\n#### Fixed Versions\n- None.\n", map[string]Match{cp + " 1.33.0": MatchUnclear, node + " 1.33.0": MatchNotListed}},
-		"all versions":       {"gitRepo", "**Affected Versions**\nAll versions of Kubernetes\n", map[string]Match{cp + " 1.33.0": MatchUnclear, node + " 1.33.0": MatchUnclear, nginx + " 1.12.0": MatchNotListed}},
-		"links and notes":    {"json-patch", "### Affected versions:\n* Kubernetes v1.0.x-1.10.x\n* Kubernetes v1.11.0-1.11.7 (fixed in [v1.11.8](https://x.example/a.md/#v1118))\n<= v0.9.9, resolved in 1.0.0 by https://x.example\n", map[string]Match{cp + " 1.10.99": MatchAffected, cp + " 1.11.7": MatchAffected, cp + " 1.11.8": MatchNotListed}},
-		"prior to":           {"x", "#### Affected Versions\n- all kube-apiserver versions prior to v1.16.0\n", map[string]Match{cp + " 1.15.9": MatchAffected, cp + " 1.16.0": MatchNotListed}},
+		"no end and no fix": {"race", "#### Affected Versions\nkube-apiserver >= v1.3\n#### Fixed Versions\n- None.\n", map[string]Match{cp + " 1.33.0": MatchUnclear, node + " 1.33.0": MatchNotListed}},
+		"all versions":      {"gitRepo", "**Affected Versions**\nAll versions of Kubernetes\n", map[string]Match{cp + " 1.33.0": MatchUnclear, node + " 1.33.0": MatchUnclear, nginx + " 1.12.0": MatchNotListed}},
+		"links and notes":   {"json-patch", "### Affected versions:\n* Kubernetes v1.0.x-1.10.x\n* Kubernetes v1.11.0-1.11.7 (fixed in [v1.11.8](https://x.example/a.md/#v1118))\n<= v0.9.9, resolved in 1.0.0 by https://x.example\n", map[string]Match{cp + " 1.10.99": MatchAffected, cp + " 1.11.7": MatchAffected, cp + " 1.11.8": MatchNotListed}},
+		"prior to":          {"x", "#### Affected Versions\n- all kube-apiserver versions prior to v1.16.0\n", map[string]Match{cp + " 1.15.9": MatchAffected, cp + " 1.16.0": MatchNotListed}},
+		"fixed in the minor before .0": {"ingress-nginx x", "#### Affected Versions\n- ingress-nginx: < 1.13.8\n- ingress-nginx: < 1.14.4\n- ingress-nginx: < 1.15.0\n",
+			map[string]Match{nginx + " 1.14.3": MatchAffected, nginx + " 1.14.4": MatchNotListed, nginx + " 1.14.9": MatchNotListed, nginx + " 1.13.8": MatchNotListed, nginx + " 1.12.0": MatchAffected, nginx + " 1.15.0": MatchNotListed}},
+		"only a .0 end":      {"x", "#### Affected Versions\n- kubelet < v1.36.0\n", map[string]Match{node + " 1.35.9": MatchAffected, node + " 1.36.0": MatchNotListed}},
 		"unknown form":       {"x", "#### Affected Versions\n- kubelet v1.36.0 through the third patch\n", map[string]Match{node + " 1.36.1": MatchUnreadable, node + " 1.35.0": MatchUnreadable, node + " 1.37.0": MatchNotListed}},
 		"no list":            {"ingress-nginx mirror-target", "CVSS:3.1/AV:N\nThis affects ingress-nginx, listening on 127.0.0.1. A fork fixed it in 1.15.2-prime1.\n", map[string]Match{nginx + " 1.15.1": MatchUnreadable, nginx + " 1.16.0": MatchNotListed, node + " 1.10.0": MatchNotListed}},
 		"no list, all of it": {"kubelet thing", "All Kubernetes versions are affected. See v1.2.3.\n", map[string]Match{node + " 1.33.0": MatchUnclear}},
@@ -81,6 +92,105 @@ func TestKubernetesFeedForms(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A form the parser doesn't know must never turn into "no CVE lists it".
+func TestKubernetesFeedSaysWhatItCannotRead(t *testing.T) {
+	const cp, node = mesh.ComponentKubernetes, mesh.ComponentKubelet
+	bullet := func(s string) string { return "#### Affected Versions\n\n- " + s + "\n" }
+	for text, components := range map[string][]string{
+		bullet("kubelet on Windows v1.37.0 - v1.37.3"):                 {node},
+		bullet("kube-apiserver and kubelet v1.37.0 - v1.37.3"):         {cp, node},
+		bullet("kube-apiserver/kubelet v1.37.0 - v1.37.3"):             {cp, node},
+		bullet("controller-manager v1.37.0 - v1.37.3"):                 {cp},
+		bullet("Kubernetes controller manager <= v1.37.3"):             {cp},
+		bullet("Kubernetes clusters <= v1.37.3"):                       {cp, node},
+		bullet("versions <= v1.37.3"):                                  {cp, node},
+		bullet("Versions v1.37.0 through v1.37.3"):                     {cp, node},
+		bullet("Kubernetes versions before v1.37.4"):                   {cp, node},
+		bullet("All versions of kubelet prior to v1.37.4"):             {node},
+		bullet("kubelet: v1.36.0 - v1.36.7; v1.37.0 - v1.37.3"):        {node},
+		bullet("kubelet >= v1.37.0 < v1.37.4"):                         {node},
+		bullet("kubelet v1.37.0, v1.37.1 and v1.37.2"):                 {node},
+		bullet("kubelet v1.37.0, v1.37.1, and v1.37.2"):                {node},
+		"Kubernetes versions v1.37.0 to v1.37.3 are affected.\n":       {cp, node},
+		"Kubelets v1.37.0 to v1.37.3 are affected.\n":                  {node},
+		"#### Impacted Versions\n- kubelet v1.37.0 - v1.37.3\n":        {node},
+		"#### Affected Versions\nKubernetes versions before v1.37.4\n": {cp, node},
+	} {
+		c := kubeState(t, "CVE-2026-5001", "x", text).Kubernetes["CVE-2026-5001"]
+		for _, component := range components {
+			if got := c.Match(component, Version{1, 37, 2}); got != MatchAffected && got != MatchUnreadable {
+				t.Errorf("%q: %s 1.37.2 is %s (%+v)", text, component, got, c)
+			}
+		}
+	}
+}
+
+// The real feed says in two places which releases have a hole: under
+// "Affected Versions", which talam reads, and under "Fixed Versions", which
+// it reads only for open ranges. So the second checks the first: a fixed
+// release must not be affected, and the one before it must be.
+func TestRealKubernetesFeed(t *testing.T) {
+	raw, err := os.ReadFile("testdata/kubernetes-feed-2026-12-29.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cves, unread, err := parseKubernetes(raw)
+	if err != nil || unread > 0 {
+		t.Fatal(unread, err)
+	}
+	var items struct {
+		Items []struct {
+			ID      string `json:"id"`
+			Summary string `json:"summary"`
+			Text    string `json:"content_text"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &items); err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, it := range items.Items {
+		c := cves[it.ID]
+		if len(c.Ranges) == 0 {
+			continue
+		}
+		_, fixed, _ := sections(it.Text)
+		about := mentioned(it.Summary)
+		component := func(name string) (string, bool) {
+			if strings.Trim(name, " :") == "" && about != "" {
+				return about, true
+			} else if strings.Trim(name, " :") == "" {
+				return componentAny, true
+			}
+			return kubeName(name)
+		}
+		for _, on := range []string{mesh.ComponentKubernetes, mesh.ComponentKubelet, mesh.ComponentIngressNginx} {
+			for _, as := range []string{on, componentAny} {
+				if as == componentAny && on == mesh.ComponentIngressNginx {
+					continue
+				}
+				for _, v := range fixedIn(fixed, as, component) {
+					checked++
+					if got := c.Match(on, v); got == MatchAffected && !realFeedExceptions[it.ID+" "+on+" "+v.String()] {
+						t.Errorf("%s: %s %s has the fix, but is %s", it.ID, on, v, got)
+					}
+					if v.Patch == 0 {
+						continue
+					}
+					v.Patch--
+					if got := c.Match(on, v); got != MatchAffected && !realFeedExceptions[it.ID+" "+on+" "+v.String()] {
+						t.Errorf("%s: %s %s lacks the fix, but is %s", it.ID, on, v, got)
+					}
+				}
+			}
+		}
+	}
+	if checked < 150 {
+		t.Errorf("only %d fixed releases checked", checked)
+	}
+	t.Logf("%d fixed releases checked", checked)
 }
 
 func TestKubernetesFeedLeavesOutOtherSoftware(t *testing.T) {
@@ -111,7 +221,7 @@ func TestAssessKubernetes(t *testing.T) {
 		"v1.36.4": {VerdictAffected, 1, "1.36.6", 1}, "v1.36.6": {VerdictNotListed, 0, "", 0}, "v1.34.0": {VerdictAffected, 1, "1.36.6", 1}, // 5002 lists only 1.36
 		// A provider may have added the fix to its build, but took none out.
 		"v1.36.4-gke.1200": {VerdictUnknown, 1, "", 1}, "v1.36.6+k3s1": {VerdictNotListed, 0, "", 0},
-		"v1.36.0-rc.1": {VerdictUnknown, 0, "", 0}, "": {VerdictUnknown, 0, "", 0}, "nonsense": {VerdictUnknown, 0, "", 0},
+		"v1.36.0-rc.1": {VerdictUnknown, 0, "", 0}, "v1.36.6-rc1+k3s1": {VerdictUnknown, 0, "", 0}, "": {VerdictUnknown, 0, "", 0}, "nonsense": {VerdictUnknown, 0, "", 0},
 	} {
 		a := st.AssessKubernetes(mesh.ComponentKubernetes, tag)
 		if a.Verdict != want.verdict || len(a.CVEs) != want.cves || a.UpgradeTo != want.upgrade || len(a.KnownExploited) != want.exploited || (a.Verdict == VerdictUnknown && a.Reason == "") {
@@ -135,7 +245,7 @@ func TestAssessKubernetes(t *testing.T) {
 
 func TestRulesOutKubernetes(t *testing.T) {
 	st := kubeState(t, "CVE-2026-5001", "x", "#### Affected Versions\n- kube-apiserver v1.36.0 - v1.36.4\n")
-	st.KEV["CVE-2026-1111"] = ""
+	st.KEV["CVE-2026-1111"], st.KEV["CVE-2026-2222"] = "", ""
 	st.Bulletins = map[string]Bulletin{"b": {CVEs: []string{"CVE-2026-1111"}}}
 	for _, tc := range []struct {
 		tag, cve string
@@ -143,6 +253,7 @@ func TestRulesOutKubernetes(t *testing.T) {
 	}{
 		{"v1.36.4", "CVE-2026-5001", false}, {"v1.36.5", "CVE-2026-5001", true}, {"v1.35.0", "CVE-2026-5001", false}, {"odd", "CVE-2026-5001", false},
 		{"v1.36.4", "CVE-2026-1111", true}, {"v1.36.4", "CVE-2026-7777", true},
+		{"v1.36.4", "CVE-2026-2222", false}, // exploited, but in no source any more
 	} {
 		if got := st.RulesOutKubernetes(mesh.ComponentKubernetes, tc.tag, tc.cve); got != tc.want {
 			t.Errorf("%+v: %t", tc, got)
@@ -151,6 +262,18 @@ func TestRulesOutKubernetes(t *testing.T) {
 	st.Kubernetes = nil // never read
 	if !st.RulesOutKubernetes(mesh.ComponentKubernetes, "v1.36.4", "CVE-2026-1111") || st.RulesOutKubernetes(mesh.ComponentKubernetes, "v1.36.4", "CVE-2026-5001") {
 		t.Error("an unread feed must not keep Istio's CVE open, nor close another")
+	}
+}
+
+func TestKubernetesFeedLimits(t *testing.T) {
+	var long strings.Builder
+	for i := range 8000 {
+		fmt.Fprintf(&long, "- kubelet v1.%d.%d\n", i%1000, i/1000)
+	}
+	for name, text := range map[string]string{"many ranges": "#### Affected Versions\n" + long.String(), "long text": strings.Repeat("x", maxKubeText+1)} {
+		if _, _, err := parseKubernetes([]byte(feed("CVE-2026-5001", "x", text))); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }
 

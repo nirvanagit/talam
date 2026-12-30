@@ -115,10 +115,10 @@ func securityStatus(st advisories.State, watching bool, now time.Time, clusters 
 		if ok && (!c.Connected || now.Sub(inv.ScannedAt) > reportMaxAge) {
 			cs.OutOfDateSince = &inv.ScannedAt
 		}
-		at := map[[2]string]int{} // component and tag to index in cs.Versions
+		at := map[[2]string]int{} // component and tag to index in cs.Versions or cs.Kubernetes
 		for _, comp := range inv.Components {
 			if mesh.IsKubernetes(comp.Component) {
-				addKubernetes(st, &cs, comp, affected, unreadable)
+				addKubernetes(st, &cs, comp, at, affected, unreadable)
 				continue
 			}
 			key := [2]string{comp.Component, comp.ImageTag}
@@ -185,13 +185,13 @@ func likeliest(st advisories.State, cves []string) *api.AttackLikelihood {
 }
 
 // addKubernetes adds a version of Kubernetes software to cs (ADR-0017).
-func addKubernetes(st advisories.State, cs *api.ClusterSecurity, comp mesh.MeshComponent, affected map[string][]string, unreadable map[string]bool) {
-	for i := range cs.Kubernetes {
-		if v := &cs.Kubernetes[i]; v.Component == comp.Component && v.Tag == comp.ImageTag {
-			v.Count += comp.Pods
-			return
-		}
+func addKubernetes(st advisories.State, cs *api.ClusterSecurity, comp mesh.MeshComponent, at map[[2]string]int, affected map[string][]string, unreadable map[string]bool) {
+	key := [2]string{comp.Component, comp.ImageTag}
+	if i, seen := at[key]; seen {
+		cs.Kubernetes[i].Count += comp.Pods
+		return
 	}
+	at[key] = len(cs.Kubernetes)
 	a := st.AssessKubernetes(comp.Component, comp.ImageTag)
 	v := api.KubernetesVersion{
 		Component: comp.Component, Tag: comp.ImageTag, Verdict: string(a.Verdict), Reason: a.Reason, CVEs: []string{},
