@@ -86,8 +86,8 @@ var (
 	wordRE  = regexp.MustCompile(`[\pL\pN]`)
 	// openRE is "this version and later". sinceRE is too, unless the text
 	// also says where it ends.
-	openRE  = regexp.MustCompile(`(?i)\d(?:\.x)?\+|\b(?:and|or) (?:later|newer|above|higher|up|onwards?|all later)\b|\bonwards?\b|>\s*[vV]?\d|(?:-|–|to)\s*present\b`)
-	sinceRE = regexp.MustCompile(`(?i)\b(?:since|from|starting|introduced|at least)\b`)
+	openRE  = regexp.MustCompile(`(?i)\d(?:\.x)?\+|\b(?:and|or) (?:(?:all|any) )?(?:later|newer|above|higher|up|onwards?|beyond|after|subsequent)\b|\bonwards?\b|>\s*[vV]?\d|(?:-|–|to|through|until|till)\s*(?:the )?(?:present|latest|current|now|today)\b`)
+	sinceRE = regexp.MustCompile(`(?i)\b(?:since|from|starting|introduced|at least|after)\b`)
 	untilRE = regexp.MustCompile(`(?i)\b(?:to|through|thru|until|till|before|prior|below|fixed)\b|<`)
 	toolRE  = regexp.MustCompile(`(?i)\bkubectl\b|\bclient-go\b`)
 
@@ -350,6 +350,11 @@ func (c *KubeCVE) parseKubeText(summary, text string) {
 	for _, raw := range affected {
 		line, bullet := cleanLine(raw)
 		text := shorten(line, maxDescription)
+		if notes := strings.Join(parensRE.FindAllString(line, -1), " "); openRE.MatchString(notes) && !fixRE.MatchString(notes) {
+			// "v1.35.0 (and later)" is not only 1.35.0.
+			c.Unreadable = append(c.Unreadable, unreadable(line, text, about))
+			continue
+		}
 		line = strings.TrimSpace(fixNoteRE.ReplaceAllString(parensRE.ReplaceAllString(line, ""), ""))
 		for _, entry := range splitEntries(line) {
 			if len(c.Ranges)+len(c.Unclear)+len(c.Unreadable) > maxListed {
