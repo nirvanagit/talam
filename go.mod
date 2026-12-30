@@ -4,6 +4,7 @@ go 1.26.1
 
 require (
 	github.com/modelcontextprotocol/go-sdk v1.7.0
+	github.com/robfig/cron/v3 v3.0.1
 	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 	gopkg.in/evanphx/json-patch.v4 v4.12.0

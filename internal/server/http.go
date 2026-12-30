@@ -258,6 +258,9 @@ func (s *Server) handleStats(w http.ResponseWriter, r *http.Request) {
 	if s.Resolver != nil {
 		stats.LLMProvider = s.Resolver.Current().Name()
 	}
+	if s.Orchestrator != nil {
+		stats.LLM = s.Orchestrator.LLMStatus(time.Now(), principal(r).InCluster)
+	}
 	if s.TelltaleCert != nil {
 		if t, ok := s.TelltaleCert.NotAfter(); ok {
 			stats.TelltaleCertNotAfter = &t

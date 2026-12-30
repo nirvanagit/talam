@@ -49,6 +49,7 @@ The documentation graph below organizes all technical details:
 - [`getting-started.md`](getting-started.md) — install, first scan, first remediation
 - [`install.md`](install.md) — install a published release on an existing cluster
 - [`alerts.md`](alerts.md) — send urgent problems to Slack, PagerDuty, email or a webhook
+- [`cost-and-schedules.md`](cost-and-schedules.md) — limit LLM calls, and choose when talam scans, downloads and explains
 - [`guides.md`](guides.md) — kubectl recipes and quick reference
 - [`roadmap.md`](roadmap.md) — what each release has, and what is planned
 

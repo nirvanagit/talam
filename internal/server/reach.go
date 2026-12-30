@@ -62,10 +62,10 @@ func (s *Store) reaches() map[string]ReachEntry {
 func blastRadius(now time.Time, clusters []api.ClusterStatus, reaches map[string]ReachEntry) []api.ClusterReach {
 	out := []api.ClusterReach{}
 	for _, c := range clusters {
-		cr := api.ClusterReach{Cluster: c.Cluster, Connected: c.Connected, Workloads: []mesh.WorkloadReach{}}
+		cr := api.ClusterReach{Cluster: c.Cluster, Connected: c.Connected, NextScanAt: c.NextScanAt, Workloads: []mesh.WorkloadReach{}}
 		if e, ok := reaches[c.Cluster]; ok {
 			cr.Reported, cr.Total = true, e.Total
-			if !c.Connected || now.Sub(e.ScannedAt) > reportMaxAge {
+			if outOfDate(c, e.ScannedAt, now) {
 				cr.OutOfDateSince = &e.ScannedAt
 			}
 			cr.Workloads = append(cr.Workloads, e.Workloads...)

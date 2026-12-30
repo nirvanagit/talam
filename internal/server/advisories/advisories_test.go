@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nirvanagit/talam/internal/schedule"
 )
 
 func TestParseTag(t *testing.T) {
@@ -322,7 +324,7 @@ func TestWatcher(t *testing.T) {
 func TestWatcherRunStops(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	w := &Watcher{Store: &memStore{}, Log: slog.New(slog.DiscardHandler), Interval: time.Hour}
+	w := &Watcher{Store: &memStore{}, Log: slog.New(slog.DiscardHandler), Schedule: schedule.Every(time.Hour)}
 	done := make(chan struct{})
 	go func() { w.Run(ctx); close(done) }()
 	select {

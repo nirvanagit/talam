@@ -1,0 +1,90 @@
+# Limit LLM costs, and choose when talam works
+
+**Related:** reads [`ADR-0019`](decisions/0019-llm-limits-and-schedules.md), [`api/crds.md`](api/crds.md), [`components/server/README.md`](components/server/README.md), [`components/agent/README.md`](components/agent/README.md); linked from [`install.md`](install.md), [`guides.md`](guides.md)
+
+Only talam-server's calls to the LLM cost money. Scans, policy checks, downloads and alerts never use it.
+
+```
+agent scans ──► server opens an incident ──► schedule reached? ──► calls left today? ──► LLM explains, then proposes
+   free                  free                      │ no                   │ no                    1 + 1 calls
+                                                   └──── the incident is shown, and waits ───┘
+```
+
+## What causes a call
+
+| Event | Calls |
+|---|---|
+| An incident opens | 1 to explain it, 1 to propose a fix |
+| The same, in a cluster with [`llmFollowUps`](api/crds.md#talamagent) | Up to 3 more |
+| An incident comes back with the same evidence as before | None: talam keeps the explanation |
+| An incident comes back with other evidence | As if it were new, but no second proposal while there is one |
+| A call fails | [A few retries](components/server/README.md#when-an-llm-call-fails) |
+
+## Set a limit
+
+talam makes at most **100 calls a day** unless you set another number, for all clusters together:
+
+```bash
+kubectl -n talam-system patch modelbinding default --type merge -p '{"spec":{"callsPerDay": 30}}'
+```
+
+- It applies within 30 seconds, without a restart, and `0` turns the LLM off.
+- It is a hard limit. Retries and follow-ups count, and the count survives a restart.
+- Incidents over the limit are shown at once and explained the next day, critical ones first.
+- The day begins at midnight in `spec.timeZone`, by default UTC.
+
+**It limits calls, not money.** What a call costs depends on the model and on how much evidence there is. For a limit in dollars, also set one in your LLM provider's account.
+
+Without a `ModelBinding`, start talam-server with `-llm-calls-per-day`.
+
+## Ask the LLM on a schedule
+
+By default an incident is explained as soon as it opens. With a schedule, all that opened since the last run are explained together. One that is over by then costs nothing.
+
+```bash
+kubectl -n talam-system patch modelbinding default --type merge \
+  -p '{"spec":{"schedule": "0 6 * * 1-5", "timeZone": "Europe/Berlin"}}'
+```
+
+This is a [cron expression](https://en.wikipedia.org/wiki/Cron): 6:00, Monday to Friday. A schedule delays explanations, never detection or alerts. Critical incidents wait for it too. To go back, set `schedule` to `null`; what waits is then explained at once, within the limit.
+
+The top of the console shows today's calls, how many incidents wait, and the next run. `GET /v1/stats` has the same under `llm`, and the [metrics](components/server/README.md#subsystems) are `talam_llm_calls_today`, `talam_llm_calls_per_day` and `talam_llm_incidents_waiting`.
+
+## Scan less often
+
+Agents scan every 30 seconds. To put less load on the Kubernetes API, give a cluster's `TalamAgent` an interval of 10 seconds or more, or a cron expression:
+
+```yaml
+spec:
+  scan:
+    schedule: "0 6 * * *"      # or 10m
+    timeZone: Europe/Berlin    # default UTC
+```
+
+**Between scans talam sees nothing new.** A problem is found, and a fixed one resolved, only at the next scan. The same goes for policies, versions and the blast radius. An agent also scans when it starts, so to scan now, restart it:
+
+```bash
+kubectl -n talam-system delete pod -l app=talam-agent-NAME
+```
+
+`NAME` is the `TalamAgent`'s. A scan that couldn't read the cluster is tried again after a minute. The [traffic watch](decisions/0015-traffic-watch.md) isn't affected and still reads every minute.
+
+`scanInterval`, the older field, has never had an effect and still has none.
+
+## Download lists at set times
+
+talam-server reads the [vulnerability sources](components/server/README.md#subsystems) and [ThreatFox's list](threatfox.md) when it starts and then every 6 hours. These flags change that. Each takes an interval or a cron expression:
+
+| Flag | At least |
+|---|---|
+| `-advisories-schedule` | 1 minute apart |
+| `-threatfox-schedule` | 5 minutes apart |
+| `-schedule-time-zone` | the time zone of both, default UTC |
+
+A failed download is tried again after 15 minutes.
+
+## Not on a schedule
+
+Alerts are checked every 10 seconds, so that urgent ones aren't late. The email summary goes out at 08:00 UTC.
+
+When summer time begins, a run in the hour that is skipped doesn't happen that day.

@@ -88,6 +88,9 @@ message FindingsReport {
   repeated Finding findings = 4;
   repeated AnalyzerStatus analyzers = 5;
   reserved 6 to 9; // kept free for per-fingerprint deltas
+  // When the agent will scan next, if its owner set a schedule (ADR-0019).
+  // Until then, no report of this cluster is out of date because of its age.
+  google.protobuf.Timestamp next_scan_at = 10;
 }
 
 message AnalyzerStatus {

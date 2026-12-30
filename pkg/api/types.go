@@ -31,6 +31,10 @@ type Incident struct {
 	// Explanation is the LLM gateway's plain-language root cause ("" until
 	// the explain call completes).
 	Explanation string `json:"explanation,omitempty"`
+	// ExplanationPending is true while the LLM hasn't looked at what the
+	// incident (re)opened with, because of the schedule or the daily limit
+	// (ADR-0019). Explanation, if there is one, is then about an earlier scan.
+	ExplanationPending bool `json:"explanationPending,omitempty"`
 	// ExplainError records a failed or rejected LLM interaction; per the
 	// architecture doc such incidents surface as "explanation only" or raw.
 	ExplainError string `json:"explainError,omitempty"`
@@ -201,6 +205,22 @@ type ComplianceStatus struct {
 	Report                  policy.ComplianceReport `json:"report"`
 }
 
+// LLMStatus is how much talam-server uses the LLM and what holds it back
+// (ADR-0019), part of GET /v1/stats.
+type LLMStatus struct {
+	CallsToday  int `json:"callsToday"`
+	CallsPerDay int `json:"callsPerDay"`
+	// Schedule is when the LLM is asked; empty means at once.
+	Schedule string `json:"schedule,omitempty"`
+	// Waiting is how many open incidents wait for the schedule or the limit.
+	Waiting int `json:"waiting"`
+	// NextRun is when those are looked at; unset if nothing holds them back,
+	// or if the limit is 0.
+	NextRun *time.Time `json:"nextRun,omitempty"`
+	// Held is true while the limits couldn't be read since the start.
+	Held bool `json:"held,omitempty"`
+}
+
 // ClusterStatus is the server's view of one cluster's agent and its Telltale
 // stream (ADR-0010), served by GET /v1/clusters.
 type ClusterStatus struct {
@@ -225,8 +245,11 @@ type ClusterStatus struct {
 	LLMFollowUps      bool       `json:"llmFollowUps,omitempty"`
 	FindingsVersion   string     `json:"findingsVersion,omitempty"`
 	FindingsAppliedAt *time.Time `json:"findingsAppliedAt,omitempty"`
-	PolicySetSent     string     `json:"policySetSent,omitempty"`
-	PolicySetAcked    string     `json:"policySetAcked,omitempty"`
+	// NextScanAt is when the agent scans next, if its cluster set a schedule
+	// (ADR-0019). Without one it scans every 30 seconds.
+	NextScanAt     *time.Time `json:"nextScanAt,omitempty"`
+	PolicySetSent  string     `json:"policySetSent,omitempty"`
+	PolicySetAcked string     `json:"policySetAcked,omitempty"`
 	// LastNack is the latest report or policy set refused by either side.
 	LastNack *Nack `json:"lastNack,omitempty"`
 }
@@ -283,6 +306,8 @@ type ClusterSecurity struct {
 	// agent isn't connected, or its scans or reports are failing. It is the
 	// time of the last scan the server has.
 	OutOfDateSince *time.Time `json:"outOfDateSince,omitempty"`
+	// NextScanAt is when the agent scans next, if it has a schedule.
+	NextScanAt *time.Time `json:"nextScanAt,omitempty"`
 	// Reported is false when the agent hasn't said which versions run: it
 	// is older than this feature, or hasn't scanned yet.
 	Reported bool          `json:"reported"`
@@ -398,6 +423,8 @@ type ClusterReach struct {
 	// OutOfDateSince is set when Workloads may no longer be right: the time
 	// of the last scan the server has.
 	OutOfDateSince *time.Time `json:"outOfDateSince,omitempty"`
+	// NextScanAt is when the agent scans next, if it has a schedule.
+	NextScanAt *time.Time `json:"nextScanAt,omitempty"`
 	// Reported is false when the agent hasn't reported it: it is older than
 	// this feature, or hasn't scanned yet.
 	Reported bool `json:"reported"`

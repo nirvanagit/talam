@@ -23,6 +23,10 @@ type Orchestrator struct {
 	Gateway  *llm.Gateway
 	Enricher *enrich.Enricher // nil is fine — Enrich is a no-op then (ADR-0010)
 	Log      *slog.Logger
+	// Limits is how much the LLM may be used (ADR-0019), and false while that
+	// isn't known: then nothing is asked. The Gateway's Budget enforces the
+	// number of calls. Nil means no limit.
+	Limits func() (llm.Limits, bool)
 
 	locks sync.Map // incident ID -> *sync.Mutex; one LLM flow per incident at a time
 }
@@ -45,7 +49,15 @@ func (o *Orchestrator) process(ctx context.Context, inc api.Incident) {
 	lock := o.lockFor(inc.ID)
 	lock.Lock()
 	defer lock.Unlock()
+	if o.Store.llmAnswered(inc) {
+		o.Log.Info("the incident is back with the same evidence; keeping its explanation", "incident", inc.ID)
+		return
+	}
 	o.Store.LLMDone(inc.ID) // failures from before it (re)opened don't count
+	if l, known := o.limits(); !known || !l.Schedule.IsZero() || o.Store.LLMCallsLeft(l, time.Now()) == 0 {
+		o.Store.LLMQueue(inc.ID, stepExplain, time.Now())
+		return
+	}
 	o.explain(ctx, inc)
 }
 
@@ -57,6 +69,10 @@ func (o *Orchestrator) explain(ctx context.Context, inc api.Incident) bool {
 	o.Store.LLMStarted(inc.ID, stepExplain, time.Now())
 	inc = o.Enricher.FollowUp(ctx, o.Enricher.Enrich(ctx, inc))
 	explanation, err := o.Gateway.Explain(ctx, inc)
+	if errors.Is(err, llm.ErrLimit) {
+		o.putOff(inc.ID, stepExplain, err)
+		return false
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			o.Store.LLMInterrupted(inc.ID, time.Now())
@@ -66,6 +82,7 @@ func (o *Orchestrator) explain(ctx context.Context, inc api.Incident) bool {
 		return o.failed(inc.ID, stepExplain, err)
 	}
 	o.Store.SetExplanation(inc.ID, explanation, "")
+	o.Store.setLLMAnswer(inc.ID, evidenceKey(reported))
 	o.Log.Info("incident explained", "incident", inc.ID, "provider", o.Gateway.ProviderFunc().Name())
 
 	// Propose from the evidence that was explained, unless the agent has
@@ -91,6 +108,7 @@ func (o *Orchestrator) propose(ctx context.Context, inc api.Incident, explanatio
 func (o *Orchestrator) proposeFrom(ctx context.Context, inc api.Incident, explanation string) bool {
 	if !o.Store.ReserveProposalSlot(inc.ID) {
 		// A proposal already exists, e.g. from before the incident reopened.
+		o.Store.finishLLMAnswer(inc.ID)
 		o.Store.LLMDone(inc.ID)
 		return true
 	}
@@ -104,14 +122,23 @@ func (o *Orchestrator) proposeFrom(ctx context.Context, inc api.Incident, explan
 		o.Log.Info("remediation proposed", "incident", inc.ID, "proposal", proposal.ID, "risk", proposal.RiskTier)
 	case errors.As(err, &noPatch):
 		o.Log.Info("no patch proposed", "incident", inc.ID, "reason", err)
+	case errors.Is(err, llm.ErrLimit):
+		o.putOff(inc.ID, stepPropose, err)
+		return false
 	case ctx.Err() != nil:
 		o.Store.LLMInterrupted(inc.ID, time.Now())
 		return false
 	default:
 		return o.failed(inc.ID, stepPropose, err)
 	}
+	o.Store.finishLLMAnswer(inc.ID)
 	o.Store.LLMDone(inc.ID)
 	return true
+}
+
+func (o *Orchestrator) putOff(incidentID, step string, why error) {
+	o.Log.Warn(step+" waits", "incident", incidentID, "why", why)
+	o.Store.LLMQueue(incidentID, step, time.Now())
 }
 
 // failed records a failed step, and reports whether the LLM replied at all.

@@ -76,7 +76,8 @@ func (s *Store) SetAdvisories(st advisories.State) {
 }
 
 // reportMaxAge is how old the newest reading may be before it is shown as out
-// of date. Agents scan every 30 seconds and resend within 5 minutes.
+// of date. Agents scan every 30 seconds and resend within 5 minutes; for one
+// with a schedule it counts from the next scan (outOfDate).
 const reportMaxAge = 15 * time.Minute
 
 // recentBulletins is how many of the newest bulletins are listed even if no
@@ -112,8 +113,8 @@ func securityStatus(st advisories.State, watching bool, now time.Time, clusters 
 	for _, c := range clusters {
 		cs := api.ClusterSecurity{Cluster: c.Cluster, Connected: c.Connected, Versions: []api.MeshVersion{}, Kubernetes: []api.KubernetesVersion{}}
 		inv, ok := inventories[c.Cluster]
-		cs.Reported = ok
-		if ok && (!c.Connected || now.Sub(inv.ScannedAt) > reportMaxAge) {
+		cs.Reported, cs.NextScanAt = ok, c.NextScanAt
+		if ok && outOfDate(c, inv.ScannedAt, now) {
 			cs.OutOfDateSince = &inv.ScannedAt
 		}
 		at := map[[2]string]int{} // component and tag to index in cs.Versions or cs.Kubernetes

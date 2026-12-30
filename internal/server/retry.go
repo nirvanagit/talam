@@ -9,6 +9,7 @@ import (
 
 	"github.com/nirvanagit/talam/internal/server/llm"
 	"github.com/nirvanagit/talam/pkg/api"
+	"github.com/nirvanagit/talam/pkg/mesh"
 )
 
 // The steps of the LLM flow that can be retried.
@@ -32,6 +33,9 @@ type LLMRetry struct {
 	Attempts int    `json:"attempts"`
 	// Next is when to try again; zero when talam has given up.
 	Next time.Time `json:"next,omitzero"`
+	// Queued is since when the step waits for its turn on the schedule
+	// (ADR-0019); zero once it has had it.
+	Queued time.Time `json:"queued,omitzero"`
 
 	provider int // Store.llmProvider when the attempt began
 }
@@ -68,6 +72,10 @@ func (s *Store) LLMStarted(incidentID, step string, now time.Time) {
 		s.LLMRetries[incidentID] = r
 	}
 	r.Attempts++
+	r.Queued = time.Time{}
+	if step == stepExplain {
+		delete(s.LLMAnswers, incidentID)
+	}
 	r.Next = nextAttempt(r.Attempts, len(retryDelays)+1, now)
 	r.provider = s.llmProvider
 	s.persistLocked()
@@ -126,9 +134,9 @@ func (s *Store) ResumeLLMRetries(now time.Time) {
 		switch {
 		case inc.State != api.IncidentOpen:
 		case r == nil && inc.Explanation == "":
-			s.LLMRetries[id] = &LLMRetry{Step: stepExplain, Attempts: len(retryDelays), Next: next}
+			s.LLMRetries[id] = &LLMRetry{Step: stepExplain, Attempts: len(retryDelays), Next: next, Queued: now.UTC()}
 		case r != nil && r.Next.IsZero():
-			r.Attempts, r.Next = len(retryDelays), next
+			r.Attempts, r.Next, r.Queued = len(retryDelays), next, now.UTC()
 		}
 	}
 	s.persistLocked()
@@ -142,6 +150,9 @@ func (s *Store) RestartLLMRetries(now time.Time) {
 	s.llmProvider++
 	for _, r := range s.LLMRetries {
 		r.Attempts, r.Next = 0, now.UTC()
+		if r.Queued.IsZero() {
+			r.Queued = now.UTC() // a new key is no reason to skip the schedule
+		}
 	}
 	s.persistLocked()
 }
@@ -150,11 +161,12 @@ func (s *Store) RestartLLMRetries(now time.Time) {
 type dueRetry struct {
 	incidentID, step string
 	next             time.Time
+	critical         bool
 }
 
-// dueLLMRetries lists what to try again, longest waiting first, and forgets
-// incidents that have been resolved.
-func (s *Store) dueLLMRetries(now time.Time) []dueRetry {
+// dueLLMRetries lists what to ask the LLM now, critical incidents first and
+// then the longest waiting, and forgets incidents that have been resolved.
+func (s *Store) dueLLMRetries(l llm.Limits, now time.Time) []dueRetry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var due []dueRetry
@@ -164,17 +176,37 @@ func (s *Store) dueLLMRetries(now time.Time) []dueRetry {
 		case inc == nil || inc.State != api.IncidentOpen:
 			delete(s.LLMRetries, id)
 			s.dirty = true
-		case !r.Next.IsZero() && !now.Before(r.Next):
-			due = append(due, dueRetry{id, r.Step, r.Next})
+		case !r.Next.IsZero() && !now.Before(r.Next) && (r.Queued.IsZero() || l.Due(r.Queued, now)):
+			due = append(due, dueRetry{id, r.Step, r.Next, len(inc.Findings) > 0 && latestSeverity(inc) == mesh.SeverityCritical})
 		}
 	}
 	slices.SortFunc(due, func(a, b dueRetry) int {
+		if a.critical != b.critical {
+			if a.critical {
+				return -1
+			}
+			return 1
+		}
 		if c := a.next.Compare(b.next); c != 0 {
 			return c
 		}
 		return strings.Compare(a.incidentID, b.incidentID)
 	})
 	return due
+}
+
+// missLLMTurn has incidents wait for the schedule's next run: the daily limit
+// was reached before their turn. They would otherwise start at midnight, when
+// the count does.
+func (s *Store) missLLMTurn(due []dueRetry, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, d := range due {
+		if r := s.LLMRetries[d.incidentID]; r != nil && r.Next.Equal(d.next) {
+			r.Queued = now.UTC()
+		}
+	}
+	s.persistLocked()
 }
 
 // stillDue reports whether nothing has happened to d since it was listed.
@@ -185,7 +217,7 @@ func (s *Store) stillDue(d dueRetry) bool {
 	return r != nil && r.Step == d.step && r.Next.Equal(d.next)
 }
 
-// RunRetries retries failed LLM steps until ctx is done. Call
+// RunRetries runs LLM steps that failed or were put off until ctx is done. Call
 // ResumeLLMRetries first, before agents can report.
 func (o *Orchestrator) RunRetries(ctx context.Context) {
 	ticker := time.NewTicker(retryInterval)
@@ -203,7 +235,19 @@ func (o *Orchestrator) RunRetries(ctx context.Context) {
 // retryDue tries what is due, one at a time, and stops at the first call that
 // gets no reply: during an outage the other incidents would only fail too.
 func (o *Orchestrator) retryDue(ctx context.Context, now time.Time) {
-	for _, d := range o.Store.dueLLMRetries(now) {
+	l, known := o.limits()
+	if !known {
+		return
+	}
+	due := o.Store.dueLLMRetries(l, now)
+	for i, d := range due {
+		// Checked here too, because a try starts with tool calls.
+		if o.Store.LLMCallsLeft(l, now) == 0 {
+			if !l.Schedule.IsZero() {
+				o.Store.missLLMTurn(due[i:], now)
+			}
+			return
+		}
 		if ctx.Err() != nil || !o.retry(ctx, d) {
 			return
 		}
@@ -225,7 +269,7 @@ func (o *Orchestrator) retry(ctx context.Context, d dueRetry) bool {
 	if !ok || inc.State != api.IncidentOpen {
 		return true
 	}
-	o.Log.Info("retrying the LLM", "incident", inc.ID, "step", d.step)
+	o.Log.Info("asking the LLM about a waiting incident", "incident", inc.ID, "step", d.step)
 	if d.step == stepPropose {
 		return o.propose(ctx, inc, inc.Explanation)
 	}
