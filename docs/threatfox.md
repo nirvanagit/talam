@@ -75,7 +75,7 @@ Before you apply it:
 
 Confidence is how sure the person who reported the address was. A workload's matches within an hour are one event and one alert; later addresses are added to the event on the page. A match counts from the first minute, also during the traffic watch's learning period, and calls from before the address was listed count too.
 
-**A match is a strong hint, not proof.** Lists contain mistakes, and addresses change hands. **No match proves nothing:** new or private attacker addresses aren't on any list, and ThreatFox drops entries older than 6 months.
+**A match is a strong hint, not proof.** Lists contain mistakes, and addresses change hands. **No match proves nothing:** new or private attacker addresses aren't on any list, and ThreatFox says that it leaves out entries older than 6 months. Its list of December 2026 still had some that were first seen in 2020, so an old address, now in other hands, can match too.
 
 To turn it off, delete the Secret. What was recorded stays.
 
