@@ -250,6 +250,7 @@ func TestReason(t *testing.T) {
 		"Email address not confirmed\n":        ": Email address not confirmed",
 		"":                                     "",
 		"  <html>Forbidden</html>":             "",
+		"invalid key secret...":                "",
 		"unknown key SECRET-1":                 "",
 		"a\x00b\x1b[31m\nc\xff \u202ed":        ": a b [31m c d",
 		strings.Repeat("é", 201):               ": " + strings.Repeat("é", 200) + "…",
@@ -259,7 +260,7 @@ func TestReason(t *testing.T) {
 			t.Errorf("%.40q: %q, want %q", body, got, want)
 		}
 	}
-	if got := reason(strings.NewReader("closed"), ""); got != ": closed" {
+	if got := reason(strings.NewReader("closed"), ""); got != "" {
 		t.Errorf("without a key: %q", got)
 	}
 }

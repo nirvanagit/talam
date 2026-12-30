@@ -281,9 +281,13 @@ func (r *Reader) download(ctx context.Context, key string) (*List, error) {
 
 // reason returns what a refusal says, such as that the account's email address
 // isn't confirmed. It leaves out web pages, long answers and any that repeat
-// the key.
+// part of the key. Without a key, the answer is a mirror's: its address may
+// hold a secret that isn't known here, so nothing is shown.
 func reason(body io.Reader, key string) string {
-	const maxRead, maxShown = 4 << 10, 200
+	const maxRead, maxShown, part = 4 << 10, 200, 6
+	if len(key) < part {
+		return ""
+	}
 	raw, err := io.ReadAll(io.LimitReader(body, maxRead+1))
 	if err != nil || len(raw) > maxRead {
 		return ""
@@ -295,8 +299,14 @@ func reason(body io.Reader, key string) string {
 		return c
 	}, strings.ToValidUTF8(string(raw), ""))
 	text = strings.Join(strings.Fields(text), " ")
-	if text == "" || text[0] == '<' || key != "" && strings.Contains(strings.ToLower(text), strings.ToLower(key)) {
+	if text == "" || text[0] == '<' {
 		return ""
+	}
+	lower, k := strings.ToLower(text), strings.ToLower(key)
+	for i := range len(k) - part + 1 {
+		if strings.Contains(lower, k[i:i+part]) {
+			return ""
+		}
 	}
 	if c := []rune(text); len(c) > maxShown {
 		text = string(c[:maxShown]) + "…"
