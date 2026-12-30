@@ -38,6 +38,10 @@ Apply this release's `talam-crds.yaml`, then its `talam-install.yaml`. That also
 - **The LLM is told which resources it may patch.** It sometimes proposed a fix for a resource that talam only mentions, such as a DestinationRule that isn't exported. talam refused those patches.
 - **`missing-subset` says whether the subset is defined anywhere (`subsetDefinedElsewhere`), and which route takes over if the broken one is removed (`fallbackRoute`).** The LLM is told to propose removing the broken route only if no DestinationRule for the host defines the subset and such a route exists.
 
+### Known limitations
+
+- `TalamAgent` accepts `spec.analyzers`, `spec.upgradePolicy`, `spec.meshBackend` and `spec.scanInterval`, but they have no effect yet, as in earlier versions: every analyzer runs, the agent follows the operator's version, and the mesh is always Istio.
+
 ## [v0.2.1] — 2026-12-29
 
 A privacy fix. Upgrade if you run talam-server without an LLM key.
