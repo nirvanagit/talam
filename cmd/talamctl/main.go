@@ -72,7 +72,7 @@ func main() {
 		return "/v1/proposals/" + url.PathEscape(arg(1)) + "/" + action
 	}
 	switch args[0] {
-	case "whoami", "clusters", "incidents", "stats":
+	case "whoami", "clusters", "incidents", "diagnoses", "stats":
 		c().do("GET", "/v1/"+args[0], nil)
 	case "proposals":
 		q := ""
@@ -116,6 +116,7 @@ func usage() {
 
 Read:
   incidents                          list incidents, newest first
+  diagnoses                          what talam found out about alerts it was sent, newest first
   proposals [state]                  list remediation proposals, optionally filtered (Pending|Approved|InProgress|Rejected|Applied|Failed)
   stats                              fleet summary
   clusters                           each cluster's agent: connected, or stale since when

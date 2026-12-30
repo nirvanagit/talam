@@ -14,6 +14,7 @@ Every setting talam has, on one page: what it does, its default, and where to ch
 - [Problems talam finds without a policy](#problems-talam-finds-without-a-policy)
 - [Who may do what: API tokens](#who-may-do-what-api-tokens)
 - [Alerts](#alerts)
+- [Alerts to diagnose](#alerts-to-diagnose)
 - [More tools for the LLM: `MCPServer`](#more-tools-for-the-llm-mcpserver)
 - [Secrets](#secrets)
 - [talam-server flags](#talam-server-flags)
@@ -233,6 +234,7 @@ talamctl auth token -roles viewer -clusters prod-eu,prod-us -out alex.token > al
 | `viewer` | Read everything about its clusters |
 | `approver` | Also approve and reject fixes |
 | `applier` | Also claim approved fixes and report the outcome. For the system that applies them |
+| `alerter` | Only send alerts to be [diagnosed](incoming-alerts.md), and read nothing. For your monitoring system |
 
 `-clusters '*'` means every cluster. [Install](install.md#people-and-automation) shows how to add, rotate and revoke a token.
 
@@ -271,6 +273,10 @@ clusters: [prod-eu, prod-us]
 ```bash
 kubectl -n talam-system exec deploy/talam-server -- /talam -test-alert=NAME
 ```
+
+## Alerts to diagnose
+
+Your monitoring can also call talam, which then looks for the cause of an alert. There is no setting on talam's side except a token with the role `alerter`. See [Diagnose alerts](incoming-alerts.md).
 
 ## More tools for the LLM: `MCPServer`
 
@@ -384,6 +390,7 @@ You don't set the agent's flags: the operator does, from the `TalamAgent`, and o
 | Agent | Kubernetes API | Reads configuration |
 | Agent | Every mesh pod `15090` | Request counts, only with `telemetry.enabled` |
 | People, `talamctl`, your tools | talam-server `8443` | Console and REST API, over HTTPS |
+| Alertmanager, Grafana | talam-server `8443` | [Alerts to diagnose](incoming-alerts.md), if you set that up |
 | Prometheus, kubelet | talam-server `8081` | [Metrics](api/rest-api.md#metrics) and health. Counts only |
 | talam-server | Kubernetes API | Reads policies and the `ModelBinding` |
 | talam-server | Your LLM provider | Explanations |

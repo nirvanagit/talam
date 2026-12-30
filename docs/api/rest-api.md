@@ -16,7 +16,7 @@ api() { curl -s --cacert "$TALAM_CA_FILE" -H @<(printf 'Authorization: Bearer %s
 api /v1/whoami
 ```
 
-You only see the clusters that your token allows. `401` means that the token is wrong or missing, and `403` that it lacks the role.
+The role `viewer` is part of every role except `alerter`. You only see the clusters that your token allows. `401` means that the token is wrong or missing, and `403` that it lacks the role.
 
 ## Endpoints
 
@@ -32,6 +32,8 @@ You only see the clusters that your token allows. `401` means that the token is 
 | `GET /v1/blast-radius` | viewer | What each workload could reach if it were taken over |
 | `GET /v1/security/events` | viewer | Unusual traffic per cluster, newest first |
 | `GET /v1/alerts` | viewer | Where alerts go and whether they arrive, never an address or a key |
+| `POST /v1/diagnoses` | alerter | Takes alerts as Alertmanager's webhook sends them; `?cluster=` says which cluster they are about ([setup](../incoming-alerts.md)) |
+| `GET /v1/diagnoses`, `/v1/diagnoses/{id}` | viewer | What talam found out about those alerts. `?cluster=` filters the list |
 | `GET /v1/clusters` | viewer | Each cluster's agent: connected, or stale since when |
 | `GET /v1/compliance` | viewer | Each cluster's results for every policy |
 | `GET /v1/policies` | viewer | The policies, and those rejected as invalid with the reason |

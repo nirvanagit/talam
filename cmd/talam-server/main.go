@@ -267,6 +267,7 @@ func main() {
 		log.Warn("telltale disabled (-telltale-addr is empty): no agent can report")
 	}
 	go orchestrator.RunRetries(ctx)
+	go srv.RunDiagnoses(ctx)
 	srv.Notifier = &alerts.Notifier{Dir: *alertsDir, Store: store, Snapshot: srv.AlertSnapshot, ConsoleURL: *consoleURL, Log: log}
 	notified := make(chan struct{})
 	go func() {

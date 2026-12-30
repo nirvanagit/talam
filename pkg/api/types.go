@@ -174,6 +174,8 @@ const (
 	TraceProposalClaimed  TraceEventKind = "proposal.claimed"
 	TraceClaimExpired     TraceEventKind = "proposal.claim_expired"
 	TraceProposalOutcome  TraceEventKind = "proposal.outcome"
+	TraceAlertMatched     TraceEventKind = "alert.matched" // an incoming alert this incident may explain (ADR-0020)
+	TraceLLMDiagnose      TraceEventKind = "llm.diagnose"
 )
 
 // TraceEvent is one recorded step of how talam reached what it shows for an
@@ -191,6 +193,75 @@ type TraceEvent struct {
 	Detail     map[string]any `json:"detail,omitempty"`
 	DurationMS int64          `json:"durationMs,omitempty"`
 	Error      string         `json:"error,omitempty"`
+}
+
+// DiagnosisState is how far talam got with an alert it was sent.
+type DiagnosisState string
+
+const (
+	// DiagnosisChecking: the cluster's next scan isn't in yet.
+	DiagnosisChecking DiagnosisState = "Checking"
+	// DiagnosisLikely: a problem was found in something the alert names.
+	DiagnosisLikely DiagnosisState = "Likely"
+	// DiagnosisPossible: there are problems nearby, none in what it names.
+	DiagnosisPossible DiagnosisState = "Possible"
+	// DiagnosisNothing: talam looked and found no problem that fits.
+	DiagnosisNothing DiagnosisState = "NothingFound"
+	// DiagnosisUnknown: talam couldn't look.
+	DiagnosisUnknown DiagnosisState = "Unknown"
+)
+
+// Diagnosis is what talam found out about one alert that another monitoring
+// system sent it (ADR-0020). The alert's text, like everything from outside,
+// is data: display it as text, never as markup.
+type Diagnosis struct {
+	ID          string            `json:"id"`
+	Cluster     string            `json:"cluster"`
+	Alert       string            `json:"alert"` // its name
+	Labels      map[string]string `json:"labels"`
+	Annotations map[string]string `json:"annotations,omitempty"`
+	// From is the principal that sent it.
+	From     string    `json:"from"`
+	StartsAt time.Time `json:"startsAt"`
+	// ReceivedAt is when talam first heard of it, or heard that it was back.
+	ReceivedAt time.Time  `json:"receivedAt"`
+	LastHeard  time.Time  `json:"lastHeard"`
+	ResolvedAt *time.Time `json:"resolvedAt,omitempty"`
+
+	State DiagnosisState `json:"state"`
+	// Reason says in a sentence or two why State is what it is.
+	Reason  string           `json:"reason"`
+	Matches []DiagnosisMatch `json:"matches"`
+	// Answer is the LLM's view on whether the matches explain the alert.
+	Answer string `json:"answer,omitempty"`
+	// AnswerNote says why there is no Answer, or none about the newest matches.
+	AnswerNote string `json:"answerNote,omitempty"`
+}
+
+// DiagnosisMatch is an incident that may explain an alert.
+type DiagnosisMatch struct {
+	IncidentID string `json:"incidentId"`
+	// How is "named", "namespace" or "mesh-wide".
+	How string `json:"how"`
+	// The rest is the incident as it is now, filled in for each request.
+	State       IncidentState    `json:"state,omitempty"`
+	Severity    mesh.Severity    `json:"severity,omitempty"`
+	AnalyzerID  string           `json:"analyzerId,omitempty"`
+	Resource    mesh.ResourceRef `json:"resource,omitzero"`
+	FirstSeen   time.Time        `json:"firstSeen,omitzero"`
+	Explanation string           `json:"explanation,omitempty"`
+}
+
+// DiagnosisReceipt answers the sender of alerts.
+type DiagnosisReceipt struct {
+	Accepted []string       `json:"accepted"` // diagnosis IDs
+	Skipped  []SkippedAlert `json:"skipped,omitempty"`
+}
+
+// SkippedAlert is an alert talam can't diagnose, and why.
+type SkippedAlert struct {
+	Alert  string `json:"alert"`
+	Reason string `json:"reason"`
 }
 
 // ComplianceStatus is the server's view of one cluster's latest compliance
@@ -245,6 +316,11 @@ type ClusterStatus struct {
 	LLMFollowUps      bool       `json:"llmFollowUps,omitempty"`
 	FindingsVersion   string     `json:"findingsVersion,omitempty"`
 	FindingsAppliedAt *time.Time `json:"findingsAppliedAt,omitempty"`
+	// FindingsScannedAt is when the agent looked at the cluster for its last
+	// report. It confirms every 5 minutes that nothing changed.
+	FindingsScannedAt *time.Time `json:"findingsScannedAt,omitempty"`
+	// FailedAnalyzers ended in an error in that scan.
+	FailedAnalyzers []string `json:"failedAnalyzers,omitempty"`
 	// NextScanAt is when the agent scans next, if its cluster set a schedule
 	// (ADR-0019). Without one it scans every 30 seconds.
 	NextScanAt     *time.Time `json:"nextScanAt,omitempty"`

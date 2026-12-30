@@ -20,6 +20,7 @@ agent scans ──► server opens an incident ──► schedule reached? ─�
 | The same, in a cluster with [`llmFollowUps`](api/crds.md#talamagent) | Up to 3 more |
 | An incident comes back with the same evidence as before | None, if talam had finished with it: it keeps the explanation |
 | An incident comes back with other evidence | As if it were new, but no second proposal while there is one |
+| Your monitoring [sends an alert](incoming-alerts.md) that a problem may explain | 1, or 2 if more problems show up. All alerts together at most half of the daily limit, and none with a schedule |
 | A call fails | [A few retries](#when-an-llm-call-fails) |
 
 ## Set a limit

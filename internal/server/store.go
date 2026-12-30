@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -82,6 +83,8 @@ type Store struct {
 	// incident's explanation is about, by incident ID (ADR-0019).
 	LLMUsage   LLMUsage              `json:"llmUsage"`
 	LLMAnswers map[string]*llmAnswer `json:"llmAnswers"`
+	// Diagnoses is what was found out about incoming alerts, by ID (ADR-0020).
+	Diagnoses map[string]*diagnosis `json:"diagnoses"`
 	// llmProvider counts the changes of LLM provider since the start.
 	llmProvider int
 	seq         int
@@ -176,6 +179,9 @@ func (s *Store) initMaps() {
 	}
 	if s.LLMRetries == nil {
 		s.LLMRetries = map[string]*LLMRetry{}
+	}
+	if s.Diagnoses == nil {
+		s.Diagnoses = map[string]*diagnosis{}
 	}
 	if s.LLMAnswers == nil {
 		s.LLMAnswers = map[string]*llmAnswer{}
@@ -870,7 +876,26 @@ func (s *Store) traceLocked(incidentID string, ev api.TraceEvent) {
 	for len(events) > maxTraceEventsPerIncident {
 		events = evictOne(events)
 	}
+	if ev.Kind == api.TraceAlertMatched {
+		events = keepNewest(events, ev.Kind, maxMatchEvents)
+	}
 	s.Traces[incidentID] = events
+}
+
+// keepNewest removes all but the newest n events of a kind.
+func keepNewest(events []api.TraceEvent, kind api.TraceEventKind, n int) []api.TraceEvent {
+	for _, ev := range events {
+		if ev.Kind == kind {
+			n--
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(events), func(ev api.TraceEvent) bool {
+		if ev.Kind != kind || n >= 0 {
+			return false
+		}
+		n++
+		return true
+	})
 }
 
 // auditKinds are the trace events that make up the audit trail: who

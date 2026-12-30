@@ -76,6 +76,10 @@ The list is on the left. Select an incident to see its trace on the right: what 
 
 ![The Incidents page: one critical incident with its explanation, and next to it the trace of how talam reached it](images/incident.png)
 
+### Diagnoses
+
+Alerts that your monitoring sent, and what talam found out about each: a likely cause, possible ones, or nothing in the mesh. Empty until you [let Alertmanager or Grafana call talam](incoming-alerts.md).
+
 ### Proposals
 
 Each card shows the exact patch and its risk. **Approve** doesn't apply it. It releases the patch to whoever applies fixes. **Read the patch first: the LLM can be wrong.**
@@ -116,6 +120,7 @@ Where alerts go, and whether they arrive.
 | Blast radius | On | |
 | Policies | **Off** until you apply some | [`TalamPolicy`](configuration.md#policies-talampolicy) |
 | Alerts | **Off** | [`talam-alerts`](configuration.md#alerts) |
+| Diagnosing alerts from your monitoring | **Off** | [A token for the sender](incoming-alerts.md) |
 | Unusual traffic | **Off** | [`telemetry.enabled`](configuration.md#an-agent-one-per-cluster-talamagent) |
 | Calls to attackers' addresses | **Off**, needs your own free key | [ThreatFox](threatfox.md) |
 | The LLM choosing its own lookups | **Off** | [`tools.llmFollowUps`](configuration.md#an-agent-one-per-cluster-talamagent) |
@@ -136,7 +141,7 @@ Where alerts go, and whether they arrive.
 
 | To | What | Turn it off |
 |---|---|---|
-| Your LLM provider | The evidence of each incident: resource names and the settings involved. Never Secrets. If you add an [`MCPServer`](configuration.md#more-tools-for-the-llm-mcpserver), also what its tools return | Don't add a key, or [host the model yourself](configuration.md#the-llm-modelbinding) |
+| Your LLM provider | The evidence of each incident: resource names and the settings involved. Never Secrets. If your monitoring [sends alerts to talam](incoming-alerts.md), also their labels and annotations. If you add an [`MCPServer`](configuration.md#more-tools-for-the-llm-mcpserver), also what its tools return | Don't add a key, or [host the model yourself](configuration.md#the-llm-modelbinding) |
 | Public vulnerability lists | Nothing about you. Whole lists are downloaded and compared locally | `-advisories=false` |
 | ThreatFox | Your key, to download its list. Never an address that you call | Don't add a key |
 | Your alert destinations | The problem and the resource's name, no LLM text | `hideNames`, or no destination |

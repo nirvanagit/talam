@@ -84,6 +84,10 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 - [ ] Reference consumer of the claim API (opt-in, not part of talam-agent) for clusters with no existing config-management system
 - [ ] Show in the console when an approved proposal has waited longer than expected for a claim or an outcome
 
+### Alerts from other systems ([ADR-0020](decisions/0020-diagnose-incoming-alerts.md))
+- [x] Look for the cause of an alert from Alertmanager or Grafana
+- [ ] Send the result to Slack, PagerDuty, email or a webhook
+
 ### Fleet Management
 - [ ] Multi-cluster federation: correlate incidents across clusters
 - [ ] Proposal consistency: same incident type gets same fix everywhere

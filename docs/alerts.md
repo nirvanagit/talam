@@ -4,6 +4,8 @@ _Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/a
 
 **Related:** reads [ADR-0016](decisions/0016-alerts.md), [`concepts/finding-and-incident.md`](concepts/finding-and-incident.md), [`concepts/security-model.md`](concepts/security-model.md); read by [`install.md`](install.md), [`components/server/README.md`](components/server/README.md)
 
+_For the other direction, an alert from your monitoring that talam should explain, see [Diagnose alerts](incoming-alerts.md)._
+
 talam-server can tell you about urgent problems in Slack, PagerDuty or email, or call any other tool through a webhook. It is off until you add a destination.
 
 ```
