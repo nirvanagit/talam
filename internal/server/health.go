@@ -114,6 +114,9 @@ func (h *Health) handleMetrics(w http.ResponseWriter, _ *http.Request) {
 		}
 		gauge("talam_traffic_events_last_day", "Unusual traffic events seen in the last 24 hours.", int64(events))
 		gauge("talam_traffic_proxies_unreachable", "Proxies whose traffic counts couldn't be read.", int64(unreachable))
+		failingDest, waiting := store.alertCounts(now)
+		gauge("talam_alert_destinations_failing", "Alert destinations that refused or missed the last message, or whose settings are wrong.", int64(failingDest))
+		gauge("talam_alerts_waiting", "Alerts not delivered yet, counted once per destination.", int64(waiting))
 		persist := int64(1)
 		if store.Durable() != nil {
 			persist = 0

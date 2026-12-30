@@ -21,6 +21,7 @@ ADRs capture *why*, not *what* — the "what" lives in [`architecture/`](../arch
 | [ADR-0013](0013-vulnerability-watch.md) | The server watches published Istio vulnerabilities and matches them to running versions in code | Accepted | [server](../components/server/README.md), [agent](../components/agent/README.md), [security-model](../concepts/security-model.md) |
 | [ADR-0014](0014-blast-radius.md) | The agent works out what each workload could reach if it were taken over | Accepted | [agent](../components/agent/README.md), [server](../components/server/README.md), [policy-catalog](../api/policy-catalog.md), [security-model](../concepts/security-model.md) |
 | [ADR-0015](0015-traffic-watch.md) | Unusual traffic is found from Envoy's own counters and recorded, never blocked | Accepted | [agent](../components/agent/README.md), [server](../components/server/README.md), [security-model](../concepts/security-model.md) |
+| [ADR-0016](0016-alerts.md) | The server decides once what deserves an alert, and small senders deliver it | Accepted | [server](../components/server/README.md), [security-model](../concepts/security-model.md) |
 
 ## Template
 

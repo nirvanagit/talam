@@ -107,10 +107,10 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
   - Reported outcome success rate (how many external-system-reported outcomes were `Applied` vs `Failed`)
   - Incident MTTD (mean time to detection)
 
-- [ ] Notifications
-  - Slack: "new incident in namespace X"
+- [x] Notifications ([ADR-0016](decisions/0016-alerts.md))
+  - Slack
   - Email digests (daily summary)
-  - PagerDuty integration (critical incidents)
+  - PagerDuty
   - Custom webhooks
 
 - [ ] Observability

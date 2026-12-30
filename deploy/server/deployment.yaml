@@ -68,6 +68,9 @@ spec:
             - name: api-tokens
               mountPath: /etc/talam/api-tokens
               readOnly: true
+            - name: alerts
+              mountPath: /etc/talam/alerts
+              readOnly: true
           readinessProbe:
             httpGet: { path: /readyz, port: health }
             periodSeconds: 3
@@ -100,6 +103,13 @@ spec:
         - name: api-tokens
           secret:
             secretName: talam-api-tokens
+            optional: true
+            defaultMode: 0440
+        # Where alerts go (ADR-0016): one key per destination, its value the
+        # settings in YAML. Without it no alert is sent.
+        - name: alerts
+          secret:
+            secretName: talam-alerts
             optional: true
             defaultMode: 0440
 ---

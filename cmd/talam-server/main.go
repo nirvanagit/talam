@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -31,6 +32,7 @@ import (
 	"github.com/nirvanagit/talam/internal/leader"
 	"github.com/nirvanagit/talam/internal/server"
 	"github.com/nirvanagit/talam/internal/server/advisories"
+	"github.com/nirvanagit/talam/internal/server/alerts"
 	"github.com/nirvanagit/talam/internal/server/enrich"
 	"github.com/nirvanagit/talam/internal/server/llm"
 	"github.com/nirvanagit/talam/internal/telltale"
@@ -59,10 +61,26 @@ func main() {
 	istioFiles := flag.String("advisories-istio-files-url", advisories.DefaultIstioFiles, "directory the listed bulletins are read from")
 	kevURL := flag.String("advisories-kev-url", advisories.DefaultKEV, "CISA's known exploited vulnerabilities, JSON")
 	trafficLearning := flag.Duration("traffic-learning", 7*24*time.Hour, "how long a cluster's calls are learned before a new one is recorded as unusual (ADR-0015)")
+	alertsDir := flag.String("alerts-dir", "/etc/talam/alerts", "directory with one file per alert destination (ADR-0016); re-read when it changes; without it no alert is sent")
+	consoleURL := flag.String("console-url", "", "https:// address people open the console at, for links in alerts")
+	testAlert := flag.String("test-alert", "", "send a test alert to this destination of -alerts-dir, then exit")
 	flag.Parse()
 
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	log.Info("talam-server starting", "version", version.Version)
+
+	if *consoleURL != "" && !strings.HasPrefix(*consoleURL, "https://") {
+		log.Error("-console-url must start with https://")
+		os.Exit(1)
+	}
+	if *testAlert != "" {
+		if err := alerts.Test(context.Background(), *alertsDir, *testAlert, *consoleURL); err != nil {
+			log.Error("the test alert wasn't sent", "destination", *testAlert, "err", err)
+			os.Exit(1)
+		}
+		log.Info("the destination accepted the test alert", "destination", *testAlert)
+		return
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -222,6 +240,12 @@ func main() {
 		log.Warn("telltale disabled (-telltale-addr is empty): no agent can report")
 	}
 	go orchestrator.RunRetries(ctx)
+	srv.Notifier = &alerts.Notifier{Dir: *alertsDir, Store: store, Snapshot: srv.AlertSnapshot, ConsoleURL: *consoleURL, Log: log}
+	notified := make(chan struct{})
+	go func() {
+		srv.Notifier.Run(ctx)
+		close(notified)
+	}()
 	flushed := make(chan struct{})
 	go func() {
 		store.StartFlusher(ctx, 5*time.Second)
@@ -262,6 +286,7 @@ func main() {
 	}
 	httpDone()
 	<-flushed
+	<-notified // it stops at once, and records what was delivered
 	// The last write. Anything still running, such as an explanation waiting
 	// for the LLM, can't write after this, so a standby may take over.
 	store.Close()
