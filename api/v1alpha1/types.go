@@ -148,7 +148,7 @@ func (in *TalamAgentList) DeepCopyObject() runtime.Object {
 // model the fleet uses.
 type ModelBindingSpec struct {
 	// Provider selects the wire protocol: "anthropic" (default, api.anthropic.com),
-	// "amazon-bedrock", "google-vertex" (ADR-0021),
+	// "amazon-bedrock", "google-vertex" (ADR-0022),
 	// "openai-compatible" (any OpenAI-chat-completions-shaped endpoint, e.g. a
 	// self-hosted model for air-gapped clusters — see docs/components/server/README.md),
 	// or "claude-cli" (shells out to a local `claude` binary; local-dev only).

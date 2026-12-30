@@ -2,7 +2,7 @@
 
 _Read this page on the [talam website](https://nirvanagit.github.io/talam/docs/llm-providers/)._
 
-**Related:** settings in [`configuration.md`](configuration.md#the-llm-modelbinding); limits in [`cost-and-schedules.md`](cost-and-schedules.md); why it works this way in [ADR-0021](decisions/0021-managed-llm-services.md).
+**Related:** settings in [`configuration.md`](configuration.md#the-llm-modelbinding); limits in [`cost-and-schedules.md`](cost-and-schedules.md); why it works this way in [ADR-0022](decisions/0022-managed-llm-services.md).
 
 talam needs an LLM to explain problems and draft fixes. You choose who runs it, and you pay them directly. The `ModelBinding` named `default` in `talam-system` says which one to use.
 
@@ -79,6 +79,8 @@ spec:
   }]
 }
 ```
+
+AWS's guide has [stricter policies](https://docs.aws.amazon.com/bedrock/latest/userguide/global-cross-region-inference.html) that also name the region.
 
 - **[EKS Pod Identity](https://docs.aws.amazon.com/eks/latest/userguide/pod-identities.html):** create an association between the role and the service account.
 - **[IAM roles for service accounts](https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts.html):** annotate it: `kubectl -n talam-system annotate serviceaccount talam-server eks.amazonaws.com/role-arn=ROLE_ARN`

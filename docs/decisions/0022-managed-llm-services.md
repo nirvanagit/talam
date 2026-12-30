@@ -1,4 +1,4 @@
-# ADR-0021: Managed LLM services are providers of their own, and can be used without a stored key
+# ADR-0022: Managed LLM services are providers of their own, and can be used without a stored key
 
 **Status:** Accepted
 **Related:** extends [ADR-0002](0002-deterministic-analyzers-then-llm.md); reads [ADR-0019](0019-llm-limits-and-schedules.md); affects [`../llm-providers.md`](../llm-providers.md), [`../components/server/README.md`](../components/server/README.md), [`../api/crds.md`](../api/crds.md), [`../concepts/security-model.md`](../concepts/security-model.md)

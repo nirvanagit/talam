@@ -46,7 +46,7 @@ spec:
                   description: >-
                     "anthropic" calls api.anthropic.com, or baseURL. "amazon-bedrock"
                     and "google-vertex" use the managed services of AWS and Google
-                    Cloud (ADR-0021). "openai-compatible"
+                    Cloud (ADR-0022). "openai-compatible"
                     calls any OpenAI chat-completions-shaped endpoint (baseURL
                     required) — for a self-hosted model on air-gapped clusters.
                     "claude-cli" shells out to a local claude binary; local-dev only,
