@@ -276,7 +276,7 @@ func status(p api.RemediationProposal, reported time.Time) string {
 	case api.ProposalRejected:
 		s := "Rejected " + decided + "."
 		if p.RejectReason != "" {
-			s += " Reason: " + p.RejectReason
+			s += " Reason: \"" + p.RejectReason + "\"."
 		}
 		return s
 	case api.ProposalApproved:
@@ -298,7 +298,7 @@ func status(p api.RemediationProposal, reported time.Time) string {
 	}
 	s += " that it " + what + "."
 	if p.Outcome != "" {
-		s += " Its note: " + p.Outcome
+		s += " Note: \"" + p.Outcome + "\"."
 	}
 	return s
 }
