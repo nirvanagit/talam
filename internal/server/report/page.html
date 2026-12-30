@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{.CSP}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RCA: {{.R.Title}} ({{.R.IncidentID}})</title>
+<style>{{.CSS}}</style>
+</head>
+<body>
+{{- if .Toolbar}}
+<div class="toolbar">
+  <a href="?format=html&amp;download=1">Download this page</a>
+  <a href="?format=markdown&amp;download=1">Download as Markdown, to edit</a>
+  <span class="muted">For a PDF, print this page. The address of this page works only for people who are signed in to talam.</span>
+</div>
+{{- end}}
+{{- with .R}}
+<div class="kicker">Root cause analysis (RCA)</div>
+<h1>{{.Title}}</h1>
+<p><span class="name">{{.Resource}}</span> in cluster <strong>{{.Cluster}}</strong></p>
+<p><span class="badge {{.Severity}}">{{.Severity}}</span> <span class="badge {{.State}}">{{.State}}</span></p>
+
+<h2>What happened</h2>
+{{- if .Effect}}
+<p class="text">{{.Effect}}</p>
+{{- end}}
+<table class="facts">
+  <tr><th>First seen</th><td>{{time .FirstSeen}}</td></tr>
+  <tr><th>Now</th><td>{{now .}}</td></tr>
+  <tr><th>How long</th><td>{{howLong .}}</td></tr>
+  {{- if .RelatedRefs}}
+  <tr><th>Also involved</th><td>{{range .RelatedRefs}}<div class="name">{{.}}</div>{{end}}</td></tr>
+  {{- end}}
+</table>
+{{- if manyPeriods .}}
+<h3>When it was there</h3>
+<ul>{{range .Periods}}<li>{{period .}}</li>{{end}}</ul>
+{{- end}}
+<p class="muted small">{{scanNote}}</p>
+
+{{- if .Alerts}}
+<h3>Alerts that name it</h3>
+<table>
+{{- range .Alerts}}
+  <tr><td><strong>{{.Name}}</strong>{{if .Summary}}<div class="text">{{.Summary}}</div>{{end}}</td><td>{{alertTimes .}}</td></tr>
+{{- end}}
+</table>
+<p class="muted small">{{alertNote}}</p>
+{{- end}}
+
+<h2>Why it happened</h2>
+<div class="box">
+<h3>What was measured</h3>
+<p class="muted small">Found by the fixed rule <span class="name">{{.AnalyzerID}}</span> in the cluster's configuration. No AI is involved in this part.</p>
+{{- range .Evidence}}
+<table class="facts">
+{{- range facts .}}
+  <tr><th class="name">{{.Name}}</th><td>{{if .Nested}}<pre>{{.Value}}</pre>{{else}}{{.Value}}{{end}}</td></tr>
+{{- end}}
+</table>
+{{- end}}
+{{- if .EvidenceIncomplete}}
+<p class="muted small">{{moreNote}}</p>
+{{- end}}
+</div>
+<div class="box">
+<h3>What the AI model says{{if .ExplainedBy}} <span class="muted small">({{.ExplainedBy}})</span>{{end}}</h3>
+{{- if .ExplanationNote}}
+<p class="muted">{{.ExplanationNote}}</p>
+{{- end}}
+{{- if .Explanation}}
+<p class="text">{{.Explanation}}</p>
+<p class="muted small">An AI model wrote this from what talam collected. It can be wrong.</p>
+{{- end}}
+</div>
+
+<h2>How to fix it</h2>
+{{- if .Suggestion}}
+<p>From the rule that found it: <span class="text">{{.Suggestion}}</span></p>
+{{- end}}
+{{- range .Fixes}}
+<div class="box">
+<h3 class="text">{{.Summary}}</h3>
+<p>Proposal <span class="name">{{.ProposalID}}</span> changes <span class="name">{{.Target}}</span>. Risk: {{.RiskTier}}.</p>
+<p class="text">{{.Status}}{{if .GoneAt}} {{goneAt .}}{{end}}</p>
+<pre>{{patch .}}</pre>
+<p class="muted small">An AI model proposed this patch. talam changes nothing in a cluster by itself.</p>
+</div>
+{{- end}}
+{{- range .FixNotes}}
+<p class="text">{{.}}</p>
+{{- end}}
+
+<h2>How to prevent it</h2>
+<ul>{{range .Prevention}}<li>{{.}}</li>{{end}}</ul>
+
+<h2>Timeline</h2>
+{{- if .TimelineIncomplete}}
+<p class="muted small">{{stepsNote}}</p>
+{{- end}}
+<table class="times">
+{{- range .Timeline}}
+  <tr><td>{{time .At}}</td><td class="name">{{.Who}}</td><td class="text">{{.What}}</td></tr>
+{{- end}}
+</table>
+
+<h2>For your team to add</h2>
+{{- range .ToFillIn}}
+<div class="ask"><p>{{.}}</p><div class="blank"></div></div>
+{{- end}}
+
+<footer class="muted small">Incident {{.IncidentID}}. Written by talam at {{time .GeneratedAt}} from its records, without asking an AI model again. It names clusters, resources and people, so share it only with those who may know them.</footer>
+{{- end}}
+</body>
+</html>

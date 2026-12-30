@@ -25,6 +25,7 @@ The role `viewer` is part of every role except `alerter`. You only see the clust
 | `GET /v1/whoami` | any | The caller's name, roles and clusters |
 | `POST`, `DELETE /v1/session` | none | Console sign-in and sign-out |
 | `GET /v1/incidents`, `/v1/incidents/{id}`, `/v1/incidents/{id}/trace` | viewer | `?cluster=` filters the list |
+| `GET /v1/incidents/{id}/report` | viewer | The [RCA report](../user-guide.md#share-an-rca-report). `?format=` is `json` (default), `html` or `markdown`; `&download=1` makes it a file |
 | `GET /v1/proposals` | viewer | `?state=` and `?cluster=` filter |
 | `POST /v1/proposals/{id}/decision` | approver | `{"approve": true, "reason": "..."}` |
 | `POST /v1/proposals/{id}/claim`, `/outcome` | applier | See [remediation flow](../concepts/remediation-flow.md#hand-off-to-the-system-that-applies-the-fix) |

@@ -61,6 +61,15 @@ go run ./cmd/talamctl incidents
 go run ./cmd/talamctl incidents | jq -r '.[] | select(.id == "<incident-id>") | .explanation'
 ```
 
+### Write an RCA report
+
+```bash
+go run ./cmd/talamctl report <incident-id> > rca.md          # Markdown, to edit
+go run ./cmd/talamctl report <incident-id> html > rca.html   # one file, to read or print
+```
+
+[What is in it](user-guide.md#share-an-rca-report).
+
 ### Declare a policy and read compliance
 
 ```bash

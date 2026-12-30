@@ -116,6 +116,8 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 
 ### Developer Experience
 - [x] Console for incident triage, approval and compliance, with the per-incident investigation trace ([ADR-0012](decisions/0012-fleet-console-and-investigation-trace.md))
+- [x] An RCA report per incident, to download and share ([ADR-0021](decisions/0021-incident-report.md))
+- [ ] Store what a team adds to an RCA report
 - [ ] Search and filter across all incidents
 - [ ] Export incidents to CSV/JSON
 

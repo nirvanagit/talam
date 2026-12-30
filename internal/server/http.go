@@ -54,6 +54,7 @@ func (s *Server) Routes() http.Handler {
 	read("GET /v1/incidents", s.handleListIncidents)
 	read("GET /v1/incidents/{id}", s.handleGetIncident)
 	read("GET /v1/incidents/{id}/trace", s.handleGetTrace)
+	read("GET /v1/incidents/{id}/report", s.handleGetReport)
 	read("GET /v1/proposals", s.handleListProposals)
 	read("GET /v1/stats", s.handleStats)
 	read("GET /v1/policies", s.handleListPolicies)

@@ -97,7 +97,7 @@ func TestEveryAPIRouteRequiresAuthentication(t *testing.T) {
 	e := newRestEnv(t, "")
 	inc, prop := e.proposal("a")
 	e.tokens["bogus"] = "talam_api_nope"
-	for _, r := range []string{"GET /v1/incidents", "GET /v1/incidents/" + inc, "GET /v1/incidents/" + inc + "/trace", "GET /v1/proposals", "GET /v1/stats",
+	for _, r := range []string{"GET /v1/incidents", "GET /v1/incidents/" + inc, "GET /v1/incidents/" + inc + "/trace", "GET /v1/incidents/" + inc + "/report", "GET /v1/proposals", "GET /v1/stats",
 		"GET /v1/policies", "GET /v1/compliance", "GET /v1/clusters", "GET /v1/alerts", "GET /v1/whoami",
 		"POST /v1/proposals/" + prop + "/decision", "POST /v1/proposals/" + prop + "/claim", "POST /v1/proposals/" + prop + "/outcome"} {
 		method, path, _ := strings.Cut(r, " ")

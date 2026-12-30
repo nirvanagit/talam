@@ -37,6 +37,8 @@ Every event also has `at`, `summary` and, where it applies, `durationMs`.
 - **"Is this explanation grounded?"** Compare the `llm.explain` prompt (exactly what the model saw) with the `mcp.call` results before it.
 - **"Was this fix approved?"** Look at `proposal.decided` and `proposal.outcome`. An outcome on a proposal that was never approved says so.
 
+For someone who only needs the outcome, there is the [RCA report](../user-guide.md#share-an-rca-report): the same incident on one page, without prompts and tool results.
+
 ## Limits
 
 - At most 100 events per incident; the oldest are dropped first.
