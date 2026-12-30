@@ -100,9 +100,17 @@ func TestReportNoticesThatTheEvidenceChanged(t *testing.T) {
 	if old() {
 		t.Error("the explanation is about the newest evidence")
 	}
+	s.LLMQueue(inc.ID, stepPropose, time.Now()) // the same evidence, though something waits
+	if old() {
+		t.Error("nothing changed")
+	}
 	f.RawEvidence, f.DetectedAt = map[string]any{"subset": "v3"}, f.DetectedAt.Add(time.Minute)
 	ingest(s, "a", []mesh.Finding{f})
 	if !old() {
 		t.Error("the evidence changed, and the report doesn't say so")
+	}
+	s.LLMStarted(inc.ID, stepExplain, time.Now())
+	if !old() {
+		t.Error("the LLM is being asked again; until it answers, the explanation is the old one")
 	}
 }

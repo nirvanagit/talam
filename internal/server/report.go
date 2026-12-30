@@ -28,9 +28,9 @@ func (s *Store) reportInput(incidentID string, allowed func(cluster string) bool
 		// A store from before TracesCut shows a full trace only by its length.
 		TraceCut:    s.TracesCut[incidentID] || len(trace) >= maxTraceEventsPerIncident,
 		FindingsCut: len(latestFindings(inc.Findings)) >= maxFindingsPerIncident}
-	if a := s.LLMAnswers[incidentID]; a != nil {
-		in.ExplanationOld = a.Evidence != evidenceKey(latestFindings(inc.Findings))
-	}
+	// No answer is on record while the LLM is being asked again.
+	a := s.LLMAnswers[incidentID]
+	in.ExplanationOld = a == nil || a.Evidence != evidenceKey(latestFindings(inc.Findings))
 	for _, p := range s.Proposals {
 		if p.IncidentID == incidentID {
 			in.Proposals = append(in.Proposals, *p)

@@ -27,8 +27,8 @@ type Input struct {
 	TraceCut bool
 	// FindingsCut is set when the newest scan may have found more.
 	FindingsCut bool
-	// ExplanationOld is set when the explanation is about other evidence
-	// than the newest.
+	// ExplanationOld is set when the explanation isn't known to be about the
+	// newest evidence.
 	ExplanationOld bool
 	// CheckFailing is set when the check that raised the incident failed in
 	// the last scan.
@@ -181,7 +181,7 @@ func periods(r *api.IncidentReport, in Input) {
 		// The opening is always kept, but what followed it may be dropped, so
 		// the first end may belong to a later period.
 		r.PeriodsIncomplete = true
-		if in.Trace[0].Kind == api.TraceIncidentOpened {
+		if in.Trace[0].Kind == api.TraceIncidentOpened && r.Periods[0].From.Equal(in.Trace[0].At) {
 			r.Periods = r.Periods[1:]
 		}
 	}
@@ -217,8 +217,8 @@ func explanation(r *api.IncidentReport, in Input) {
 				break
 			}
 		}
-		if inc.ExplanationPending || in.ExplanationOld {
-			r.ExplanationNote = "This explanation is about an earlier scan. What was measured has changed since, and the AI model hasn't been asked again."
+		if in.ExplanationOld {
+			r.ExplanationNote = "This explanation may be about an earlier scan, and not fit what was measured last."
 		}
 	case inc.ExplainError != "":
 		r.ExplanationNote = "There is no explanation by an AI model: asking it failed."
@@ -254,17 +254,23 @@ func fixes(r *api.IncidentReport, in Input) (explained bool) {
 				reported = ev.At
 			} else {
 				refused = true
-				others = " " + ev.Actor + " also reported an outcome, which talam didn't accept: see the timeline."
+				others += " " + ev.Actor + " reported an outcome that talam didn't accept: see the timeline."
 			}
 		}
-		f.Status = status(p, reported) + others
+		f.Status = status(p, reported)
+		if others == "" && p.State == api.ProposalApproved {
+			f.Status += " Nobody has reported that it was applied."
+		}
+		f.Status += others
 		if undecided := p.State == api.ProposalPending || p.State == api.ProposalApproved; undecided && r.State == api.IncidentOpen && changed(p, in.Incident.Findings) {
 			f.Status += " The resource has changed since this patch was made, so it can't be applied as it is."
 		}
 		if p.State == api.ProposalApplied {
 			applied = true
-			f.GoneAt = gone(r.State, in.Trace, reported)
-			explained = explained || lastGone == nil || f.GoneAt != nil && f.GoneAt.Equal(*lastGone)
+			if !in.TraceCut { // else the problem may have come and gone in between
+				f.GoneAt = gone(p, r.State, in.Trace, reported)
+			}
+			explained = explained || f.GoneAt != nil && lastGone != nil && f.GoneAt.Equal(*lastGone)
 		}
 		r.Fixes = append(r.Fixes, f)
 	}
@@ -285,14 +291,16 @@ func fixes(r *api.IncidentReport, in Input) (explained bool) {
 	if r.State != api.IncidentResolved || explained {
 		return explained
 	}
-	note := "The problem is gone, but nobody told talam how it was fixed."
+	note := "The incident is resolved, but nobody told talam how the problem was fixed."
 	switch {
-	case isPolicy(*r):
-		note = "The policy no longer reports it. Nobody told talam why. It may be fixed, or the policy or its exemptions may have changed."
+	case in.TraceCut && (applied || refused):
+		note = "The incident is resolved. talam's record of it is incomplete, so it can't say what ended it."
 	case refused:
-		note = "The problem is gone. An outcome was reported that talam didn't accept, so it can't say what fixed it."
+		note = "The incident is resolved. An outcome was reported that talam didn't accept, so it can't say what ended it."
 	case applied:
-		note = "The problem came back after that fix and is gone again. Nobody told talam how it was fixed the last time."
+		note = "The incident is resolved, but the times don't show that a fix above ended it."
+	case isPolicy(*r):
+		note = "The incident is resolved, but nobody told talam why. The problem may be fixed, or the policy or its exemptions may have changed."
 	}
 	r.FixNotes = append(r.FixNotes, note)
 	return false
@@ -312,7 +320,8 @@ func changed(p api.RemediationProposal, fs []mesh.Finding) bool {
 
 // gone returns when a scan no longer found the problem: the first time after
 // the fix was reported, or, if a scan was quicker than the report, the last.
-func gone(state api.IncidentState, trace []api.TraceEvent, reported time.Time) *time.Time {
+// A problem that was gone before anyone could apply the fix doesn't count.
+func gone(p api.RemediationProposal, state api.IncidentState, trace []api.TraceEvent, reported time.Time) *time.Time {
 	var last *time.Time
 	for _, ev := range trace {
 		if ev.Kind != api.TraceIncidentResolved {
@@ -323,7 +332,11 @@ func gone(state api.IncidentState, trace []api.TraceEvent, reported time.Time) *
 			return last
 		}
 	}
-	if state != api.IncidentResolved {
+	from := p.CreatedAt
+	if p.DecidedAt != nil && !p.UnapprovedApply {
+		from = *p.DecidedAt
+	}
+	if state != api.IncidentResolved || last == nil || last.Before(from) {
 		return nil
 	}
 	return last
@@ -344,7 +357,7 @@ func status(p api.RemediationProposal, reported time.Time) string {
 		}
 		return s
 	case api.ProposalApproved:
-		return "Approved " + decided + ". Nobody has reported that it was applied."
+		return "Approved " + decided + "."
 	case api.ProposalInProgress:
 		return fmt.Sprintf("Approved %s. %s is applying it.", decided, p.ClaimedBy)
 	}

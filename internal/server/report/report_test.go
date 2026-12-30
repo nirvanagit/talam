@@ -209,6 +209,10 @@ func TestInlineMarkdown(t *testing.T) {
 		"see http://evil.example/x_y or www.evil.example": "see `http://evil.example/x_y` or `www.evil.example`",
 		"ask @org/team, a@evil.example, #12":              "ask `@org/team,` `a@evil.example,` `#12`",
 		"http://x.example`a` ":                            "`http://x.example` `a`",
+		"# not a heading: `x":                             "\\# not a heading: \\`x",
+		"trailing ##":                                     `trailing \#\#`,
+		":---":                                            `\:---`,
+		"0`a@b.co`":                                       "0 `a@b.co`",
 		"__init__":                                        `\_\_init\_\_`,
 	} {
 		if got := inline(in); got != want {
@@ -270,13 +274,13 @@ func TestWhatTheReportDoesNotClaim(t *testing.T) {
 		{name: "resolved, agent gone", state: api.IncidentResolved, trace: []api.TraceEvent{ev(0, opened), ev(1, resolved)},
 			change: func(in *Input) { at := at(5); in.OutOfDateSince = &at }, want: []string{"no scan after"}, not: []string{"newest scan", "until 20"}},
 		{name: "policy no longer reports", state: api.IncidentResolved, trace: []api.TraceEvent{ev(0, opened), ev(1, resolved)},
-			change: func(in *Input) { in.Incident.Findings[0].AnalyzerID = "policy/x" }, want: []string{"its exemptions may have changed", "What ended it"}, not: []string{"The problem is gone", "What fixed it"}},
+			change: func(in *Input) { in.Incident.Findings[0].AnalyzerID = "policy/x" }, want: []string{"its exemptions may have changed", "no longer raises an incident", "What ended it"}, not: []string{"The problem is gone", "What fixed it"}},
 		{name: "old explanation", state: api.IncidentOpen, trace: []api.TraceEvent{ev(0, opened)},
-			change: func(in *Input) { in.Incident.Explanation = "v2 is missing"; in.ExplanationOld = true }, want: []string{"about an earlier scan"}},
+			change: func(in *Input) { in.Incident.Explanation = "v2 is missing"; in.ExplanationOld = true }, want: []string{"may be about an earlier scan"}},
 		{name: "refused outcome", state: api.IncidentResolved, trace: []api.TraceEvent{ev(0, opened), outcome(3, "claimed by bob (claim SECRET)"), ev(5, resolved)},
 			change: func(in *Input) {
 				in.Proposals = []api.RemediationProposal{{ID: "p", State: api.ProposalApproved, DecidedAt: &decided, DecidedBy: "ana"}}
-			}, want: []string{"argo also reported an outcome", "it can't say what fixed it"}, not: []string{"SECRET", "nobody told talam"}},
+			}, want: []string{"argo reported an outcome that", "it can't say what ended it"}, not: []string{"SECRET", "nobody told talam", "Nobody has reported"}},
 		{name: "came back often, record cut", state: api.IncidentOpen, trace: []api.TraceEvent{ev(0, opened), ev(5, resolved), ev(6, reopened)},
 			change: func(in *Input) { in.TraceCut = true }, want: []string{"at least once", "Some steps are missing"}},
 		{name: "applied after a rejection", state: api.IncidentOpen, trace: []api.TraceEvent{ev(0, opened), outcome(3, "")},
@@ -286,7 +290,16 @@ func TestWhatTheReportDoesNotClaim(t *testing.T) {
 		{name: "gone a second time by itself", state: api.IncidentResolved, trace: []api.TraceEvent{ev(0, opened), outcome(3, ""), ev(5, resolved), ev(6, reopened), ev(9, resolved)},
 			change: func(in *Input) {
 				in.Proposals = []api.RemediationProposal{{ID: "p", State: api.ProposalApplied, DecidedAt: &decided, DecidedBy: "ana", AppliedBy: "argo"}}
-			}, want: []string{"the last time", "What fixed it, and who did it?"}},
+			}, want: []string{"the times don't show", "What fixed it, and who did it?"}},
+		{name: "gone before the fix was approved", state: api.IncidentResolved, trace: []api.TraceEvent{ev(0, opened), ev(1, resolved), outcome(3, "")},
+			change: func(in *Input) {
+				in.Proposals = []api.RemediationProposal{{ID: "p", State: api.ProposalApplied, DecidedAt: &decided, DecidedBy: "ana", AppliedBy: "argo"}}
+			}, want: []string{"the times don't show", "What fixed it, and who did it?"}, not: []string{"no longer found the problem."}},
+		{name: "record cut after a fix", state: api.IncidentResolved, trace: []api.TraceEvent{ev(0, opened), outcome(3, ""), ev(9, resolved)},
+			change: func(in *Input) {
+				in.TraceCut = true
+				in.Proposals = []api.RemediationProposal{{ID: "p", State: api.ProposalApplied, DecidedAt: &decided, DecidedBy: "ana", AppliedBy: "argo"}}
+			}, want: []string{"record of it is incomplete", "What fixed it, and who did it?"}, not: []string{"no longer found the problem."}},
 		{name: "agent's clock is ahead", state: api.IncidentResolved, trace: []api.TraceEvent{ev(0, opened), ev(5, resolved)},
 			change: func(in *Input) { in.Incident.FirstSeen = at(10) }, want: []string{"5 min 0 s"}},
 		{name: "the resource changed", state: api.IncidentOpen, trace: []api.TraceEvent{ev(0, opened)},

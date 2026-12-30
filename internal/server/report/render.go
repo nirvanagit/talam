@@ -63,7 +63,7 @@ func HTML(r api.IncidentReport, toolbar bool) ([]byte, error) {
 func now(r api.IncidentReport) string {
 	resolved := "Resolved: the newest scan doesn't find it."
 	if isPolicy(r) {
-		resolved = "Resolved: the policy no longer reports it."
+		resolved = "Resolved: the policy no longer raises an incident for it."
 	}
 	switch {
 	case r.State == api.IncidentResolved && r.OutOfDateSince != nil:
@@ -320,21 +320,24 @@ func Markdown(r api.IncidentReport) []byte {
 }
 
 var (
-	codeSpan = regexp.MustCompile("`[^`]+`")
-	special  = regexp.MustCompile("[\\\\`*\\[\\]<|~&]|\\b_+|_+\\b|__+|!\\[")
+	beforeSpan = regexp.MustCompile("[`\\pL\\pN_]$")
+	codeSpan   = regexp.MustCompile("`[^`]+`")
+	special    = regexp.MustCompile("[\\\\`*\\[\\]<|~&#]|\\b_+|_+\\b|__+|!\\[")
 	// Wikis and issue trackers make links and mentions of these by themselves.
 	linked  = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://\S+|www\.\S+|\S*@\S+|\S*#\d+`)
-	atStart = regexp.MustCompile(`^(\s*)([-+=#>]|\d+([.)]))`)
+	atStart = regexp.MustCompile(`^(\s*)([-+=:>]|\d+([.)]))`)
 )
 
 // inline makes text one line of Markdown that reads as it was written. Code
 // spans stay, since models write names in them and nothing inside is Markdown.
 func inline(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
+	b := ""
 	if strings.Count(s, "`")%2 != 0 {
-		return escape(s)
+		b = escape(s)
+	} else {
+		b = spans(s, codeSpan, escape, func(s string) string { return s })
 	}
-	b := spans(s, codeSpan, escape, func(s string) string { return s })
 	return atStart.ReplaceAllStringFunc(b, func(m string) string { return m[:len(m)-1] + `\` + m[len(m)-1:] })
 }
 
@@ -351,11 +354,12 @@ func escape(s string) string {
 }
 
 // spans makes code spans of what re matches, with f, and applies rest to the
-// text around them. Two spans never touch: their backticks would mix.
+// text around them. A span never touches another, as their backticks would
+// mix, or a word, as some renderers would read an address across its start.
 func spans(s string, re *regexp.Regexp, rest, f func(string) string) string {
 	var b strings.Builder
 	add := func(s string) {
-		if strings.HasSuffix(b.String(), "`") && strings.HasPrefix(s, "`") {
+		if strings.HasPrefix(s, "`") && beforeSpan.MatchString(b.String()) {
 			b.WriteString(" ")
 		}
 		b.WriteString(s)
