@@ -45,6 +45,17 @@ type Gateway struct {
 	// Recorder, if set, receives every prompt sent and every response
 	// received, for the incident's investigation trace (ADR-0012).
 	Recorder Recorder
+	// Budget, if set, is asked before every call, and returns ErrLimit if it
+	// may not be made or if fewer than leave calls would be left after it.
+	Budget func(leave int) error
+}
+
+// spend asks the budget for one call to p.
+func (g *Gateway) spend(p Provider, leave int) error {
+	if a, ok := p.(*Anthropic); g.Budget == nil || ok && a.APIKey == "" {
+		return nil // it won't send anything
+	}
+	return g.Budget(leave)
 }
 
 // Recorder records investigation-trace events. Satisfied by server.Store.
@@ -111,6 +122,9 @@ func (g *Gateway) Explain(ctx context.Context, inc api.Incident) (explanation st
 		return "", err
 	}
 	provider := g.ProviderFunc()
+	if err := g.spend(provider, 0); err != nil {
+		return "", err
+	}
 	system := explainSystem + notesFor(inc)
 	started := time.Now()
 	var out string
@@ -156,6 +170,9 @@ func (g *Gateway) Propose(ctx context.Context, inc api.Incident, explanation str
 		return nil, err
 	}
 	provider := g.ProviderFunc()
+	if err := g.spend(provider, 0); err != nil {
+		return nil, err
+	}
 	system := proposeSystem + notesFor(inc)
 	started := time.Now()
 	var out string

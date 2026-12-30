@@ -37,10 +37,13 @@ type BindingResolver struct {
 	// OnChange, if set, is called when the provider, its settings or its key
 	// change. Not for the first one found after a start.
 	OnChange func()
+	// CallsPerDay is the limit where the ModelBinding sets none.
+	CallsPerDay int
 
 	mu       sync.Mutex
 	current  Provider
-	started  bool // the first attempt to read the ModelBinding is over
+	limits   *Limits // nil until they are known
+	started  bool    // the first attempt to read the ModelBinding is over
 	fallback Provider
 }
 
@@ -48,7 +51,7 @@ type BindingResolver struct {
 // no ModelBinding is found — e.g. running outside Kubernetes, or before the
 // first binding is created.
 func NewBindingResolver(dyn dynamic.Interface, core kubernetes.Interface, namespace, name string, fallback Provider, log *slog.Logger) *BindingResolver {
-	return &BindingResolver{Dynamic: dyn, Core: core, Namespace: namespace, Name: name, fallback: fallback, Log: log}
+	return &BindingResolver{Dynamic: dyn, Core: core, Namespace: namespace, Name: name, fallback: fallback, Log: log, CallsPerDay: DefaultCallsPerDay}
 }
 
 // Current returns the most recently resolved provider (or the fallback if no
@@ -60,6 +63,31 @@ func (r *BindingResolver) Current() Provider {
 		return r.current
 	}
 	return r.fallback
+}
+
+// Limits returns how much the LLM may be used, and false until the
+// ModelBinding has been read once: acting on a guess could cost money.
+func (r *BindingResolver) Limits() (Limits, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case r.limits != nil:
+		return *r.limits, true
+	case r.Dynamic == nil: // there is no ModelBinding to read
+		return Limits{CallsPerDay: r.CallsPerDay}, true
+	default:
+		return Limits{CallsPerDay: r.CallsPerDay}, false
+	}
+}
+
+func (r *BindingResolver) setLimits(l Limits) {
+	r.mu.Lock()
+	changed := r.limits == nil || r.limits.String() != l.String()
+	r.limits = &l
+	r.mu.Unlock()
+	if changed {
+		r.Log.Info("LLM limits", "limits", l.String())
+	}
 }
 
 // Start polls the ModelBinding every interval until ctx is cancelled,
@@ -84,6 +112,7 @@ func (r *BindingResolver) refresh(ctx context.Context) {
 	}
 	u, err := r.Dynamic.Resource(gvrModelBinding).Namespace(r.Namespace).Get(ctx, r.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
+		r.setLimits(Limits{CallsPerDay: r.CallsPerDay})
 		if r.set(nil) {
 			r.Log.Warn("ModelBinding not found, reverting to fallback provider", "name", r.Name)
 		}
@@ -93,6 +122,13 @@ func (r *BindingResolver) refresh(ctx context.Context) {
 		r.Log.Warn("ModelBinding fetch failed, keeping current provider", "err", err)
 		r.markStarted()
 		return
+	}
+	// Apart from the provider: a missing Secret must not keep a lower limit
+	// from applying.
+	if l, err := limitsOf(u, r.CallsPerDay); err == nil {
+		r.setLimits(l)
+	} else {
+		r.Log.Error("ModelBinding's limits can't be used, keeping the current ones; without any, the LLM isn't asked", "err", err)
 	}
 	p, err := r.build(ctx, u)
 	if err != nil {

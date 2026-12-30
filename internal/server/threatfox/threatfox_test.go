@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nirvanagit/talam/internal/schedule"
 )
 
 // header is the columns of the current download.
@@ -141,7 +143,7 @@ func TestReader(t *testing.T) {
 	var logs bytes.Buffer
 	var lists []*List
 	file := filepath.Join(t.TempDir(), "key")
-	r := &Reader{URL: ts.URL + "/v2/" + keyMark + "/full.csv.zip", KeyFile: file, Interval: time.Hour, Client: ts.Client(),
+	r := &Reader{URL: ts.URL + "/v2/" + keyMark + "/full.csv.zip", KeyFile: file, Schedule: schedule.Every(time.Hour), Client: ts.Client(),
 		Log: slog.New(slog.NewTextHandler(&logs, nil)), OnList: func(l *List) { lists = append(lists, l) }}
 	check := func() bool {
 		key, err := r.key()
@@ -230,7 +232,7 @@ func TestMirrorNeedsNoKey(t *testing.T) {
 	defer ts.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	got := make(chan *List, 1)
-	r := &Reader{URL: ts.URL, Interval: time.Hour, Log: slog.New(slog.DiscardHandler), OnList: func(l *List) { got <- l }}
+	r := &Reader{URL: ts.URL, Schedule: schedule.Every(time.Hour), Log: slog.New(slog.DiscardHandler), OnList: func(l *List) { got <- l }}
 	done := make(chan struct{})
 	go func() { r.Run(ctx); close(done) }()
 	select {

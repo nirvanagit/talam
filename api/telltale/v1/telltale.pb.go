@@ -738,12 +738,15 @@ func (x *Welcome) GetCluster() string {
 // FindingsReport is state of the world: every current finding from the
 // analyzers that ran.
 type FindingsReport struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Version       string                 `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"` // hash of the report's content (excluding times)
-	Nonce         string                 `protobuf:"bytes,2,opt,name=nonce,proto3" json:"nonce,omitempty"`     // unique per send
-	ScannedAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=scanned_at,json=scannedAt,proto3" json:"scanned_at,omitempty"`
-	Findings      []*Finding             `protobuf:"bytes,4,rep,name=findings,proto3" json:"findings,omitempty"`
-	Analyzers     []*AnalyzerStatus      `protobuf:"bytes,5,rep,name=analyzers,proto3" json:"analyzers,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	Version   string                 `protobuf:"bytes,1,opt,name=version,proto3" json:"version,omitempty"` // hash of the report's content (excluding times)
+	Nonce     string                 `protobuf:"bytes,2,opt,name=nonce,proto3" json:"nonce,omitempty"`     // unique per send
+	ScannedAt *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=scanned_at,json=scannedAt,proto3" json:"scanned_at,omitempty"`
+	Findings  []*Finding             `protobuf:"bytes,4,rep,name=findings,proto3" json:"findings,omitempty"`
+	Analyzers []*AnalyzerStatus      `protobuf:"bytes,5,rep,name=analyzers,proto3" json:"analyzers,omitempty"`
+	// When the agent will scan next, if its owner set a schedule (ADR-0019).
+	// Until then, no report of this cluster is out of date because of its age.
+	NextScanAt    *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=next_scan_at,json=nextScanAt,proto3" json:"next_scan_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -809,6 +812,13 @@ func (x *FindingsReport) GetFindings() []*Finding {
 func (x *FindingsReport) GetAnalyzers() []*AnalyzerStatus {
 	if x != nil {
 		return x.Analyzers
+	}
+	return nil
+}
+
+func (x *FindingsReport) GetNextScanAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.NextScanAt
 	}
 	return nil
 }
@@ -2774,14 +2784,17 @@ const file_telltale_v1_telltale_proto_rawDesc = "" +
 	"\x10max_report_bytes\x18\x03 \x01(\rR\x0emaxReportBytes\x12:\n" +
 	"\vack_timeout\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\n" +
 	"ackTimeout\x12\x18\n" +
-	"\acluster\x18\x05 \x01(\tR\acluster\"\xee\x01\n" +
+	"\acluster\x18\x05 \x01(\tR\acluster\"\xac\x02\n" +
 	"\x0eFindingsReport\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x14\n" +
 	"\x05nonce\x18\x02 \x01(\tR\x05nonce\x129\n" +
 	"\n" +
 	"scanned_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tscannedAt\x120\n" +
 	"\bfindings\x18\x04 \x03(\v2\x14.telltale.v1.FindingR\bfindings\x129\n" +
-	"\tanalyzers\x18\x05 \x03(\v2\x1b.telltale.v1.AnalyzerStatusR\tanalyzersJ\x04\b\x06\x10\n" +
+	"\tanalyzers\x18\x05 \x03(\v2\x1b.telltale.v1.AnalyzerStatusR\tanalyzers\x12<\n" +
+	"\fnext_scan_at\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"nextScanAtJ\x04\b\x06\x10\n" +
 	"\"\xc6\x01\n" +
 	"\x0eAnalyzerStatus\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x127\n" +
@@ -3051,54 +3064,55 @@ var file_telltale_v1_telltale_proto_depIdxs = []int32{
 	36, // 17: telltale.v1.FindingsReport.scanned_at:type_name -> google.protobuf.Timestamp
 	11, // 18: telltale.v1.FindingsReport.findings:type_name -> telltale.v1.Finding
 	9,  // 19: telltale.v1.FindingsReport.analyzers:type_name -> telltale.v1.AnalyzerStatus
-	3,  // 20: telltale.v1.AnalyzerStatus.state:type_name -> telltale.v1.AnalyzerStatus.State
-	0,  // 21: telltale.v1.Finding.severity:type_name -> telltale.v1.Severity
-	10, // 22: telltale.v1.Finding.resource:type_name -> telltale.v1.ResourceRef
-	10, // 23: telltale.v1.Finding.related_refs:type_name -> telltale.v1.ResourceRef
-	37, // 24: telltale.v1.Finding.raw_evidence:type_name -> google.protobuf.Struct
-	36, // 25: telltale.v1.Finding.detected_at:type_name -> google.protobuf.Timestamp
-	36, // 26: telltale.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
-	35, // 27: telltale.v1.Goodbye.reconnect_after:type_name -> google.protobuf.Duration
-	17, // 28: telltale.v1.PolicySet.policies:type_name -> telltale.v1.Policy
-	0,  // 29: telltale.v1.Policy.severity:type_name -> telltale.v1.Severity
-	18, // 30: telltale.v1.Policy.check:type_name -> telltale.v1.CheckRef
-	19, // 31: telltale.v1.Policy.namespaces:type_name -> telltale.v1.NamespaceSelector
-	21, // 32: telltale.v1.Policy.exemptions:type_name -> telltale.v1.Exemption
-	37, // 33: telltale.v1.CheckRef.params:type_name -> google.protobuf.Struct
-	34, // 34: telltale.v1.NamespaceSelector.match_labels:type_name -> telltale.v1.NamespaceSelector.MatchLabelsEntry
-	20, // 35: telltale.v1.NamespaceSelector.exclude:type_name -> telltale.v1.StringList
-	36, // 36: telltale.v1.Exemption.expires:type_name -> google.protobuf.Timestamp
-	36, // 37: telltale.v1.ComplianceReport.evaluated_at:type_name -> google.protobuf.Timestamp
-	23, // 38: telltale.v1.ComplianceReport.summaries:type_name -> telltale.v1.PolicySummary
-	24, // 39: telltale.v1.ComplianceReport.results:type_name -> telltale.v1.PolicyResult
-	1,  // 40: telltale.v1.PolicySummary.status:type_name -> telltale.v1.ComplianceStatus
-	0,  // 41: telltale.v1.PolicySummary.severity:type_name -> telltale.v1.Severity
-	1,  // 42: telltale.v1.PolicyResult.status:type_name -> telltale.v1.ComplianceStatus
-	0,  // 43: telltale.v1.PolicyResult.severity:type_name -> telltale.v1.Severity
-	10, // 44: telltale.v1.PolicyResult.target:type_name -> telltale.v1.ResourceRef
-	37, // 45: telltale.v1.PolicyResult.evidence:type_name -> google.protobuf.Struct
-	21, // 46: telltale.v1.PolicyResult.exemption:type_name -> telltale.v1.Exemption
-	36, // 47: telltale.v1.InventoryReport.scanned_at:type_name -> google.protobuf.Timestamp
-	26, // 48: telltale.v1.InventoryReport.components:type_name -> telltale.v1.MeshComponent
-	36, // 49: telltale.v1.ReachReport.scanned_at:type_name -> google.protobuf.Timestamp
-	28, // 50: telltale.v1.ReachReport.workloads:type_name -> telltale.v1.WorkloadReach
-	29, // 51: telltale.v1.WorkloadReach.internet:type_name -> telltale.v1.Access
-	29, // 52: telltale.v1.WorkloadReach.metadata:type_name -> telltale.v1.Access
-	29, // 53: telltale.v1.WorkloadReach.kube_api:type_name -> telltale.v1.Access
-	30, // 54: telltale.v1.WorkloadReach.targets:type_name -> telltale.v1.ReachTarget
-	29, // 55: telltale.v1.ReachTarget.access:type_name -> telltale.v1.Access
-	36, // 56: telltale.v1.TrafficReport.observed_at:type_name -> google.protobuf.Timestamp
-	32, // 57: telltale.v1.TrafficReport.edges:type_name -> telltale.v1.TrafficEdge
-	2,  // 58: telltale.v1.TrafficEdge.encryption:type_name -> telltale.v1.Encryption
-	4,  // 59: telltale.v1.Telltale.Report:input_type -> telltale.v1.AgentMessage
-	33, // 60: telltale.v1.Telltale.Tools:input_type -> telltale.v1.McpFrame
-	5,  // 61: telltale.v1.Telltale.Report:output_type -> telltale.v1.ServerMessage
-	33, // 62: telltale.v1.Telltale.Tools:output_type -> telltale.v1.McpFrame
-	61, // [61:63] is the sub-list for method output_type
-	59, // [59:61] is the sub-list for method input_type
-	59, // [59:59] is the sub-list for extension type_name
-	59, // [59:59] is the sub-list for extension extendee
-	0,  // [0:59] is the sub-list for field type_name
+	36, // 20: telltale.v1.FindingsReport.next_scan_at:type_name -> google.protobuf.Timestamp
+	3,  // 21: telltale.v1.AnalyzerStatus.state:type_name -> telltale.v1.AnalyzerStatus.State
+	0,  // 22: telltale.v1.Finding.severity:type_name -> telltale.v1.Severity
+	10, // 23: telltale.v1.Finding.resource:type_name -> telltale.v1.ResourceRef
+	10, // 24: telltale.v1.Finding.related_refs:type_name -> telltale.v1.ResourceRef
+	37, // 25: telltale.v1.Finding.raw_evidence:type_name -> google.protobuf.Struct
+	36, // 26: telltale.v1.Finding.detected_at:type_name -> google.protobuf.Timestamp
+	36, // 27: telltale.v1.Heartbeat.sent_at:type_name -> google.protobuf.Timestamp
+	35, // 28: telltale.v1.Goodbye.reconnect_after:type_name -> google.protobuf.Duration
+	17, // 29: telltale.v1.PolicySet.policies:type_name -> telltale.v1.Policy
+	0,  // 30: telltale.v1.Policy.severity:type_name -> telltale.v1.Severity
+	18, // 31: telltale.v1.Policy.check:type_name -> telltale.v1.CheckRef
+	19, // 32: telltale.v1.Policy.namespaces:type_name -> telltale.v1.NamespaceSelector
+	21, // 33: telltale.v1.Policy.exemptions:type_name -> telltale.v1.Exemption
+	37, // 34: telltale.v1.CheckRef.params:type_name -> google.protobuf.Struct
+	34, // 35: telltale.v1.NamespaceSelector.match_labels:type_name -> telltale.v1.NamespaceSelector.MatchLabelsEntry
+	20, // 36: telltale.v1.NamespaceSelector.exclude:type_name -> telltale.v1.StringList
+	36, // 37: telltale.v1.Exemption.expires:type_name -> google.protobuf.Timestamp
+	36, // 38: telltale.v1.ComplianceReport.evaluated_at:type_name -> google.protobuf.Timestamp
+	23, // 39: telltale.v1.ComplianceReport.summaries:type_name -> telltale.v1.PolicySummary
+	24, // 40: telltale.v1.ComplianceReport.results:type_name -> telltale.v1.PolicyResult
+	1,  // 41: telltale.v1.PolicySummary.status:type_name -> telltale.v1.ComplianceStatus
+	0,  // 42: telltale.v1.PolicySummary.severity:type_name -> telltale.v1.Severity
+	1,  // 43: telltale.v1.PolicyResult.status:type_name -> telltale.v1.ComplianceStatus
+	0,  // 44: telltale.v1.PolicyResult.severity:type_name -> telltale.v1.Severity
+	10, // 45: telltale.v1.PolicyResult.target:type_name -> telltale.v1.ResourceRef
+	37, // 46: telltale.v1.PolicyResult.evidence:type_name -> google.protobuf.Struct
+	21, // 47: telltale.v1.PolicyResult.exemption:type_name -> telltale.v1.Exemption
+	36, // 48: telltale.v1.InventoryReport.scanned_at:type_name -> google.protobuf.Timestamp
+	26, // 49: telltale.v1.InventoryReport.components:type_name -> telltale.v1.MeshComponent
+	36, // 50: telltale.v1.ReachReport.scanned_at:type_name -> google.protobuf.Timestamp
+	28, // 51: telltale.v1.ReachReport.workloads:type_name -> telltale.v1.WorkloadReach
+	29, // 52: telltale.v1.WorkloadReach.internet:type_name -> telltale.v1.Access
+	29, // 53: telltale.v1.WorkloadReach.metadata:type_name -> telltale.v1.Access
+	29, // 54: telltale.v1.WorkloadReach.kube_api:type_name -> telltale.v1.Access
+	30, // 55: telltale.v1.WorkloadReach.targets:type_name -> telltale.v1.ReachTarget
+	29, // 56: telltale.v1.ReachTarget.access:type_name -> telltale.v1.Access
+	36, // 57: telltale.v1.TrafficReport.observed_at:type_name -> google.protobuf.Timestamp
+	32, // 58: telltale.v1.TrafficReport.edges:type_name -> telltale.v1.TrafficEdge
+	2,  // 59: telltale.v1.TrafficEdge.encryption:type_name -> telltale.v1.Encryption
+	4,  // 60: telltale.v1.Telltale.Report:input_type -> telltale.v1.AgentMessage
+	33, // 61: telltale.v1.Telltale.Tools:input_type -> telltale.v1.McpFrame
+	5,  // 62: telltale.v1.Telltale.Report:output_type -> telltale.v1.ServerMessage
+	33, // 63: telltale.v1.Telltale.Tools:output_type -> telltale.v1.McpFrame
+	62, // [62:64] is the sub-list for method output_type
+	60, // [60:62] is the sub-list for method input_type
+	60, // [60:60] is the sub-list for extension type_name
+	60, // [60:60] is the sub-list for extension extendee
+	0,  // [0:60] is the sub-list for field type_name
 }
 
 func init() { file_telltale_v1_telltale_proto_init() }

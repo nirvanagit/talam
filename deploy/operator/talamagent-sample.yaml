@@ -12,6 +12,5 @@ spec:
     credentialsSecret: talam-agent-credentials
   clusterName: kind-local
   meshBackend: istio
-  scanInterval: 30s
   agentImage: talam-agent:local
   upgradePolicy: manual

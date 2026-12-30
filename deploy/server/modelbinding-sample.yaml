@@ -14,6 +14,9 @@ metadata:
 spec:
   provider: anthropic
   model: claude-sonnet-5
+  callsPerDay: 100          # the most LLM calls in a day
+  # schedule: "0 6 * * *"   # ask only at 6:00, not as soon as an incident opens
+  # timeZone: Europe/Berlin # default UTC
   apiKeySecretRef:
     name: talam-llm-credentials
     key: apiKey

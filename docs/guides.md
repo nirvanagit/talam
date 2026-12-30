@@ -126,6 +126,14 @@ api /v1/incidents/<incident-id>/trace | jq '.[] | {at, kind, actor, summary, err
 
 The `llm.explain` and `llm.propose` events hold the exact evidence sent to the model and its raw answer, including answers talam rejected. See [Investigation trace](concepts/investigation-trace.md).
 
+## Limit what the LLM costs
+
+```bash
+kubectl -n talam-system patch modelbinding default --type merge -p '{"spec":{"callsPerDay": 30}}'
+```
+
+More, including explanations at set times only: [Limit LLM costs](cost-and-schedules.md).
+
 ## Coming Soon
 
 More detailed how-to guides:

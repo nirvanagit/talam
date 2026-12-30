@@ -18,7 +18,9 @@ metadata:
   name: default
 spec:
   meshBackend: istio
-  scanInterval: 5m   # no effect yet: agents scan every 30 seconds
+  scan:                           # optional; default: every 30 seconds
+    schedule: "0 6 * * *"         # or an interval of at least 10s, such as 10m
+    timeZone: Europe/Berlin       # default: UTC
   telltale:
     address: talam-server.platform.svc:9443
     credentialsSecret: talam-agent-credentials
@@ -39,6 +41,8 @@ spec:
 `analyzers.enabled` / `analyzers.disabled` reference analyzer IDs from [`analyzer-catalog.md`](analyzer-catalog.md).
 
 `telltale` is required. The agent reports findings and compliance, and receives its policy set, over [Telltale](../decisions/0010-telltale-agent-server-protocol.md) at `address`. `credentialsSecret` names a Secret in `talam-system` with two keys: `token`, the cluster's bearer token, and `ca.crt`, the CA that signed the server's certificate. The operator mounts it read-only into the agent. [Install](../install.md#2-create-the-credentials) shows how to create it.
+
+`scan` says when the agent [scans](../cost-and-schedules.md#scan-less-often); it always scans when it starts too. With a schedule that can't be used, the operator says so in `status.message` and leaves the running agent as it is. The older `scanInterval` is deprecated and has never had an effect.
 
 `tools` limits the read-only [tools](../components/agent/tools.md) the agent serves to talam-server. The agent enforces it, not the server.
 
@@ -65,10 +69,15 @@ metadata:
 spec:
   provider: anthropic       # anthropic | openai-compatible | claude-cli
   model: claude-sonnet-5
+  callsPerDay: 100          # most LLM calls in a day, all clusters together; default 100, 0 = none
+  schedule: "0 6 * * *"     # optional cron expression; default: ask as soon as an incident opens
+  timeZone: Europe/Berlin   # of the schedule and of the day; default UTC
   apiKeySecretRef:
     name: talam-llm-credentials
     key: apiKey
 ```
+
+`callsPerDay`, `schedule` and `timeZone` [limit what the LLM costs](../cost-and-schedules.md). If they can't be used, talam-server logs an error and keeps the last valid ones; if there were none since it started, it doesn't ask the LLM at all.
 
 talam-server polls the `ModelBinding` named in its `--model-binding-name` flag (default `default`) in its own namespace every 30s and rebuilds its provider on change — editing `spec.model` or `spec.provider` live-switches the model the fleet uses, no server restart required. `provider: openai-compatible` additionally requires `spec.baseURL`, for pointing talam at a self-hosted model on air-gapped clusters. `provider: claude-cli` shells out to a local `claude` binary in talam-server's own environment and is a local-dev convenience, not a cluster deployment target (implemented in `internal/server/llm`).
 

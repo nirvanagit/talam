@@ -42,13 +42,26 @@ func AddToScheme(scheme *runtime.Scheme) error {
 // See docs/api/crds.md#talamagent.
 type TalamAgentSpec struct {
 	// Telltale is how the agent reports to talam-server (ADR-0010).
-	Telltale      TelltaleSpec      `json:"telltale"`
-	MeshBackend   string            `json:"meshBackend"`
+	Telltale    TelltaleSpec `json:"telltale"`
+	MeshBackend string       `json:"meshBackend"`
+	// ScanInterval has never had an effect.
+	//
+	// Deprecated: use Scan.
 	ScanInterval  metav1.Duration   `json:"scanInterval,omitempty"`
+	Scan          ScanSpec          `json:"scan,omitempty"`
 	Analyzers     AnalyzerSelection `json:"analyzers,omitempty"`
 	UpgradePolicy string            `json:"upgradePolicy,omitempty"` // manual | auto-patch | auto-minor
 	AgentImage    string            `json:"agentImage,omitempty"`
 	Tools         ToolsSpec         `json:"tools,omitempty"`
+}
+
+// ScanSpec is when the agent scans (ADR-0019).
+type ScanSpec struct {
+	// Schedule is an interval ("10m") or a cron expression ("0 6 * * 1-5").
+	// Empty means every 30 seconds.
+	Schedule string `json:"schedule,omitempty"`
+	// TimeZone is a cron expression's, such as "Europe/Berlin"; default UTC.
+	TimeZone string `json:"timeZone,omitempty"`
 }
 
 // ToolsSpec is what the cluster's owner lets talam-server look at through
@@ -161,6 +174,16 @@ type ModelBindingSpec struct {
 	// openai-compatible; ignored for claude-cli.
 	BaseURL string `json:"baseURL,omitempty"`
 
+	// CallsPerDay is the most LLM calls in a calendar day (ADR-0019). Unset
+	// means the server's -llm-calls-per-day; 0 makes none.
+	CallsPerDay *int64 `json:"callsPerDay,omitempty"`
+
+	// Schedule is a cron expression for when new incidents are explained;
+	// empty means at once. TimeZone is its time zone, and that of the day
+	// CallsPerDay counts; default UTC.
+	Schedule string `json:"schedule,omitempty"`
+	TimeZone string `json:"timeZone,omitempty"`
+
 	// APIKeySecretRef points at a Secret in the same namespace holding the
 	// provider credential. Ignored for claude-cli.
 	APIKeySecretRef *SecretKeyRef `json:"apiKeySecretRef,omitempty"`
@@ -202,6 +225,10 @@ func (in *ModelBinding) DeepCopyObject() runtime.Object {
 	out := new(ModelBinding)
 	*out = *in
 	out.ObjectMeta = *in.ObjectMeta.DeepCopy()
+	if in.Spec.CallsPerDay != nil {
+		n := *in.Spec.CallsPerDay
+		out.Spec.CallsPerDay = &n
+	}
 	if in.Spec.APIKeySecretRef != nil {
 		ref := *in.Spec.APIKeySecretRef
 		out.Spec.APIKeySecretRef = &ref

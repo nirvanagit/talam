@@ -125,6 +125,8 @@ talam-server can read only the Secret its Role names, `talam-llm-credentials`. I
 
 talam-server picks up a `ModelBinding` within 30 seconds. Wait that long before the next step, so that the first incidents are explained right away. talam retries [explanations that failed](components/server/README.md#when-an-llm-call-fails).
 
+talam makes at most 100 LLM calls a day unless you choose another number, and can make them at set times only: see [Limit LLM costs](cost-and-schedules.md). This isn't in v0.2.1, which has no daily limit.
+
 Without a credential, talam still scans, opens incidents and checks policies, but explanations and proposals fail. **v0.2.0 and earlier still send each new incident's evidence, including resource names and settings, to Anthropic without a key.** Anthropic refuses the request, but the evidence has left your network. Upgrade to v0.2.1 or later, which send nothing without a key, or block talam-server's outbound access to `api.anthropic.com`. See [`ModelBinding`](api/crds.md#modelbinding) for other providers.
 
 ## 4. Deploy the agent for this cluster

@@ -45,7 +45,7 @@ talam is in active development. Here's what's planned.
 - Istio only
 - One active server at a time, with a JSON file store on one volume; no backup or retention until the Postgres store
 - No single sign-on, rate limiting or token expiry
-- `TalamAgent.spec.scanInterval` has no effect; agents scan every 30 seconds
+- `TalamAgent.spec.scanInterval` has no effect; agents scan every 30 seconds. The next release adds `spec.scan.schedule` instead ([guide](cost-and-schedules.md))
 
 ---
 

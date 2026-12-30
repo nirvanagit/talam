@@ -171,6 +171,22 @@ func TestOldInventoryIsMarkedOutOfDate(t *testing.T) {
 	}
 }
 
+// With one scan a day, a report is right to be hours old.
+func TestAScheduledScanIsOutOfDateOnlyOnceOverdue(t *testing.T) {
+	now := time.Now()
+	for age, want := range map[time.Duration]bool{-time.Hour: false, 10 * time.Minute: false, time.Hour: true} {
+		next := now.Add(-age)
+		c := api.ClusterStatus{Connected: true, NextScanAt: &next}
+		if got := outOfDate(c, now.Add(-20*time.Hour), now); got != want {
+			t.Errorf("next scan %s ago: out of date = %t", age, got)
+		}
+		c.Connected = false
+		if !outOfDate(c, now, now) {
+			t.Error("a cluster without an agent isn't out of date")
+		}
+	}
+}
+
 func TestSetInventoryReplacesACutReport(t *testing.T) {
 	store, err := NewStore("")
 	if err != nil {

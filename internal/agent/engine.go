@@ -11,10 +11,14 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sync"
 	"time"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	pb "github.com/nirvanagit/talam/api/telltale/v1"
 	"github.com/nirvanagit/talam/internal/reach"
+	"github.com/nirvanagit/talam/internal/schedule"
 	"github.com/nirvanagit/talam/internal/telltale"
 	"github.com/nirvanagit/talam/pkg/mesh"
 )
@@ -30,8 +34,8 @@ type FindingsSink interface {
 	SubmitFindings(*pb.FindingsReport)
 }
 
-// Engine runs the analyzer set on a fixed interval. v0.1 runs every analyzer
-// each tick; honoring Trigger() == OnChange via watches is roadmap.
+// Engine runs the analyzer set on a schedule. v0.1 runs every analyzer
+// each time; honoring Trigger() == OnChange via watches is roadmap.
 type Engine struct {
 	Collector Snapshotter
 	Analyzers []mesh.Analyzer
@@ -47,24 +51,55 @@ type Engine struct {
 	Reach ReachSink
 	// Proxies takes the proxies to read traffic counts from (ADR-0015); nil
 	// reads none.
-	Proxies  func([]mesh.Proxy)
-	Interval time.Duration
+	Proxies func([]mesh.Proxy)
+	// ListProxies looks up only the proxies. With it and Announce, Proxies is
+	// kept current between scans, so that a rare scan doesn't leave new pods'
+	// traffic unread.
+	ListProxies func(context.Context) ([]mesh.Proxy, error)
+	Schedule    schedule.Schedule
+	// Announce tells the server when the next scan is (ADR-0019). Set it if
+	// the schedule isn't the default, which the server knows.
+	Announce bool
 	Log      *slog.Logger
 }
 
-// Run blocks until ctx is cancelled, scanning immediately and then every
-// Interval. Scan errors are logged, never fatal — the agent must keep
+const (
+	// retryScan is when a scan is tried again that couldn't read the cluster.
+	// Its next turn may be a day away.
+	retryScan = time.Minute
+	// refreshProxies is how often the proxies are listed between scans.
+	refreshProxies = time.Minute
+)
+
+// Run blocks until ctx is cancelled, scanning immediately and then on
+// Schedule. Scan errors are logged, never fatal — the agent must keep
 // scanning through transient API-server trouble.
 func (e *Engine) Run(ctx context.Context) {
-	ticker := time.NewTicker(e.Interval)
-	defer ticker.Stop()
-	e.scanOnce(ctx)
+	if e.Announce && e.Proxies != nil && e.ListProxies != nil {
+		var wg sync.WaitGroup
+		defer wg.Wait()
+		wg.Go(func() { e.keepProxies(ctx) })
+	}
 	for {
-		select {
-		case <-ctx.Done():
+		started := time.Now()
+		next := e.Schedule.Next(started)
+		if !e.scanOnce(ctx, next) {
+			if retry := started.Add(retryScan); retry.Before(next) {
+				next = retry
+			}
+		}
+		if !schedule.Wait(ctx, next) {
 			return
-		case <-ticker.C:
-			e.scanOnce(ctx)
+		}
+	}
+}
+
+func (e *Engine) keepProxies(ctx context.Context) {
+	for schedule.Wait(ctx, time.Now().Add(refreshProxies)) {
+		if proxies, err := e.ListProxies(ctx); err == nil {
+			e.Proxies(proxies)
+		} else if ctx.Err() == nil {
+			e.Log.Warn("listing the proxies failed; traffic is read from those known before", "err", err)
 		}
 	}
 }
@@ -72,12 +107,13 @@ func (e *Engine) Run(ctx context.Context) {
 // scanOnce builds one state-of-the-world report: every finding from the
 // analyzers that ran, and each analyzer's status. The server resolves an
 // incident only if the analyzer that raised it is reported as RAN, so a
-// skipped or failed analyzer never makes the cluster look clean.
-func (e *Engine) scanOnce(ctx context.Context) {
+// skipped or failed analyzer never makes the cluster look clean. It returns
+// false if the cluster couldn't be read.
+func (e *Engine) scanOnce(ctx context.Context, next time.Time) bool {
 	snap, err := e.Collector.Snapshot(ctx)
 	if err != nil {
 		e.Log.Error("snapshot failed", "err", err)
-		return
+		return false
 	}
 	var all []mesh.Finding
 	var statuses []*pb.AnalyzerStatus
@@ -106,6 +142,9 @@ func (e *Engine) scanOnce(ctx context.Context) {
 	if err != nil {
 		e.Log.Error("building findings report failed", "err", err)
 	} else {
+		if e.Announce {
+			report.NextScanAt = timestamppb.New(next)
+		}
 		e.Reporter.SubmitFindings(report)
 	}
 	if e.Inventory != nil {
@@ -124,6 +163,7 @@ func (e *Engine) scanOnce(ctx context.Context) {
 	if e.Compliance != nil {
 		e.Compliance.Evaluate(ctx, snap)
 	}
+	return true
 }
 
 // ReachSink takes the latest blast-radius report. It must not block.
