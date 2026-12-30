@@ -49,9 +49,24 @@ talam is in active development. Here's what's planned.
 
 ---
 
+## v0.3 (v0.3.0, released 2026-12-30)
+
+**Know about an attack sooner, and see how far it could get.**
+
+- ✅ Blast radius: what each workload could reach if it were taken over ([ADR-0014](decisions/0014-blast-radius.md))
+- ✅ Unusual traffic from Envoy's own counters, recorded and never blocked ([ADR-0015](decisions/0015-traffic-watch.md))
+- ✅ Alerts in Slack, PagerDuty and email, or through a webhook ([ADR-0016](decisions/0016-alerts.md))
+- ✅ Kubernetes and ingress-nginx vulnerabilities, and how likely each is to be attacked ([ADR-0017](decisions/0017-more-vulnerability-sources.md))
+- ✅ Calls to addresses on ThreatFox's list, with the user's own key ([ADR-0018](decisions/0018-known-bad-addresses.md))
+- ✅ Four policy checks for containment ([catalog](api/policy-catalog.md))
+
+**Known limitations:** those of v0.2, and the traffic watch doesn't cover ambient mode.
+
+---
+
 ## Next
 
-**Multi-mesh support and richer external-system integration.** Planned for v0.2 at first; not in v0.2.0.
+**Multi-mesh support and richer external-system integration.** Planned for v0.2 at first; not in v0.3.0 yet.
 
 ### Multi-Mesh
 - [ ] Analyzer backend for Linkerd
@@ -99,21 +114,13 @@ talam still never applies remediation itself ([ADR-0007](decisions/0007-agent-ne
 
 ---
 
-## v0.3 (Q1 2027)
-
-**Observability and notifications.**
+## Later: observability (Q1 2027)
 
 - [ ] Prometheus metrics
   - Scan latency (time to run all analyzers)
   - Proposal quality (user approval rate)
   - Reported outcome success rate (how many external-system-reported outcomes were `Applied` vs `Failed`)
   - Incident MTTD (mean time to detection)
-
-- [x] Notifications ([ADR-0016](decisions/0016-alerts.md))
-  - Slack
-  - Email digests (daily summary)
-  - PagerDuty
-  - Custom webhooks
 
 - [ ] Observability
   - OpenTelemetry tracing for analyzer execution

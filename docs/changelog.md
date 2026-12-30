@@ -4,20 +4,37 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ## [Unreleased]
 
+## [v0.3.0] — 2026-12-30
+
+**Know about an attack sooner, and see how far it could get.** talam now shows what each workload could reach if it were taken over, records unusual traffic, lists the Kubernetes vulnerabilities your clusters have, and sends urgent problems to Slack, PagerDuty, email or a webhook.
+
+Still a preview: there is no single sign-on, rate limiting, backup or retention yet.
+
+### Upgrade from v0.2.1
+
+Apply this release's `talam-crds.yaml`, then its `talam-install.yaml`. That also gives the operator and agents the new read permissions (`nodes` and `networkpolicies`). Agents restart with the new version by themselves, unless `spec.agentImage` is set. Incidents, decisions, history and credentials are kept, and nothing needs new credentials.
+
+- **On without any setting:** the Blast radius page, and the check for Kubernetes vulnerabilities. For the second, talam-server also calls `kubernetes.io` and `epss.empiricalsecurity.com`. It sends nothing about your clusters.
+- **Off until you turn them on:** alerts, the traffic watch and ThreatFox.
+- **Four new policy checks** arrive only if you apply the new `baseline-policies.yaml`. They open no incidents by default.
+- **To go back to v0.2.1,** apply its two files again. Incidents and decisions are kept, but what the traffic watch learned is lost.
+- **From v0.2.0 or v0.1.0:** you can go straight to this version. From v0.1.0, follow [the upgrade steps](install.md#upgrade-from-v010).
+
 ### Added
 
 - **Calls to addresses that attackers use** ([setup](threatfox.md), [ADR-0018](decisions/0018-known-bad-addresses.md)). Give talam-server your own [ThreatFox](https://threatfox.abuse.ch) key, and it compares every outside call it knows of with ThreatFox's list of malware addresses. A match shows on the Security page, and one that is surely an attacker's own is an alert. The list is downloaded whole; no address is sent, and nothing is blocked. Off by default. It needs the traffic watch below, and an optional Istio setting lets it check encrypted calls too. To use it, apply the new `talam-install.yaml`, which mounts the `talam-threatfox` Secret. Alert destinations have a new setting for it, `threats`, on by default.
 - **Kubernetes' own vulnerabilities, and how likely an attack is** ([ADR-0017](decisions/0017-more-vulnerability-sources.md)). The Security page now also shows which clusters run a version of Kubernetes, a node or ingress-nginx that the Kubernetes project's CVE feed lists. Next to every vulnerability is its [EPSS](https://www.first.org/epss/) score: FIRST's estimate of the chance that someone, somewhere, attacks it in the next 30 days. Kubernetes CVEs on CISA's exploited list send the same alert as Istio's.
-- **Upgrade notes for this.** talam-server now also calls `kubernetes.io` and `epss.empiricalsecurity.com`, and still sends nothing about your clusters; `-advisories-kubernetes-url=` and `-advisories-epss-url=`, left empty, turn them off. The agent now also reads `nodes`, of which it reports only the version. Apply the operator's new `ClusterRole` before its new image. Server and agents can be upgraded in either order.
+- **Turn those sources off** by leaving `-advisories-kubernetes-url=` and `-advisories-epss-url=` empty. Of a node, the agent reports only the version.
 - **Alerts in Slack, PagerDuty and email, or through a webhook** ([setup](alerts.md), [ADR-0016](decisions/0016-alerts.md)). Add a destination to the new `talam-alerts` Secret, and talam-server tells it about critical incidents and about Istio versions with a vulnerability that attackers are known to use. Each problem is one alert, with another when it is over. Failed deliveries are retried, and the console's new Alerts page shows whether each destination works. Off by default. To use it, apply the new `talam-install.yaml`, which mounts the Secret.
 - **Unusual traffic on the Security page** ([ADR-0015](decisions/0015-traffic-watch.md)). Set `spec.telemetry.enabled: true` in a `TalamAgent`, and its agent reads Envoy's request counters every minute. After learning a cluster's normal calls for 7 days, talam-server records workloads that call something new, reach a new outside address or send unencrypted calls. Bursts of refused or not-found requests are recorded from the start. Also at `GET /v1/security/events` and in `/metrics`. Off by default; nothing is blocked and no incident is opened. To use it, apply the new `TalamAgent` CRD and upgrade the operator, the agent and the server.
 - **Blast radius page: if a workload is taken over, what can it reach?** ([ADR-0014](decisions/0014-blast-radius.md)). For each workload: which others it can call, whether it can connect to the internet, to the cloud's metadata address and to the Kubernetes API, and which policy decides. It assumes an attacker who can skip the pod's own sidecar. Also at `GET /v1/blast-radius`. It reports only: it opens no incident and changes nothing.
 - **Four policy checks** ([catalog](api/policy-catalog.md)), in `deploy/policies/baseline.yaml`: `network.egress.restricted`, `network.metadata.blocked`, `istio.proxy.no-bypass` and `istio.authz.no-allow-all`.
 - **A lab that checks the report against real traffic**: `deploy/blast-radius/lab.yaml` and `scripts/blast-radius-lab.py`.
-- **Upgrade notes.** The agent now also reads `networkpolicies`. Apply the operator's new `ClusterRole` before its new image; until the agent has the permission, the page shows "unknown" and the two `network.*` checks report `Error`. Server and agents can be upgraded in either order.
+- **If you apply the files one by one,** apply the operator's new `ClusterRole` before its new image. Until the agent has the permission, the page shows "unknown" and the two `network.*` checks report `Error`. Server and agents can be upgraded in either order.
 
 ### Fixed
 
+- **Better proposed fixes.** On the scenario lab with claude-sonnet-5, all 6 patches were right where a patch was possible (3 of 6 in v0.2.0), and the LLM proposed none in all 27 cases where that is right (22 of 27). Explanations stay at 31 of 33. The lab is small and its faults are known to the prompts, so check every patch. The next two entries are the reason.
 - **The LLM is told which resources it may patch.** It sometimes proposed a fix for a resource that talam only mentions, such as a DestinationRule that isn't exported. talam refused those patches.
 - **`missing-subset` says whether the subset is defined anywhere (`subsetDefinedElsewhere`), and which route takes over if the broken one is removed (`fallbackRoute`).** The LLM is told to propose removing the broken route only if no DestinationRule for the host defines the subset and such a route exists.
 
