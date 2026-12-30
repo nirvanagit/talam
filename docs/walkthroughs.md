@@ -249,7 +249,7 @@ And the blast radius of `web` has shrunk:
 
 ![Blast radius after: for the store's workloads the internet, the cloud's metadata address and the Kubernetes API are blocked, and store/web can reach two workloads instead of three](images/blast-radius-after.png)
 
-`web` can still reach two workloads: `orders`, which it needs, and `talam-server`, which is outside the mesh and that no rule protects yet. After `make up` there is a third, `demo/httpbin`, which also has no rules. Open "which, and why" to see the reason for each.
+`web` can still reach two workloads: `orders`, which it needs, and `talam-server`, which is outside the mesh and that no rule protects yet. After `make up` there is a third, `demo/httpbin-v1`, which also has no rules. Open "which, and why" to see the reason for each.
 
 ### Step 6: play the attacker
 
