@@ -39,7 +39,12 @@ func NewAnthropic() *Anthropic {
 	return &Anthropic{
 		APIKey: strings.TrimSpace(os.Getenv("ANTHROPIC_API_KEY")),
 		Model:  model,
-		Client: &http.Client{Timeout: 120 * time.Second},
+		Client: &http.Client{
+			Timeout: 120 * time.Second,
+			// Following one would send the key and the evidence to another
+			// host, in a call that isn't counted.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 }
 

@@ -239,7 +239,7 @@ func (r *BindingResolver) build(ctx context.Context, u *unstructured.Unstructure
 		if model == "" {
 			return nil, invalid("requires model, such as global.anthropic.claude-sonnet-5")
 		}
-		if region == "" { // EKS sets it for a service account with a role
+		if region == "" { // EKS sets it with IAM roles for service accounts
 			region = os.Getenv("AWS_REGION")
 		}
 		if region == "" {

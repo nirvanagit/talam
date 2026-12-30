@@ -10,6 +10,12 @@ All notable changes to talam are documented here. This project follows [semantic
 
 Apply the new `talam-crds.yaml`, then the new `talam-install.yaml`. Agents restart with the new version by themselves, unless `spec.agentImage` is set. If you apply the files one by one, apply the operator's new `ClusterRole` before its new image.
 
+**First check for a leftover `baseURL`** in a `ModelBinding` with `provider: anthropic`. It was ignored, and now your key and the evidence go to that address. This prints it, or nothing:
+
+```bash
+kubectl -n talam-system get modelbinding default -o jsonpath='{.spec.baseURL}'
+```
+
 ### Added
 
 - **Use the LLM through your own cloud** ([guide](llm-providers.md), [ADR-0022](decisions/0022-managed-llm-services.md)). The `ModelBinding` has two new providers, `amazon-bedrock` and `google-vertex`. With an IAM role on EKS or Workload Identity on GKE, no key is stored at all; a Bedrock API key or a Google service account key works too. Claude in Microsoft Foundry works with `provider: anthropic` and a `baseURL`. One Secret can hold a key for each provider. To use it, apply the new `talam-crds.yaml`.

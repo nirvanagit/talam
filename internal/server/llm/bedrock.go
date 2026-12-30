@@ -58,13 +58,14 @@ func (b *Bedrock) connect(ctx context.Context) (*bedrockruntime.Client, error) {
 		if b.BaseURL != "" {
 			o.BaseEndpoint = aws.String(b.BaseURL)
 		}
+		if b.APIKey != "" {
+			// Here, because New puts AWS_BEARER_TOKEN_BEDROCK in its place.
+			o.BearerAuthTokenProvider = bearer.StaticTokenProvider{Token: bearer.Token{Value: b.APIKey}}
+			o.AuthSchemePreference = []string{"httpBearerAuth"}
+		}
 	}
 	if b.APIKey != "" {
-		b.client = bedrockruntime.New(bedrockruntime.Options{
-			Region:                  b.Region,
-			BearerAuthTokenProvider: bearer.StaticTokenProvider{Token: bearer.Token{Value: b.APIKey}},
-			AuthSchemePreference:    []string{"httpBearerAuth"},
-		}, options)
+		b.client = bedrockruntime.New(bedrockruntime.Options{Region: b.Region}, options)
 		return b.client, nil
 	}
 	cfg, err := config.LoadDefaultConfig(ctx, config.WithRegion(b.Region))

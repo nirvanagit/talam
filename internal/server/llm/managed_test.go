@@ -76,6 +76,11 @@ func TestBedrockSendsTheKeyOrSignsWithTheRole(t *testing.T) {
 		{"key", "bedrock-key", "Bearer bedrock-key"},
 		{"role", "", "AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/"},
 	} {
+		if c.key != "" {
+			t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "servers-own") // must lose
+		} else {
+			t.Setenv("AWS_BEARER_TOKEN_BEDROCK", "")
+		}
 		s := newService(t)
 		s.reply = converseReply("end_turn")
 		b := &Bedrock{http: s.Client(), BedrockSettings: BedrockSettings{Region: "eu-west-1", Model: "eu.anthropic.claude-sonnet-5", APIKey: c.key, BaseURL: s.URL}}
@@ -222,6 +227,17 @@ func TestAnthropicAtAnotherAddress(t *testing.T) {
 	}
 	if s.path != "/anthropic/v1/messages" || s.header.Get("x-api-key") != "k" || s.body["model"] != "m" {
 		t.Errorf("sent %s %v %v", s.path, s.header, s.body)
+	}
+}
+
+func TestAnthropicDoesNotFollowRedirects(t *testing.T) {
+	other := newService(t)
+	first := httptest.NewServer(http.RedirectHandler(other.URL, http.StatusTemporaryRedirect))
+	defer first.Close()
+	a := NewAnthropic()
+	a.APIKey, a.BaseURL, a.Client.Transport = "k", first.URL, other.Client().Transport
+	if _, err := a.Complete(context.Background(), "", ""); err == nil || other.calls != 0 {
+		t.Errorf("err = %v, %d calls to the other host", err, other.calls)
 	}
 }
 

@@ -39,11 +39,11 @@ kubectl -n talam-system create secret generic talam-llm-credentials \
 
 `apiKeySecretRef.key` picks one. To switch, change `provider`, `model` and that `key`. talam-server notices within 30 seconds, without a restart. It uses one provider at a time, and doesn't move to another by itself if one fails.
 
-To add a key to the Secret later:
+To add a key to the Secret later, put it in a file, here `bedrock.txt`, and run:
 
 ```bash
 kubectl -n talam-system patch secret talam-llm-credentials --type=merge \
-  -p "{\"stringData\":{\"bedrock\":\"$BEDROCK_API_KEY\"}}"
+  -p "{\"data\":{\"bedrock\":\"$(base64 < bedrock.txt | tr -d '\n')\"}}"
 ```
 
 Keep the name `talam-llm-credentials`: it is the only Secret that talam-server may read.
@@ -63,6 +63,8 @@ spec:
 ```
 
 `model` is what Bedrock calls a model ID or inference profile ID, or its ARN. Any model that supports Bedrock's Converse API with a system prompt can be named, from any vendor. Many can only be called through an inference profile, whose ID starts with `global.`, `us.` or `eu.`: the model's page in the [Bedrock guide](https://docs.aws.amazon.com/bedrock/latest/userguide/models-supported.html) lists them. The prefix also says where AWS may process the request.
+
+**First, call the model once in the Bedrock console,** signed in as someone who may subscribe to AWS Marketplace offers. The first call to many vendors' models [subscribes your account](https://docs.aws.amazon.com/bedrock/latest/userguide/model-access.html), which talam's role below may not do. For some Claude models AWS also asks for your use case there.
 
 **With an IAM role, on EKS.** Create a role with this policy, and let the service account `talam-server` in `talam-system` use it:
 
@@ -122,10 +124,16 @@ gcloud projects add-iam-policy-binding PROJECT_ID \
   --member="principal://iam.googleapis.com/projects/PROJECT_NUMBER/locations/global/workloadIdentityPools/PROJECT_ID.svc.id.goog/subject/ns/talam-system/sa/talam-server"
 ```
 
-**With a service account key,** anywhere else. Give the Google service account the same role, store its JSON key in the Secret, and name it in `apiKeySecretRef`:
+**With a service account key,** anywhere else. Give the Google service account the same role and store its JSON key in the Secret:
 
 ```bash
 kubectl -n talam-system create secret generic talam-llm-credentials --from-file=vertex=key.json
+```
+
+If the Secret exists already, [add the file to it](#keep-several-keys-and-switch-between-them). Then add to the `ModelBinding`:
+
+```yaml
+  apiKeySecretRef: { name: talam-llm-credentials, key: vertex }
 ```
 
 ## Microsoft Foundry and Azure OpenAI

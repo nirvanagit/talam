@@ -111,7 +111,7 @@ spec:
 | `model` | `claude-sonnet-5` for `anthropic` | The model's name, as the provider spells it. Required for `amazon-bedrock` and `google-vertex` |
 | `region` | `global` for `google-vertex`; `AWS_REGION`, if the server has it, for `amazon-bedrock` | The cloud region of those two |
 | `project` | | Google Cloud project ID, required for `google-vertex` |
-| `baseURL` | the provider's public address | Another address for the provider. Required for `openai-compatible`, where talam adds `/chat/completions`. For `anthropic` it adds `/v1/messages`, and `apiKeySecretRef` is then required |
+| `baseURL` | the provider's public address | Another address for the provider. Required for `openai-compatible`, where talam adds `/chat/completions`. For `anthropic` it adds `/v1/messages`, so leave `/v1` out, and `apiKeySecretRef` is then required |
 | `apiKeySecretRef` | | Secret and key that hold the credential. Leave it out to use the [cloud identity](llm-providers.md#amazon-bedrock) of talam-server's service account with `amazon-bedrock` or `google-vertex`. For a Secret with another name than `talam-llm-credentials`, also [change the server's Role](api/crds.md#modelbinding) |
 | `callsPerDay` | `100` | Most LLM calls a day for all clusters together; `0` makes none ([more](cost-and-schedules.md)) |
 | `schedule` | as soon as an incident opens | Cron expression for when to ask about new incidents |

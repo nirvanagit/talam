@@ -61,8 +61,8 @@ spec:
                   type: string
                   description: >-
                     Required for openai-compatible. For the others, an address to
-                    use instead of the provider's public one; anthropic then needs
-                    apiKeySecretRef. Ignored for claude-cli.
+                    use instead of the provider's public one; for anthropic it
+                    ends before /v1, and apiKeySecretRef is then required. Ignored for claude-cli.
                 region:
                   type: string
                   maxLength: 63
