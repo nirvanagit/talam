@@ -27,6 +27,7 @@ Apply this release's `talam-crds.yaml`, then its `talam-install.yaml`. That also
 
 ### Added
 
+- **A user guide with pictures** ([guide](user-guide.md)), two [walkthroughs](walkthroughs.md) to follow on a local cluster, and a [configuration reference](configuration.md) with every setting, policy check and analyzer.
 - **Explanations at set times** ([guide](cost-and-schedules.md#ask-the-llm-on-a-schedule)). With `spec.schedule` in the `ModelBinding`, such as `"0 6 * * *"`, talam asks the LLM about all new incidents together. The console shows today's calls, how many incidents wait and the next run; three new metrics do too.
 - **Scans and downloads at set times.** `spec.scan.schedule` in a `TalamAgent`, and talam-server's `-advisories-schedule` and `-threatfox-schedule`, take an interval or a cron expression. The defaults stay as they were: scans every 30 seconds, downloads every 6 hours. `scanInterval` is deprecated; it never had an effect.
 - **Before you set a scan schedule,** upgrade the server, or it shows that cluster as out of date. The agent must be new too: if `spec.agentImage` names an older one, it doesn't start with a schedule.

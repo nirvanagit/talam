@@ -8,7 +8,8 @@ This repository is organized as a **documentation graph**, not a flat wiki. Ever
 
 ## Start here
 
-- **New to talam?** Read [`docs/architecture/overview.md`](docs/architecture/overview.md) — the single artifact this repo was seeded from.
+- **Want to use it?** The [user guide](docs/user-guide.md) explains it with pictures, the [walkthroughs](docs/walkthroughs.md) show two complete scenarios, and the [configuration reference](docs/configuration.md) lists every setting.
+- **New to the design?** Read [`docs/architecture/overview.md`](docs/architecture/overview.md) — the single artifact this repo was seeded from.
 - **Looking for a specific component?** [`docs/components/`](docs/components/) has one doc per deployable: [operator](docs/components/operator/README.md), [agent](docs/components/agent/README.md), [server](docs/components/server/README.md).
 - **Why was X built this way?** [`docs/decisions/`](docs/decisions/) holds the ADRs — each one links to the components and concepts it affects.
 - **What does term Y mean here?** [`docs/glossary/README.md`](docs/glossary/README.md) is the shared vocabulary every other doc links back to.
