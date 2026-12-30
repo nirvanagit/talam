@@ -279,7 +279,7 @@ Within about two minutes, **Security** shows it:
 |---|---|
 | **Known bad address** | `web` tried to call an address that ThreatFox lists as run by attackers |
 | **New caller** | `web` called `payments` for the first time |
-| **New outside address** | The same call, seen a second way: `web` never called anything outside before |
+| **New outside address** | The call to the listed address, seen a second way: `web` never called anything outside before |
 | **Many refused calls** | `payments` answered `web` with 401 or 403 at least 20 times in a minute |
 
 **Known bad address** is also an alert, if you have [a destination](alerts.md). The others are sent only to a destination with `traffic: true`:
