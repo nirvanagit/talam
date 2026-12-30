@@ -17,7 +17,7 @@ No address your clusters call is sent anywhere, and nothing is blocked. It is of
 ## Turn it on
 
 1. **Turn on the traffic watch** in each cluster: `spec.telemetry.enabled: true` in its `TalamAgent`. talam can only compare calls it knows about.
-2. **Get a key.** Create a free account at [auth.abuse.ch](https://auth.abuse.ch) and copy its Auth-Key. Read the [FAQ](https://threatfox.abuse.ch/faq/) first: ThreatFox is free under fair use, and commercial use may need a paid subscription.
+2. **Get a key.** Create a free account at [auth.abuse.ch](https://auth.abuse.ch) and copy its Auth-Key. **Confirm your email address** too: until then ThreatFox refuses the list, with "403 Forbidden". Read the [FAQ](https://threatfox.abuse.ch/faq/) first: ThreatFox is free under fair use, and commercial use may need a paid subscription.
 3. **Give it to talam-server:**
 
    ```bash
@@ -26,7 +26,7 @@ No address your clusters call is sent anywhere, and nothing is blocked. It is of
 
    Paste the key, press Enter, then Ctrl-D. This way it doesn't end up in your shell's history.
 
-The server reads the key within about two minutes and then the list, every 6 hours. The Security page says when it was last read, or why it couldn't be. talam-server needs outbound HTTPS to `threatfox-api.abuse.ch`.
+The server reads the key within about two minutes and then the list, every 6 hours. The Security page says when it was last read, or why it couldn't be. After a failure it tries again every 15 minutes. talam-server needs outbound HTTPS to `threatfox-api.abuse.ch`.
 
 ## Also check encrypted calls
 

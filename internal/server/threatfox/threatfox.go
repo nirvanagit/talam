@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/nirvanagit/talam/internal/version"
 )
@@ -266,7 +267,7 @@ func (r *Reader) download(ctx context.Context, key string) (*List, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s answered %d %s", req.URL.Host, resp.StatusCode, http.StatusText(resp.StatusCode))
+		return nil, fmt.Errorf("%s answered %d %s%s", req.URL.Host, resp.StatusCode, http.StatusText(resp.StatusCode), reason(resp.Body, key))
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxZip+1))
 	if err != nil {
@@ -276,6 +277,31 @@ func (r *Reader) download(ctx context.Context, key string) (*List, error) {
 		return nil, fmt.Errorf("the list is over %d MiB", maxZip>>20)
 	}
 	return parseZip(raw)
+}
+
+// reason returns what a refusal says, such as that the account's email address
+// isn't confirmed. It leaves out web pages, long answers and any that repeat
+// the key.
+func reason(body io.Reader, key string) string {
+	const maxRead, maxShown = 4 << 10, 200
+	raw, err := io.ReadAll(io.LimitReader(body, maxRead+1))
+	if err != nil || len(raw) > maxRead {
+		return ""
+	}
+	text := strings.Map(func(c rune) rune {
+		if !unicode.IsPrint(c) {
+			return ' '
+		}
+		return c
+	}, strings.ToValidUTF8(string(raw), ""))
+	text = strings.Join(strings.Fields(text), " ")
+	if text == "" || text[0] == '<' || key != "" && strings.Contains(strings.ToLower(text), strings.ToLower(key)) {
+		return ""
+	}
+	if c := []rune(text); len(c) > maxShown {
+		text = string(c[:maxShown]) + "…"
+	}
+	return ": " + text
 }
 
 func parseZip(raw []byte) (*List, error) {

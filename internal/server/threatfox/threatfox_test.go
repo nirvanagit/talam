@@ -244,3 +244,22 @@ func TestMirrorNeedsNoKey(t *testing.T) {
 	cancel()
 	<-done
 }
+
+func TestReason(t *testing.T) {
+	for body, want := range map[string]string{
+		"Email address not confirmed\n":        ": Email address not confirmed",
+		"":                                     "",
+		"  <html>Forbidden</html>":             "",
+		"unknown key SECRET-1":                 "",
+		"a\x00b\x1b[31m\nc\xff \u202ed":        ": a b [31m c d",
+		strings.Repeat("é", 201):               ": " + strings.Repeat("é", 200) + "…",
+		strings.Repeat("x", 5000) + "secret-1": "",
+	} {
+		if got := reason(strings.NewReader(body), "secret-1"); got != want {
+			t.Errorf("%.40q: %q, want %q", body, got, want)
+		}
+	}
+	if got := reason(strings.NewReader("closed"), ""); got != ": closed" {
+		t.Errorf("without a key: %q", got)
+	}
+}
