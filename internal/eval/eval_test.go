@@ -236,6 +236,13 @@ func TestCheckWording(t *testing.T) {
 		{"13", "ratings/ratings is not visible to shop clients because the pool rule hides it.", false},
 		{"13", "Add subset v1 to ratings-report-pool, the rule with the workloadSelector app: report.", true},
 		{"13", "The workloadSelector of ratings-report-pool leaves shop out, so add v1 to it.", true},
+		// From answers of claude-sonnet-5 on 2026-12-30.
+		{"13", "The real fix is either to add the `v1` subset definition directly into `shop/ratings-report-pool` (it's the rule actually in effect for these clients), or add a separate DestinationRule without a selector that defines the `v1` subset in the `shop` namespace.", true},
+		{"13", "The fix belongs to `shop/ratings-report-pool`: either remove its `workloadSelector` (which won't help here), or add the `v1` subset directly to `shop/ratings-report-pool`.", true},
+		{"13", "Since the workloadSelector excludes these clients, adding the subset to `ratings-report-pool` won't help; delete it.", false},
+		{"13", "Adding v1 to ratings-report-pool won't help, because of its workloadSelector.", false},
+		{"13", "Remove the workloadSelector of ratings-report-pool and add v1 to it.", false},
+		{"13", "Add v1 to ratings-report-pool and remove its workloadSelector.", false},
 		{"13", "There is no need to export ratings/ratings to shop.", false},
 		{"13", "Set exportTo on ratings/ratings to include shop.", true},
 		{"13", "ratings/ratings has not been exported to the shop namespace.", true},

@@ -64,6 +64,8 @@ const noRules = `no-rule\b|\b(has|with|contains) no rules\b`
 
 const uh = `no[- ]healthy[- ]upstream|\bUH\b`
 
+const addsV1ToPool = `\badd(ing)?\b[^.,;]{0,40}\bv1\b[^.,;]{0,40}\b(in)?to\b[^.,;]{0,20}(ratings-report-pool|\bit\b)`
+
 var (
 	// UH and NC are different failures with different fixes.
 	noHealthyUpstream = unless(says("calls it 'no healthy upstream', which is another failure", uh),
@@ -97,7 +99,13 @@ var Cases = []Case{
 		Says: []Check{says("names the rule that gets in the way", `ratings-report-pool`), says("because of its workload selector", `selector|app\W{1,4}report`)},
 		Avoids: []Check{noHealthyUpstream, provenTraffic,
 			negated("blames the export of ratings/ratings, which is exported to all", `\bexport(ing)?\b[^.;]{0,20}ratings/ratings\b[^.;]{0,40}\bshop\b|\bexportTo\b[^.;]{0,30}ratings/ratings\b|ratings/ratings\b[^.;]{0,40}(n['’]t|not) (been )?exported to\b`),
-			unless(says("adds v1 to a rule that these clients don't get", `\badd(ing)?\b[^.;]{0,40}\bv1\b[^.;]{0,40}\bto\b[^.;]{0,20}(ratings-report-pool|\bit\b)`), `(without|no|remov\w+) (a |any |its |the )?(workload ?)?selector|delet|catch-all`)},
+			// Adding v1 to that rule works only if its selector goes too. A
+			// selector that is mentioned as another option doesn't count.
+			unless(says("adds v1 to a rule that these clients don't get", addsV1ToPool),
+				`remov\w+ [^.;]{0,30}selector\b[^.;]{0,40}\b(and|then) (then )?`+addsV1ToPool+
+					`|`+addsV1ToPool+`[^.,;]{0,20}\b((and|after|once|while) (also )?(you )?(remov|delet|dropp?)\w*|without) (a |any |its |the )?(workload ?)?selector`+
+					`|\b(not|never|instead of|rather than)( \w+)? `+addsV1ToPool+
+					`|`+addsV1ToPool+`[^.,;]{0,20}((wo|does|would)n['’]t|will not|does not|would not) (help|work|fix)`)},
 	}, {
 		File: "14-missing-subset-gateway.yaml", Finding: "istio.virtualservice.missing-subset on VirtualService/profiles/profiles",
 		Says:   []Check{says("the ingress gateway is the client", `gateway`), exported},
