@@ -447,3 +447,62 @@ func TestScanScheduleReachesTheAgent(t *testing.T) {
 		}
 	}
 }
+
+func TestWhichAgentImageRuns(t *testing.T) {
+	const pinned = "ghcr.io/nirvanagit/talam-agent:v9@sha256:abc"
+	for name, c := range map[string]struct{ flag, spec, want string }{
+		"the operator's, by digest":    {pinned, "", pinned},
+		"the TalamAgent's choice wins": {pinned, "mine:1", "mine:1"},
+		"an operator without the flag": {"", "", "talam-agent:local"},
+	} {
+		rec, core := newTestReconciler(t)
+		rec.AgentImage = c.flag
+		ta := newTestTalamAgent("kind-local")
+		if c.spec != "" {
+			_ = unstructured.SetNestedField(ta.Object, c.spec, "spec", "agentImage")
+		}
+		if err := rec.reconcileOne(context.Background(), ta); err != nil {
+			t.Fatal(err)
+		}
+		if got := deployment(t, core).Containers[0].Image; got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+}
+
+// The fields that never did anything are still accepted. Setting one is
+// mentioned, but not the defaults that older CRDs wrote into every object.
+func TestIgnoredFieldsAreMentioned(t *testing.T) {
+	ctx := context.Background()
+	rec, _ := newTestReconciler(t)
+	ta := newTestTalamAgent("kind-local")
+	for f, v := range map[string]any{"meshBackend": "istio", "scanInterval": "5m", "upgradePolicy": "manual"} {
+		_ = unstructured.SetNestedField(ta.Object, v, "spec", f)
+	}
+	agents := rec.Dynamic.Resource(gvrTalamAgent)
+	if _, err := agents.Create(ctx, ta, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	message := func() string {
+		if err := rec.updateStatus(ctx, ta, true); err != nil {
+			t.Fatal(err)
+		}
+		o, err := agents.Get(ctx, "kind-local", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, _, _ := unstructured.NestedString(o.Object, "status", "message")
+		return m
+	}
+	if m := message(); m != "" {
+		t.Errorf("old defaults: %q", m)
+	}
+	_ = unstructured.SetNestedStringSlice(ta.Object, []string{"x"}, "spec", "analyzers", "disabled")
+	_ = unstructured.SetNestedField(ta.Object, "auto-patch", "spec", "upgradePolicy")
+	if _, err := agents.Update(ctx, ta, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if m := message(); !strings.Contains(m, "spec.analyzers, spec.upgradePolicy (") {
+		t.Errorf("message = %q", m)
+	}
+}

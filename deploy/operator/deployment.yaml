@@ -16,4 +16,7 @@ spec:
         - name: talam-operator
           image: talam-operator:local
           imagePullPolicy: IfNotPresent
-          args: ["-namespace=talam-system"]
+          args:
+            - -namespace=talam-system
+            # What agents run unless their TalamAgent sets spec.agentImage.
+            - -agent-image=talam-agent:local

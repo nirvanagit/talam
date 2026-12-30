@@ -92,15 +92,9 @@ jobs:
 
       - name: pin image digests in the bundle
         run: |
-          for b in $IMAGES; do
-            digest=$(jq -r '."containerimage.digest"' "meta-$b.json")
-            case "$digest" in sha256:*) ;; *) echo "no digest for $b"; exit 1 ;; esac
-            sed -i "s#image: $REGISTRY/$b:$VERSION\$#image: $REGISTRY/$b:$VERSION@$digest#" dist/talam-install.yaml
-          done
-          grep -n 'image:' dist/talam-install.yaml
-          if grep 'image: ' dist/talam-install.yaml | grep -v '@sha256:'; then
-            echo "unpinned image in the bundle"; exit 1
-          fi
+          pins=()
+          for b in $IMAGES; do pins+=("$b=$(jq -r '."containerimage.digest"' "meta-$b.json")"); done
+          ./scripts/pin-images.sh dist/talam-install.yaml "${pins[@]}"
 
       - name: checksums
         run: cd dist && sha256sum talam-crds.yaml talam-install.yaml baseline-policies.yaml talamctl_*.tar.gz > SHA256SUMS

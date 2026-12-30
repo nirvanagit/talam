@@ -79,9 +79,9 @@ spec:
 | `tools.namespaces` | any with a finding | The only namespaces those tools may look in |
 | `tools.llmFollowUps` | `false` | Let the LLM choose up to 3 more lookups per incident. Each is an extra LLM call |
 | `tools.callsPerMinute` | `60` | Most lookups in a minute, 1 to 1000 |
-| `agentImage` | the operator's release | Another agent image |
+| `agentImage` | the operator's release | Another agent image. The default is the operator's `-agent-image` flag, which `talam-install.yaml` sets to the release's exact build |
 
-**These fields are accepted but do nothing yet:** `analyzers`, `upgradePolicy`, `meshBackend` and `scanInterval`. Every analyzer always runs, the agent follows the operator's version, and the mesh is always Istio. For the scan time use `scan.schedule`.
+**Remove these fields if your file has them:** `analyzers`, `upgradePolicy`, `meshBackend` and `scanInterval`. They never had an effect and are only accepted so that older files still apply. Every analyzer always runs, the agent follows the operator's version, and the mesh is always Istio. For the scan time use `scan.schedule`. `status.message` names the ones you set to something else than the old default.
 
 `kubectl get talamagents` shows whether the agent is connected. The [conditions](api/crds.md#talamagent) in its status say why not.
 

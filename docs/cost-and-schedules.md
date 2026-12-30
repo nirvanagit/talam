@@ -69,7 +69,7 @@ kubectl -n talam-system delete pod -l app=talam-agent-NAME
 
 `NAME` is the `TalamAgent`'s. A scan that couldn't read the cluster is tried again after a minute. The [traffic watch](decisions/0015-traffic-watch.md) isn't affected and still reads every minute.
 
-`scanInterval`, the older field, has never had an effect and still has none.
+The older field `scanInterval` never had an effect. Remove it if your file has it.
 
 ## Download lists at set times
 

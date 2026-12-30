@@ -27,7 +27,7 @@ var (
 	gvrNamespaces       = schema.GroupVersionResource{Version: "v1", Resource: "namespaces"}
 	gvrServices         = schema.GroupVersionResource{Version: "v1", Resource: "services"}
 	gvrNetworkPolicies  = schema.GroupVersionResource{Group: "networking.k8s.io", Version: "v1", Resource: "networkpolicies"}
-	gvrEndpoints        = schema.GroupVersionResource{Version: "v1", Resource: "endpoints"}
+	gvrEndpointSlices   = schema.GroupVersionResource{Group: "discovery.k8s.io", Version: "v1", Resource: "endpointslices"}
 	gvrNodes            = schema.GroupVersionResource{Version: "v1", Resource: "nodes"}
 	gvrPods             = schema.GroupVersionResource{Version: "v1", Resource: "pods"}
 	gvrDestinationRules = schema.GroupVersionResource{Group: "networking.istio.io", Version: "v1", Resource: "destinationrules"}

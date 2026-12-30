@@ -49,7 +49,10 @@ type Reconciler struct {
 	Dynamic   dynamic.Interface
 	Core      kubernetes.Interface
 	Namespace string // namespace the agent Deployment/RBAC objects are created in
-	Log       *slog.Logger
+	// AgentImage is what agents run without a spec.agentImage. The release's
+	// install file sets it to that release's agent, by digest.
+	AgentImage string
+	Log        *slog.Logger
 }
 
 func (r *Reconciler) Run(ctx context.Context, interval time.Duration) {
@@ -85,8 +88,11 @@ func (r *Reconciler) reconcileOne(ctx context.Context, ta *unstructured.Unstruct
 
 	agentImage, _, _ := unstructured.NestedString(ta.Object, "spec", "agentImage")
 	if agentImage == "" {
-		// The agent built with this operator: a release operator deploys
-		// the same release's agent.
+		agentImage = r.AgentImage
+	}
+	if agentImage == "" {
+		// The agent built with this operator, by tag: an operator started
+		// without -agent-image doesn't know its digest.
 		agentImage = version.Image("talam-agent")
 	}
 	clusterName, _, _ := unstructured.NestedString(ta.Object, "spec", "clusterName")
@@ -145,6 +151,25 @@ func resourceNames(agentName string) (sa, role, binding, deployment string) {
 	return base, base, base, base
 }
 
+// ignoredFields says which spec fields are set that never had an effect, or
+// "". Older CRDs wrote a default into every object for three of them; those
+// values aren't the owner's choice, so they aren't mentioned.
+func ignoredFields(ta *unstructured.Unstructured) string {
+	var set []string
+	if _, found, _ := unstructured.NestedFieldNoCopy(ta.Object, "spec", "analyzers"); found {
+		set = append(set, "spec.analyzers")
+	}
+	for _, f := range []struct{ name, old string }{{"meshBackend", "istio"}, {"scanInterval", "5m"}, {"upgradePolicy", "manual"}} {
+		if v, _, _ := unstructured.NestedString(ta.Object, "spec", f.name); v != "" && v != f.old {
+			set = append(set, "spec."+f.name)
+		}
+	}
+	if len(set) == 0 {
+		return ""
+	}
+	return "ignored, because it has no effect: " + strings.Join(set, ", ") + " (see docs/api/crds.md#talamagent)"
+}
+
 // ownerRef makes the TalamAgent the owner of everything the operator
 // creates for it. TalamAgent is cluster-scoped, so it can own both the
 // cluster-scoped ClusterRole/ClusterRoleBinding and the namespaced objects,
@@ -179,7 +204,8 @@ func (r *Reconciler) ensureRBAC(ctx context.Context, agentName string, owner []m
 	role := &rbacv1.ClusterRole{
 		ObjectMeta: meta(roleName, ""),
 		Rules: []rbacv1.PolicyRule{
-			{APIGroups: []string{""}, Resources: []string{"namespaces", "services", "pods", "endpoints", "nodes"}, Verbs: []string{"get", "list", "watch"}},
+			{APIGroups: []string{""}, Resources: []string{"namespaces", "services", "pods", "nodes"}, Verbs: []string{"get", "list", "watch"}},
+			{APIGroups: []string{"discovery.k8s.io"}, Resources: []string{"endpointslices"}, Verbs: []string{"get", "list", "watch"}},
 			{APIGroups: []string{"networking.k8s.io"}, Resources: []string{"networkpolicies"}, Verbs: []string{"get", "list", "watch"}},
 			{APIGroups: []string{"networking.istio.io"}, Resources: []string{"*"}, Verbs: []string{"get", "list", "watch"}},
 			{APIGroups: []string{"security.istio.io"}, Resources: []string{"*"}, Verbs: []string{"get", "list", "watch"}},
@@ -511,6 +537,11 @@ func (r *Reconciler) updateStatus(ctx context.Context, ta *unstructured.Unstruct
 		return err
 	}
 	unstructured.RemoveNestedField(fresh.Object, "status", "message")
+	if msg := ignoredFields(fresh); msg != "" {
+		if err := unstructured.SetNestedField(fresh.Object, msg, "status", "message"); err != nil {
+			return err
+		}
+	}
 	if !healthy {
 		markConnectionUnknown(fresh)
 	}

@@ -57,8 +57,9 @@ def main():
         for p in json.loads(kubectl("-n", ns, "get", "pods", "-o", "json"))["items"]:
             if "deletionTimestamp" not in p["metadata"]:
                 pods[(ns, p["metadata"]["labels"]["app"])] = (ns, p["metadata"]["name"])
-    endpoint = json.loads(kubectl("-n", "default", "get", "endpoints", "kubernetes", "-o", "json"))["subsets"][0]
-    api = f'https://{endpoint["addresses"][0]["ip"]}:{endpoint["ports"][0]["port"]}/version'
+    slices = json.loads(kubectl("-n", "default", "get", "endpointslices", "-l", "kubernetes.io/service-name=kubernetes", "-o", "json"))["items"]
+    s = next(s for s in slices if s["addressType"] == "IPv4" and s["endpoints"])
+    api = f'https://{s["endpoints"][0]["addresses"][0]}:{s["ports"][0]["port"]}/version'
 
     others = [("kubeApi", api)]
     if args.internet:

@@ -65,13 +65,14 @@ func lab(t *testing.T) *mesh.MeshSnapshot {
 		objects = append(objects, u)
 	}
 	objects = append(objects, &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "v1", "kind": "Endpoints", "metadata": map[string]any{"namespace": "default", "name": "kubernetes"},
-		"subsets": []any{map[string]any{"addresses": []any{map[string]any{"ip": "172.18.0.2"}}, "ports": []any{map[string]any{"port": int64(6443)}}}},
+		"apiVersion": "discovery.k8s.io/v1", "kind": "EndpointSlice",
+		"metadata":  map[string]any{"namespace": "default", "name": "kubernetes", "labels": map[string]any{"kubernetes.io/service-name": "kubernetes"}},
+		"endpoints": []any{map[string]any{"addresses": []any{"172.18.0.2"}}}, "ports": []any{map[string]any{"port": int64(6443)}},
 	}})
 	kinds := map[schema.GroupVersionResource]string{}
 	for _, k := range []struct{ group, resource, kind string }{
-		{"", "namespaces", "Namespace"}, {"", "services", "Service"}, {"", "pods", "Pod"}, {"", "nodes", "Node"}, {"", "endpoints", "Endpoints"}, {"", "serviceaccounts", "ServiceAccount"},
-		{"networking.k8s.io", "networkpolicies", "NetworkPolicy"},
+		{"", "namespaces", "Namespace"}, {"", "services", "Service"}, {"", "pods", "Pod"}, {"", "nodes", "Node"}, {"", "serviceaccounts", "ServiceAccount"},
+		{"networking.k8s.io", "networkpolicies", "NetworkPolicy"}, {"discovery.k8s.io", "endpointslices", "EndpointSlice"},
 		{"networking.istio.io", "destinationrules", "DestinationRule"}, {"networking.istio.io", "virtualservices", "VirtualService"},
 		{"networking.istio.io", "gateways", "Gateway"}, {"networking.istio.io", "serviceentries", "ServiceEntry"},
 		{"security.istio.io", "peerauthentications", "PeerAuthentication"}, {"security.istio.io", "authorizationpolicies", "AuthorizationPolicy"},
