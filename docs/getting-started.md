@@ -92,7 +92,7 @@ On its next scan, within 30 seconds, the agent no longer finds the problem and t
 - Check `ANTHROPIC_API_KEY` was set before `make deploy` — without it, findings are ingested but explanations fail
 
 **`talamctl` answers `401 Unauthorized`?**
-- Set `TALAM_TOKEN_FILE`. A token you just added works within about two minutes, once the kubelet has updated the Secret in the server's pod.
+- The token is wrong or new. A token you just added works within about two minutes, once the kubelet has updated the Secret in the server's pod.
 
 **The agent isn't connected?**
 - `kubectl get talamagent kind-local -o yaml` shows why, under `status.conditions`

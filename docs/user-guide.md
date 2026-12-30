@@ -45,7 +45,7 @@ flowchart LR
 
 **Fixed rules find problems. The LLM only explains them.** The rules are ordinary code, so the same configuration always gives the same result, and a wrong LLM answer can't create or hide a problem.
 
-**talam never changes your cluster.** You approve a fix, and then you or your own deployment tool apply it:
+**talam never changes your mesh or your workloads.** In a cluster it creates only its own agent. You approve a fix, and then you or your own deployment tool apply it:
 
 ```
  broken           agent            LLM             you            your tool        agent
@@ -111,7 +111,7 @@ Where alerts go, and whether they arrive.
 | Feature | Out of the box | To change it |
 |---|---|---|
 | Finding broken configuration | On, every 30 seconds | [`scan.schedule`](configuration.md#an-agent-one-per-cluster-talamagent) |
-| Explanations and drafted fixes | On once you add an LLM key, at most 100 calls a day | [`ModelBinding`](configuration.md#the-llm-modelbinding) |
+| Explanations and drafted fixes | On once you add an LLM key and a `ModelBinding`, at most 100 calls a day | [`ModelBinding`](configuration.md#the-llm-modelbinding) |
 | Vulnerable versions | On, if the server can reach the internet | [`-advisories`](configuration.md#talam-server-flags) |
 | Blast radius | On | |
 | Policies | **Off** until you apply some | [`TalamPolicy`](configuration.md#policies-talampolicy) |
@@ -129,14 +129,14 @@ Where alerts go, and whether they arrive.
 3. **Day 2: send alerts** to [one channel](alerts.md). The default sends only what is critical.
 4. **Day 2: turn on the traffic watch.** It needs 7 days to learn what is normal, so start early.
 5. **Day 3: apply one policy to one team.** [Start small, then widen](configuration.md#start-small-then-widen).
-6. **Day 5: look at Blast radius** and close the way out of the workloads at the top. The [second walkthrough](walkthroughs.md#2-a-workload-is-taken-over) shows how.
+6. **Day 5: look at Blast radius** and close the way out of the workloads at the top. The [second walkthrough](walkthroughs.md#2-a-workload-is-taken-over) shows the method. Its files are for a test cluster: on a real one, start with a NetworkPolicy for one workload.
 7. **Then add your other clusters.** Each needs [its own token](install.md#2-create-the-credentials) and one `TalamAgent`.
 
 ## What leaves your network
 
 | To | What | Turn it off |
 |---|---|---|
-| Your LLM provider | The evidence of each incident: resource names and the settings involved. Never Secrets | Don't add a key, or [host the model yourself](configuration.md#the-llm-modelbinding) |
+| Your LLM provider | The evidence of each incident: resource names and the settings involved. Never Secrets. If you add an [`MCPServer`](configuration.md#more-tools-for-the-llm-mcpserver), also what its tools return | Don't add a key, or [host the model yourself](configuration.md#the-llm-modelbinding) |
 | Public vulnerability lists | Nothing about you. Whole lists are downloaded and compared locally | `-advisories=false` |
 | ThreatFox | Your key, to download its list. Never an address that you call | Don't add a key |
 | Your alert destinations | The problem and the resource's name, no LLM text | `hideNames`, or no destination |
@@ -149,9 +149,11 @@ Where alerts go, and whether they arrive.
 | An incident without an explanation | The incident's trace shows the LLM's error. The box at the top shows whether today's calls are used up |
 | An explanation without a proposal | Normal when no safe patch exists. The trace has the LLM's reason |
 | A policy with status `Error` | talam couldn't look, for example because the agent lacks a permission. It is never counted as compliant |
-| `stale` next to a cluster | Its agent isn't connected, or hasn't reported lately. What you see is its last report |
+| "agent not connected" or "as of ..." next to a cluster | Its agent isn't connected, or hasn't reported lately. What you see is its last report |
+| "stale policy set" on Compliance | The agent hasn't checked your latest policies yet. Wait for its next scan |
 | `Unknown` in Blast radius | talam couldn't work it out. Treat it as open |
-| `401 Unauthorized` from `talamctl` | `TALAM_TOKEN_FILE` isn't set, or the token is new. A new one works after about two minutes |
+| `no API token` from `talamctl` | `TALAM_TOKEN_FILE` isn't set |
+| `401 Unauthorized` from `talamctl` | The token is wrong, revoked or new. A new one works after about two minutes |
 
 More fixes are in [Getting started](getting-started.md#troubleshooting). The limits of this preview are in the [roadmap](roadmap.md).
 
@@ -159,4 +161,4 @@ More fixes are in [Getting started](getting-started.md#troubleshooting). The lim
 
 If you can say this to a colleague, you know talam:
 
-> An agent in each cluster reads the mesh's configuration and finds problems with fixed rules. A server collects them, and an LLM explains each one and drafts a fix. A person approves, our own tools apply it, and the agent confirms that the problem is gone. talam itself never changes a cluster.
+> An agent in each cluster reads the mesh's configuration and finds problems with fixed rules. A server collects them, and an LLM explains each one and drafts a fix. A person approves, our own tools apply it, and the agent confirms that the problem is gone. talam itself never changes our mesh or workloads.

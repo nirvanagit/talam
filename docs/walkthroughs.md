@@ -9,7 +9,7 @@ Two complete stories, from cause to result. You can follow both on your own mach
 
 ## Before you start
 
-You need the local cluster from [Getting started](getting-started.md): run `make up`, then leave `make port-forward` running in a second terminal. These stories make a cluster insecure on purpose, so never use one you care about.
+You need the local cluster from [Getting started](getting-started.md): run `make up`, then leave `make port-forward` running in a second terminal. The first story also uses [`jq`](https://jqlang.org). These stories make a cluster insecure on purpose, so never use one you care about.
 
 In your first terminal, from the root of the repository:
 
@@ -97,7 +97,7 @@ The patch has two operations:
 Ask yourself what you would ask about any change: is this the right resource, and does it do only what the explanation says? Then approve it, here or with:
 
 ```bash
-talamctl proposals Pending
+talamctl proposals Pending      # find the one whose target is payments-legacy
 talamctl approve <proposal-id> "checked with the payments team"
 ```
 
@@ -222,6 +222,8 @@ Four policies fail, and the list below says where and why. `mtls-strict` also op
 
 ### Step 5: close the ways out
 
+> **Only for a test cluster.** The file switches the whole mesh to strict mutual TLS at once, which cuts off every client outside the mesh. On a real cluster, start with a NetworkPolicy for one workload.
+
 [`deploy/walkthrough/store-locked.yaml`](../deploy/walkthrough/store-locked.yaml) does three things:
 
 | What | Why |
@@ -247,7 +249,7 @@ And the blast radius of `web` has shrunk:
 
 ![Blast radius after: for the store's workloads the internet, the cloud's metadata address and the Kubernetes API are blocked, and store/web can reach two workloads instead of three](images/blast-radius-after.png)
 
-`web` can still reach two workloads: `orders`, which it needs, and `talam-server`, which is outside the mesh and that no rule protects yet. Open "which, and why" to see the reason for each.
+`web` can still reach two workloads: `orders`, which it needs, and `talam-server`, which is outside the mesh and that no rule protects yet. After `make up` there is a third, `demo/httpbin`, which also has no rules. Open "which, and why" to see the reason for each.
 
 ### Step 6: play the attacker
 
@@ -260,7 +262,7 @@ kubectl -n store exec deploy/web -c shell -- sh -c \
 
 Every answer is `403`: the rule from step 5 holds.
 
-Next, call home. This needs [a ThreatFox key](threatfox.md#turn-it-on); without one, skip it. Pick any domain from [ThreatFox's list](https://threatfox.abuse.ch/browse/) and put its name in a request to `192.0.2.1`. That address is reserved for examples and belongs to nobody, so the attacker's server is never contacted:
+Next, call home. This needs [a ThreatFox key](threatfox.md#turn-it-on); without one, skip it. Pick a domain from [ThreatFox's list](https://threatfox.abuse.ch/browse/) with a confidence of 75% or more that isn't marked as compromised, because only those send an alert. Put its name in a request to `192.0.2.1`. That address is reserved for examples and belongs to nobody, so the attacker's server is never contacted:
 
 ```bash
 kubectl -n store exec deploy/web -c shell -- \
@@ -280,7 +282,7 @@ Within about two minutes, **Security** shows it:
 | **New outside address** | The same call, seen a second way: `web` never called anything outside before |
 | **Many refused calls** | `payments` answered `web` with 401 or 403 at least 20 times in a minute |
 
-The first one is also an alert, if you have [a destination](alerts.md):
+**Known bad address** is also an alert, if you have [a destination](alerts.md). The others are sent only to a destination with `traffic: true`:
 
 ```json
 {"status": "open", "severity": "critical", "kind": "known-bad-address",
@@ -310,4 +312,4 @@ done
 
 ## More to try
 
-`make scenarios` breaks the cluster in 13 ways, the first story among them, and shows what a client sees for each. Compare that with the incidents that appear.
+`make scenarios` sets up 13 cases, the first story among them, and shows what a client sees for each. Eleven are faults, one of which appears only after 10 minutes. Two look like faults but aren't, and talam must not report them. Compare the list with the incidents that appear.

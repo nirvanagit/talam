@@ -1,4 +1,5 @@
 # Limits what each workload in store.yaml can reach. See docs/walkthroughs.md.
+# For a test cluster only: number 1 cuts off every client outside the mesh.
 #
 # 1. The whole mesh accepts mutual TLS only, so every caller proves who it is.
 apiVersion: security.istio.io/v1

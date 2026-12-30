@@ -212,7 +212,7 @@ Ten **analyzers** look for configuration that is broken, whatever your policies 
 | `istio.virtualservice.host-conflict` | Two VirtualServices claim one host, and Istio silently ignores one | Warning |
 | `istio.destinationrule.orphaned-subset` | A subset matches no pod | Critical |
 | `istio.service.no-ready-endpoints` | All pods behind a Service or subset have been unready for 10 minutes | Critical |
-| `istio.peerauth.mtls-mismatch` | Clients are told not to use mutual TLS, but the server requires it | Critical |
+| `istio.peerauth.mtls-mismatch` | Clients are told not to use Istio's mutual TLS, but the server requires it | Critical |
 | `istio.gateway.unbound-selector` | A Gateway selects no gateway pod | Warning |
 | `istio.authz.deny-all-shadow` | A DENY rule without conditions overrides the ALLOW rules | Critical |
 | `istio.authz.http-rule-on-tcp` | A rule about HTTP applies to a TCP port, where it means something else | Critical or Warning |
@@ -278,7 +278,7 @@ Optional. Lets the LLM also ask an [MCP](https://modelcontextprotocol.io) server
 |---|---|---|
 | `endpoint` | required | The MCP server's address (streamable HTTP) |
 | `tools` | none | The tools the LLM may use. List only tools that read |
-| `allowUnscopedCalls` | `false` | Accept calls without a `namespace` argument |
+| `allowUnscopedCalls` | `false` | Accept calls without a `namespace` argument. Refused anyway if the `TalamAgent` sets `tools.namespaces` |
 | `authSecretRef.name`, `.key` | none, `token` | Secret with a bearer token. Its name must start with `talam-mcp-` |
 
 See [the example](api/crds.md#mcpserver) and its limits.
@@ -360,7 +360,7 @@ Without a `ModelBinding`, the server uses the environment variables `ANTHROPIC_A
 
 ## Agent and operator flags
 
-You don't set the agent's flags: the operator does, from the `TalamAgent`, and overwrites other changes. The operator has two of its own: `-namespace` (default `talam-system`), where it creates agents, and `-reconcile-interval` (default `15s`), how often it looks for changes.
+You don't set the agent's flags: the operator does, from the `TalamAgent`, and overwrites other changes. The operator has three of its own: `-namespace` (default `talam-system`), where it creates agents, `-reconcile-interval` (default `15s`), how often it looks for changes, and `-kubeconfig`, for running it outside a cluster.
 
 ## talamctl
 
