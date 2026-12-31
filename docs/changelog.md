@@ -6,7 +6,7 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ## [Unreleased]
 
-## [v0.4.0] — 2026-12-30
+## [v0.4.0] — 2026-12-31
 
 **From an alert to its cause, and from an incident to a report you can pass on.** Your monitoring can now ask talam why an alert fired, every incident has an RCA report, and the LLM can run in your own cloud account.
 

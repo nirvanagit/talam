@@ -67,7 +67,7 @@ talam is in active development. Here's what's planned.
 
 ---
 
-## v0.4 (v0.4.0, released 2026-12-30)
+## v0.4 (v0.4.0, released 2026-12-31)
 
 **From an alert to its cause, and from an incident to a report you can pass on.**
 
