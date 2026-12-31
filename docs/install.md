@@ -12,7 +12,7 @@ This page is for v0.2.0 and later. Agents, people and scripts all need credentia
 
 - A Kubernetes cluster with Istio installed, and `kubectl` access with permission to create CRDs and cluster RBAC
 - A default StorageClass, for talam-server's 1 GiB volume (or set `storageClassName` on the `talam-server-data` PersistentVolumeClaim)
-- An Anthropic API key for the LLM explanations, stored in a Kubernetes Secret (step 3)
+- An LLM for the explanations: an Anthropic API key, stored in a Kubernetes Secret (step 3), or [another provider](llm-providers.md)
 - Optional: outbound HTTPS from talam-server to `api.github.com` and `raw.githubusercontent.com`, to check your Istio versions against published vulnerabilities ([ADR-0013](decisions/0013-vulnerability-watch.md)), and to `kubernetes.io` and `epss.empiricalsecurity.com`, for Kubernetes' vulnerabilities and the chance of an attack ([ADR-0017](decisions/0017-more-vulnerability-sources.md)). Without it the console's Security page shows that the sources can't be read; use `-advisories=false` to turn it off, or point the `-advisories-*-url` flags at a mirror.
 - Optional: your own ThreatFox key and outbound HTTPS to `threatfox-api.abuse.ch`, to find calls to [addresses that attackers use](threatfox.md).
 - `talamctl` from the same release, to create the Telltale credentials (step 2)
@@ -22,7 +22,7 @@ This page is for v0.2.0 and later. Agents, people and scripts all need credentia
 `VERSION` is the release to install.
 
 ```bash
-VERSION=v0.3.0
+VERSION=v0.4.0
 BASE=https://github.com/nirvanagit/talam/releases/download/$VERSION
 
 kubectl apply -f $BASE/talam-crds.yaml
@@ -221,6 +221,8 @@ It can also work the other way round: your monitoring calls talam when an alert 
 
 Apply the newer release's `talam-crds.yaml` and `talam-install.yaml` the same way. Read its [changelog](changelog.md) entry first: some releases need RBAC applied before the new images roll out. talam-server's state is on its PersistentVolumeClaim and survives the upgrade.
 
+`talam-install.yaml` puts back talam's own settings. If you changed talam-server's `args` or `replicas`, or added a Secret's name to its Role, make those changes again right after. On a cluster that only runs an agent, delete the `talam-server` Deployment again. Upgrade `talamctl` too.
+
 ### Upgrade from v0.1.0
 
 This version changes how everything connects to talam-server, and renames `MeshDiagnostics` to `TalamAgent`. Incidents, proposals and history are kept.
@@ -231,10 +233,10 @@ What changes for you:
 - The REST API and console are HTTPS only and need a token. Scripts that call the API must send one.
 - `MeshIncident` and `MeshResolution` are gone. A system that watched `MeshResolution` uses the [REST hand-off](concepts/remediation-flow.md#hand-off-to-the-system-that-applies-the-fix) instead. Move it over before step 4.
 
-Install `talamctl` from the v0.3.0 release first; the v0.1.0 one can't create credentials. Then point these at v0.3.0, not at the release you have now:
+Install `talamctl` from the v0.4.0 release first; the v0.1.0 one can't create credentials. Then point these at v0.4.0, not at the release you have now:
 
 ```bash
-VERSION=v0.3.0
+VERSION=v0.4.0
 BASE=https://github.com/nirvanagit/talam/releases/download/$VERSION
 ```
 

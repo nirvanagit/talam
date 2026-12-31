@@ -6,20 +6,38 @@ All notable changes to talam are documented here. This project follows [semantic
 
 ## [Unreleased]
 
+## [v0.4.0] — 2026-12-31
+
+**From an alert to its cause, and from an incident to a report you can pass on.** Your monitoring can now ask talam why an alert fired, every incident has an RCA report, and the LLM can run in your own cloud account.
+
+Still a preview: there is no single sign-on, rate limiting, backup or retention yet.
+
+**Not tried with the real services yet,** only with stand-ins on a test cluster: Amazon Bedrock, Google Vertex AI and Azure; Slack and PagerDuty; Grafana as a sender of alerts. Real Prometheus and Alertmanager were used, but no real LLM has judged an alert yet. If something doesn't work, please [open an issue](https://github.com/nirvanagit/talam/issues).
+
 ### Upgrade from v0.3.0
 
-Apply the new `talam-crds.yaml`, then the new `talam-install.yaml`. Agents restart with the new version by themselves, unless `spec.agentImage` is set. If you apply the files one by one, apply the operator's new `ClusterRole` before its new image.
-
-**First check for a leftover `baseURL`** in a `ModelBinding` with `provider: anthropic`. It was ignored. Now the key from `apiKeySecretRef` and the evidence go to that address, and without an `apiKeySecretRef` the `ModelBinding` is refused. Remove it unless you want that. This prints it, or nothing:
+**1. Check for a leftover `baseURL`** in a `ModelBinding` with `provider: anthropic`. It was ignored. From now on the key from `apiKeySecretRef` and the evidence go to that address, and without an `apiKeySecretRef` the `ModelBinding` is refused.
 
 ```bash
-kubectl -n talam-system get modelbinding default -o jsonpath='{.spec.baseURL}'
+kubectl -n talam-system get modelbinding default -o jsonpath='{.spec.provider} {.spec.baseURL}'
 ```
+
+If this prints `anthropic` and an address, remove `baseURL`, unless you want that address. With `openai-compatible`, keep it.
+
+**2. Apply this release's `talam-crds.yaml`, then its `talam-install.yaml`.** Incidents, decisions, history and credentials are kept, and nothing needs new credentials. Agents restart with the new version by themselves, unless `spec.agentImage` is set. If you apply the files one by one, apply the operator's new `ClusterRole` before its new image.
+
+**3. Make your own changes to talam-server again.** As in every upgrade, `talam-install.yaml` puts back talam's `args` and `replicas`, and the Secret names in the `talam-server` Role. On a cluster that only runs an agent, delete the `talam-server` Deployment again.
+
+**4. Install this release's `talamctl`.** The old one can't create an `alerter` token or a report.
+
+- **On without any setting:** the RCA report. **Off until you turn them on:** diagnoses of alerts, and the new LLM providers.
+- **To go back to v0.3.0,** first change the `ModelBinding` if it uses something new. v0.3.0 doesn't know `amazon-bedrock` and `google-vertex`, and falls back to Anthropic if talam-server has an `ANTHROPIC_API_KEY`. With `provider: anthropic` it ignores `baseURL`, so the evidence and the key would go to Anthropic. Then apply v0.3.0's two files again. Incidents and decisions are kept, diagnoses are lost, and tokens with the role `alerter` are refused.
+- **From an older version:** you can go straight to this one. Read the upgrade notes of [v0.3.0](#v030--2026-12-30) too. From v0.1.0, follow [the upgrade steps](install.md#upgrade-from-v010).
 
 ### Added
 
-- **Use the LLM through your own cloud** ([guide](llm-providers.md), [ADR-0022](decisions/0022-managed-llm-services.md)). The `ModelBinding` has two new providers, `amazon-bedrock` and `google-vertex`. With an IAM role on EKS or Workload Identity on GKE, no key is stored at all; a Bedrock API key or a Google service account key works too. Claude in Microsoft Foundry works with `provider: anthropic` and a `baseURL`. One Secret can hold a key for each provider. To use it, apply the new `talam-crds.yaml`.
-- **talam looks for the cause of alerts from your monitoring.** Let Prometheus Alertmanager or Grafana call `POST /v1/diagnoses` when an alert fires. talam compares it with the problems it found in that cluster, asks the LLM whether one of them explains the alert, and shows the result on the new **Diagnoses** page. It is off until you create a token with the new role `alerter`, which can send alerts and nothing else. Alerts use at most half of the daily LLM limit ([guide](incoming-alerts.md), [ADR-0020](decisions/0020-diagnose-incoming-alerts.md)).
+- **Use the LLM through your own cloud** ([guide](llm-providers.md), [ADR-0022](decisions/0022-managed-llm-services.md)). The `ModelBinding` has two new providers, `amazon-bedrock` and `google-vertex`. With an IAM role on EKS or Workload Identity on GKE, no key is stored at all; a Bedrock API key or a Google service account key works too. Claude in Microsoft Foundry works with `provider: anthropic` and a `baseURL`. One Secret can hold a key for each provider.
+- **talam looks for the cause of alerts from your monitoring.** Let Prometheus Alertmanager or Grafana call `POST /v1/diagnoses` when an alert fires. talam compares it with the problems it found in that cluster, asks the LLM whether one of them explains the alert, and shows the result on the new **Diagnoses** page. It is off until you create a token with the new role `alerter`, which can send alerts and nothing else. When a problem matches, the LLM also sees the alert's labels and annotations. Alerts use at most half of the daily LLM limit ([guide](incoming-alerts.md), [ADR-0020](decisions/0020-diagnose-incoming-alerts.md)).
 - **An RCA report for each incident, on one page to pass on.** Click **RCA report** on an incident, or run `talamctl report <incident-id>`. It says what happened and for how long, why, which fix was applied, and how to prevent it, and leaves room for what only your team knows. Download it as a page or as Markdown, or print it. It needs no LLM call ([guide](user-guide.md#share-an-rca-report), [ADR-0021](decisions/0021-incident-report.md)).
 - **The documentation is on the [website](https://nirvanagit.github.io/talam/docs/),** in the same design, with a menu and on small screens too. New there: a [REST API and metrics reference](api/rest-api.md). Links in the install files and in the operator's messages now lead to the website.
 

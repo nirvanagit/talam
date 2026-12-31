@@ -20,7 +20,7 @@ It is off until you create a token for the sender.
 
 ## Set it up
 
-**1. Create a token** that can only send alerts. It can't read anything, so it does little harm if it leaks from your monitoring system:
+**1. Create a token** that can only send alerts. It can't read anything, so it does little harm if it leaks from your monitoring system. This needs `talamctl` v0.4.0 or later:
 
 ```bash
 talamctl auth token -roles alerter -clusters prod-eu -out alertmanager.token > alertmanager.entry

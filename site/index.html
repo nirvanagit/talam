@@ -140,7 +140,7 @@ footer h3{font-size:15px}
     <p class="lead">Every pod can be healthy while requests still fail, because the fault is in the mesh configuration. talam finds the broken setting, explains it in plain English, and drafts a fix for you to approve.</p>
     <div class="go"><a class="btn main" href="#start">Try it locally</a><a class="btn" href="docs/">Read the docs</a></div>
     <p class="fine">Say it like “tell ’em”: talam tells you what your mesh is doing.</p>
-    <p class="fine" style="margin-top:6px">Open source under Apache 2.0. v0.3.0 is a public preview, for Istio.</p>
+    <p class="fine" style="margin-top:6px">Open source under Apache 2.0. v0.4.0 is a public preview, for Istio.</p>
   </div>
   <svg viewBox="0 0 560 500" role="img" aria-label="A service mesh in which all services are healthy. A magnifying lens over the link from shop to payments shows that shop sends plaintext while payments requires mutual TLS, so the connection is broken.">
     <defs>
@@ -274,7 +274,7 @@ spec:
   </svg></div></figure>
   <div class="parts">
     <div><h3>talam-operator</h3><p>Installs the agent from a <code>TalamAgent</code> object, with the read-only role it needs.</p></div>
-    <div><h3>Your choice of model</h3><p>Use Anthropic, or any OpenAI-compatible endpoint, including a model you host yourself for clusters without internet access.</p></div>
+    <div><h3>Your choice of model</h3><p>Use Anthropic, Amazon Bedrock, Google Vertex AI, Azure, or any OpenAI-compatible endpoint, including a model you host yourself for clusters without internet access.</p></div>
     <div><h3>A standby server</h3><p>Run a second replica and it takes over in about 20 seconds after a crash.</p></div>
   </div>
 </div></section>
@@ -371,7 +371,7 @@ spec:
       <li><b>To clean up,</b> run <code>make down</code>. It deletes the cluster.</li>
     </ul>
     <h3 style="margin-top:32px">Installing on a real cluster</h3>
-    <p style="margin-top:6px;font-size:15px;color:var(--soft)">The current release is <a href="https://github.com/nirvanagit/talam/releases/tag/v0.3.0">v0.3.0</a>, a public preview. Follow its <a href="docs/install/">install guide</a>: you create the credentials, add an API key for the LLM, and deploy an agent to each cluster. Moving from v0.1.0 also needs new credentials, and the guide has the <a href="docs/install/#upgrade-from-v010">upgrade steps</a>. If you run v0.2.0 or earlier without an API key, upgrade: those versions still send incident evidence to Anthropic.</p>
+    <p style="margin-top:6px;font-size:15px;color:var(--soft)">The current release is <a href="https://github.com/nirvanagit/talam/releases/tag/v0.4.0">v0.4.0</a>, a public preview. Follow its <a href="docs/install/">install guide</a>: you create the credentials, give it an LLM, and deploy an agent to each cluster. Moving from v0.1.0 also needs new credentials, and the guide has the <a href="docs/install/#upgrade-from-v010">upgrade steps</a>. If you run v0.2.0 or earlier without an API key, upgrade: those versions still send incident evidence to Anthropic.</p>
   </div>
   <ol class="steps">
     <li><h3>Start everything</h3><div class="cmd"><pre><code>git clone https://github.com/nirvanagit/talam.git
@@ -388,8 +388,8 @@ make up</code></pre></div></li>
   <h2>What to know before you rely on it</h2>
   <p class="lead">talam is young and developed in the open. This is where it stands.</p>
   <div class="trio">
-    <div><h3>Works today</h3><ul class="plain"><li>Ten Istio analyzers and seven policy checks</li><li>Vulnerability watch for Istio and Kubernetes versions</li><li>Blast radius, and a watch for unusual traffic</li><li>Alerts in Slack, PagerDuty and email, or through a webhook</li><li>A daily limit on LLM calls, and schedules</li><li>Console, command line tool and REST API</li><li>Encrypted connections, roles and per-cluster access</li><li>Many clusters reporting to one server</li></ul></div>
-    <div><h3>Current limits</h3><ul class="plain"><li>Istio only, with partial support for ambient mode</li><li>No single sign-on or rate limiting, so keep it off the public internet</li><li>History is a file on one volume, with no backup</li><li>The LLM can be wrong, above all in the fixes it drafts, so check every patch</li></ul></div>
+    <div><h3>Works today</h3><ul class="plain"><li>Ten Istio analyzers and seven policy checks</li><li>Vulnerability watch for Istio and Kubernetes versions</li><li>Blast radius, and a watch for unusual traffic</li><li>Alerts in Slack, PagerDuty and email, or through a webhook</li><li>Looks for the cause when Alertmanager or Grafana sends an alert</li><li>An RCA report for each incident, to pass on</li><li>A daily limit on LLM calls, and schedules</li><li>Console, command line tool and REST API</li><li>Encrypted connections, roles and per-cluster access</li><li>Many clusters reporting to one server</li></ul></div>
+    <div><h3>Current limits</h3><ul class="plain"><li>Istio only, with partial support for ambient mode</li><li>No single sign-on or rate limiting, so keep it off the public internet</li><li>History is a file on one volume, with no backup</li><li>The LLM can be wrong, above all in the fixes it drafts, so check every patch</li><li>Bedrock, Vertex AI, Azure, Slack, PagerDuty and Grafana are tested with stand-ins only, not with the real services</li></ul></div>
     <div><h3>Coming next</h3><ul class="plain"><li>Linkerd and other meshes</li><li>Approved fixes opened as pull requests</li><li>Traffic watch for ambient mode</li><li>A Helm chart</li></ul></div>
   </div>
   <p class="fine" style="margin-top:24px">See the <a href="docs/roadmap/">roadmap</a> and the <a href="docs/changelog/">changelog</a>.</p>
