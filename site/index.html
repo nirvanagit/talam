@@ -94,6 +94,10 @@ pre{overflow-x:auto;padding:16px 18px;line-height:1.65}
 
 figure svg{display:block;width:100%;height:auto}.ans{padding:4px 18px 18px}.ans dt{font-size:20px;font-weight:700;letter-spacing:-.01em;margin-top:16px}.ans dd{color:var(--soft);font-size:15px;margin-top:2px}
 
+.films{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(28px,4vw,56px);margin-top:36px}
+.films video{display:block;width:100%;height:auto;aspect-ratio:16/9;border-radius:10px;background:#07302e;margin-bottom:16px}
+.films p{color:var(--soft);font-size:15px;margin-top:4px}.films .fine{font-size:14px;margin-top:8px}
+
 .steps{list-style:none;counter-reset:s;display:grid;gap:26px}
 .cmd{display:flex;align-items:start;background:#0b1220;color:#e8eef4;border-radius:10px;margin-top:10px;border:1px solid #2a3850}
 .cmd pre{flex:1}
@@ -110,7 +114,7 @@ footer p{color:#cbe7e3;max-width:44ch;margin-top:8px;font-size:15px}
 footer h3{font-size:15px}
 
 @media(max-width:900px){
-  .hero .in,.case,.duo{grid-template-columns:minmax(0,1fr)}
+  .hero .in,.case,.duo,.films{grid-template-columns:minmax(0,1fr)}
   .hero svg{max-width:560px;margin:auto}
   .four{grid-template-columns:repeat(2,minmax(0,1fr))}.four li:nth-child(3){padding-left:0;border-left:0}
   .four li{padding-bottom:12px}
@@ -138,7 +142,7 @@ footer h3{font-size:15px}
   <div>
     <h1>Find out why your Istio mesh is failing</h1>
     <p class="lead">Every pod can be healthy while requests still fail, because the fault is in the mesh configuration. talam finds the broken setting, explains it in plain English, and drafts a fix for you to approve.</p>
-    <div class="go"><a class="btn main" href="#start">Try it locally</a><a class="btn" href="docs/">Read the docs</a></div>
+    <div class="go"><a class="btn main" href="#start">Try it locally</a><a class="btn" href="#videos">Watch it work</a><a class="btn" href="docs/">Read the docs</a></div>
     <p class="fine">Say it like “tell ’em”: talam tells you what your mesh is doing.</p>
     <p class="fine" style="margin-top:6px">Open source under Apache 2.0. v0.4.0 is a public preview, for Istio.</p>
   </div>
@@ -171,6 +175,25 @@ footer h3{font-size:15px}
       <g fill="#fff"><text x="52" y="300">shop</text><text x="498" y="300">payments</text></g>
     </g>
   </svg>
+</div></section>
+
+<section class="band tint" id="videos"><div class="in">
+  <h2>Watch it work</h2>
+  <p class="lead">Two short recordings of the real console and real commands on a test cluster. Waiting time is cut.</p>
+  <div class="films">
+    <div>
+      <video controls playsinline preload="none" width="1920" height="1080" poster="videos/finds-a-fault.jpg" aria-label="Video: a payment call breaks, and talam finds the cause"><source src="videos/finds-a-fault.mp4" type="video/mp4"><a href="videos/finds-a-fault.mp4">Download the video</a></video>
+      <h3>A payment call breaks</h3>
+      <p>We inject a fault. talam finds it, explains it and recommends a patch. A person approves it, and the next scan closes the incident.</p>
+      <p class="fine">1:44, with sound and captions. The LLM's text is replayed from an earlier real answer to the same fault; the patch's title and risk were written for the video. Follow it <a href="docs/walkthroughs/#1-a-payment-call-breaks">step by step</a>.</p>
+    </div>
+    <div>
+      <video controls playsinline preload="none" width="1920" height="1080" poster="videos/notices-an-attack.jpg" aria-label="Video: an attacker takes over a workload, and talam notices"><source src="videos/notices-an-attack.mp4" type="video/mp4"><a href="videos/notices-an-attack.mp4">Download the video</a></video>
+      <h3>A workload is taken over</h3>
+      <p>A simulated attacker looks around and calls home. talam notices, shows what they could reach, and lists the gaps. We close them, and the next attempt fails.</p>
+      <p class="fine">1:40, with sound and captions. No LLM is used. The list of known attackers is a sample with invented entries. Follow it <a href="docs/walkthroughs/#2-a-workload-is-taken-over">step by step</a>.</p>
+    </div>
+  </div>
 </div></section>
 
 <section class="band" id="how"><div class="in">

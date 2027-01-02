@@ -9,6 +9,8 @@ Two complete stories, from cause to result. You can follow both on your own mach
 1. [A payment call breaks](#1-a-payment-call-breaks): find a fault, understand it, fix it. 10 minutes.
 2. [A workload is taken over](#2-a-workload-is-taken-over): limit the damage in advance, then catch the attacker. 30 minutes, mostly waiting.
 
+Prefer to watch first? [Both stories are on video](https://nirvanagit.github.io/talam/#videos), under two minutes each. The second video plays the attack first and closes the gaps afterwards.
+
 ## Before you start
 
 You need the local cluster from [Getting started](getting-started.md): run `make up`, then leave `make port-forward` running in a second terminal. The first story also uses [`jq`](https://jqlang.org). These stories make a cluster insecure on purpose, so never use one you care about.
